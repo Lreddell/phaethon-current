@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isNotFound, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
+import { isDevChannel } from "../env.ts";
 
 /**
  * Vault preferences, `<vault>/.phaethon/settings.json`. Preferences only:
@@ -15,7 +16,7 @@ export type Backend = "phaethon" | "claude-cli" | "codex-cli" | "gemini-cli";
 export const BACKENDS: readonly Backend[] = ["phaethon", "claude-cli", "codex-cli", "gemini-cli"];
 
 export type VaultSettings = {
-  /** Opt-in per-vault `CLAUDE_CONFIG_DIR`. Hand-edit only. */
+  /** Per-vault `CLAUDE_CONFIG_DIR`. Defaults on in Phaethon Dev. */
   isolateClaudeConfig: boolean;
   backend: Backend;
   /** Raw JSON, checked where it is read (agent instances). */
@@ -50,7 +51,7 @@ export type VaultSettings = {
 };
 
 export const DEFAULT_SETTINGS: Readonly<VaultSettings> = Object.freeze({
-  isolateClaudeConfig: false,
+  isolateClaudeConfig: isDevChannel(),
   backend: "phaethon",
   model: null,
   effort: null,

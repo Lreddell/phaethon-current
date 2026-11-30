@@ -1,6 +1,6 @@
 // `pnpm dist:dev [--install] [--sign]`: builds Phaethon Dev for this machine
 // (see electron-builder.dev.yml and src/shared/channel.ts) into release-dev/.
-// --install (macOS) copies it to /Applications, beside the release.
+// --install installs alongside the release on Windows or macOS.
 // On macOS it's signed ad hoc, which runs on the machine that built it and
 // needs no keychain (so it builds over SSH too); --sign uses the keychain's
 // signing identity instead.
@@ -10,6 +10,7 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const install = process.argv.includes("--install");
+const windowsInstall = install && process.platform === "win32";
 const adHoc = process.platform === "darwin" && !process.argv.includes("--sign");
 const env = { ...process.env, PHAETHON_CHANNEL: "dev" };
 delete env.PHAETHON_TELEMETRY_BUILD_ENDPOINT;
@@ -22,17 +23,34 @@ function run(cmd, args) {
   if (r.status !== 0) process.exit(r.status ?? 1);
 }
 
+function requireDevClosed() {
+  const tasklist = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tasklist.exe");
+  const tasks = execFileSync(tasklist, ["/FI", "IMAGENAME eq Phaethon Dev.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+  if (/^"Phaethon Dev\.exe",/im.test(tasks)) {
+    console.error("Quit Phaethon Dev before installing the update.");
+    process.exit(1);
+  }
+}
+
+if (windowsInstall) requireDevClosed();
 run("pnpm", ["build"]);
-run("pnpm", ["exec", "electron-builder", "--config", "electron-builder.dev.yml", "--dir", "--publish", "never", ...signArgs]);
+const target = windowsInstall ? ["--win", "nsis", "--x64"] : ["--dir"];
+run("pnpm", ["exec", "electron-builder", "--config", "electron-builder.dev.yml", ...target, "--publish", "never", ...signArgs]);
 
 const out = path.join(root, "release-dev");
 const built = fs.readdirSync(out).map((d) => path.join(out, d)).filter((d) => fs.statSync(d).isDirectory() && /-unpacked$|^mac/.test(path.basename(d)));
 const app = built.map((d) => path.join(d, "Phaethon Dev.app")).find((p) => fs.existsSync(p));
 console.log(`\nPhaethon Dev is in ${app ?? built.join(", ")}`);
 
-if (install) {
+if (windowsInstall) {
+  const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  const installer = path.join(out, "Phaethon Dev-" + version + "-win-x64.exe");
+  requireDevClosed();
+  execFileSync(installer, ["/S"], { stdio: "inherit", windowsHide: true });
+  console.log("Installed Phaethon Dev. Open it from the Windows Start menu.");
+} else if (install) {
   if (process.platform !== "darwin" || !app) {
-    console.error("--install copies the app to /Applications on macOS only.");
+    console.error("--install is available on Windows and macOS.");
     process.exit(1);
   }
   const target = "/Applications/Phaethon Dev.app";
