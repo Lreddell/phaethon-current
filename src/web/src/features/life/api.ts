@@ -110,7 +110,7 @@ export type MailSettings = {
   addPeopleFromMail: boolean;
 };
 export type MailAppView = { app: MailApp; label: string; enabled: boolean; ok: boolean; state?: string; reason?: string };
-export type MailView = { settings: MailSettings; apps: MailAppView[]; delays: number[]; spaces: string[] };
+export type MailView = { settings: MailSettings; apps: MailAppView[]; delays: number[]; spaces: string[]; shortcuts: boolean };
 
 export const mailSettings = () => invoke<MailView>("mail_settings_get");
 export const setMailSettings = (patch: Partial<Pick<MailSettings, "allowSend" | "sendDelaySeconds" | "indexForPeople" | "addPeopleFromMail">>) => write("mail:settings", invoke<MailSettings>("mail_settings_set", { patch }));

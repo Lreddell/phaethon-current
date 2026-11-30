@@ -18,6 +18,7 @@ import { cancelGraphSignIn, connectGraph, disconnectGraph, graphAccounts } from 
 import { gmailAuth } from "./google-auth.ts";
 import { standardsAuth, standardsPromptAvailable } from "./standards-auth.ts";
 import { standardsMailAccounts } from "./standards.ts";
+import { shortcutsAvailable } from "../shortcuts/shortcuts.ts";
 import { host } from "../host.ts";
 import { IntegrationFailure, type Health } from "../integrations/registry.ts";
 import { authorizeIntegration } from "../integrations/policy.ts";
@@ -106,7 +107,7 @@ function syncStandardsMail(disconnected?: string) {
 }
 
 commands({
-  mail_settings_get: async () => ({ settings: readMailSettings(), apps: await appsView(), delays: SEND_DELAYS, spaces: spaceIds() }),
+  mail_settings_get: async () => ({ settings: readMailSettings(), apps: await appsView(), delays: SEND_DELAYS, spaces: spaceIds(), shortcuts: shortcutsAvailable() }),
 
   mail_graph_status: () => ({ desktop: host().available, accounts: graphAccounts() }),
   mail_graph_connect: async (input: { clientId?: unknown; key?: unknown; scope?: unknown }, ctx) => {

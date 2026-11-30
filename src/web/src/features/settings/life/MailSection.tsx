@@ -35,6 +35,7 @@ import {
 import { cn } from "@/lib/utils";
 import { EmptyRow, Loader, Row, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
 import { SmallSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
+import { ShortcutsGroup } from "./ShortcutsGroup";
 
 /**
  * Settings › Mail & connectors: the mail apps Phaethon may talk to, which
@@ -386,6 +387,7 @@ export function MailSection() {
           </SettingsGroup>
         </>
       ) : null}
+      {state.data?.shortcuts ? <ShortcutsGroup spaces={spaces} /> : null}
 
     </>
   );
