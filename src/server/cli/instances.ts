@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { homeDir } from "../env.ts";
+import { homeDir, isDevChannel } from "../env.ts";
 import { writeFileAtomic } from "../core/fsx.ts";
 import { appFiles, vaultName } from "../core/vault.ts";
 import { Refusal } from "../rpc/registry.ts";
@@ -252,7 +252,7 @@ export type CliCommand = { file: string; args: string[]; cwd: string; env: NodeJ
 /**
  * The spawn recipe every CLI process uses (turns, probes, sign-in, sign-out):
  * the instance's binary and arguments first, credential variables removed for
- * named and system accounts, the parent session's variables removed, PATH
+ * Dev builds and named or system accounts, the parent session's variables removed, PATH
  * extended for Codex and Gemini, and the setup folder variable.
  */
 export function cliCommand(cli: CliId, bin: string, cwd: string, configDir: string | null): CliCommand {
@@ -260,7 +260,9 @@ export function cliCommand(cli: CliId, bin: string, cwd: string, configDir: stri
   const own = instance && instance.cli === cli ? instance : null;
   const file = (own?.binary ? binary(cli, configDir) : null) ?? bin;
   const env = scrubbedEnv(cli);
-  if (own && own.id !== cli) for (const name of CLI[cli].credentialVars) delete env[name];
+  if (isDevChannel() || (own && own.id !== cli)) {
+    for (const name of CLI[cli].credentialVars) delete env[name];
+  }
   // The binary actually run (an instance may name its own), so a JavaScript CLI finds its `node`.
   if (cli !== "claude") env.PATH = childPath(file);
   const dir = configDir ?? (CLI[cli].ownHome ? noHome() : null);

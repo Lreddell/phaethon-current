@@ -42,11 +42,14 @@ pnpm dev            # desktop app with hot reload
 pnpm test           # core and UI unit tests (no network, no real keychain)
 pnpm test:ui        # build, then end-to-end UI tests against the real core with a scripted model
 pnpm dist           # installer for this machine (release/)
-pnpm dist:dev       # Phaethon Dev for this machine (release-dev/); on macOS --install puts it in /Applications, --sign uses your signing identity instead of ad hoc
+pnpm dist:dev       # Build Phaethon Dev in release-dev/
+pnpm dist:dev --install  # Install alongside Phaethon on Windows x64 or macOS
 node scripts/capture.mjs shot.png   # screenshot of the real app, headless
 ```
 
-Phaethon Dev runs beside the released app and shares nothing with it: it has its own vault (`~/Phaethon Dev`), app data, keychain entries and settings. It never updates itself and has no telemetry collector. Rebuild it to update it. `pnpm dev` and `pnpm dist` use the release's data.
+Phaethon Dev has its own vault (`~/Phaethon Dev`), app data, keychain entries, and settings. Its built-in coding-agent connections use Dev-owned configuration folders by default. Select a system connection explicitly if you want to use one.
+
+On Windows, open **Start → Phaethon Dev** after installing. To update it, quit Phaethon Dev and run `pnpm dist:dev --install` again from this branch. On macOS, add `--sign` to use your signing identity. `pnpm dev` and `pnpm dist` use the release channel.
 
 `node scripts/eval/reasoning.mjs <promptA.txt> <promptB.txt>` grades how two system prompts explain things, blind, through your own Claude Code login (a few short calls; never run in CI).
 

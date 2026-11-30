@@ -5,9 +5,13 @@ extends: electron-builder.yml
 appId: io.github.jerynv.phaethon.dev
 productName: Phaethon Dev
 extraMetadata:
+  name: phaethon-dev
   productName: Phaethon Dev
 directories:
   output: release-dev
+nsis:
+  shortcutName: Phaethon Dev
+  runAfterFinish: false
 linux:
   executableName: phaethon-dev
 publish: null
