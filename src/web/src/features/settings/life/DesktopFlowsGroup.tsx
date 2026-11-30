@@ -6,6 +6,7 @@ import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTit
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { invoke } from "@/lib/core";
+import { invalidate } from "@/lib/query";
 import { ConfirmDialog, EmptyRow, Loader, Row, SettingsGroup, useLoad } from "../ui";
 
 const loadFlows = () => invoke<{ available: boolean; flows: DesktopFlow[] }>("desktop_flows_get");
@@ -27,7 +28,7 @@ export function DesktopFlowsGroup() {
       setAdding(false);
       await state.reload();
     } catch (reason) { setError(cleanMessage(reason)); }
-    finally { setPending(false); }
+    finally { setPending(false); invalidate("workflows:list"); }
   };
 
   return (

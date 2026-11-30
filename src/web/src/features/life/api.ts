@@ -137,7 +137,7 @@ export const connectStandardsMail = (input: { email: string; server: string } | 
 export const disableStandardsSmtp = (key: string) => write("mail:", invoke<void>("mail_standards_disable_smtp", { key }));
 export const disconnectStandardsMail = (key: string) => write("mail:", invoke<void>("mail_standards_disconnect", { key }));
 export const getShortcuts = (space?: string) => invoke<{ names: string[]; error?: string; allowed: string[] | Record<string, string[]> }>("shortcuts_get", space ? { space } : {});
-export const setAllowedShortcuts = (space: string, names: string[]) => write("mail:shortcuts", invoke<{ allowed: Record<string, string[]> }>("shortcuts_allowed_set", { space, names }));
+export const setAllowedShortcuts = (space: string, names: string[]) => write("workflows:shortcuts", invoke<{ allowed: Record<string, string[]> }>("shortcuts_allowed_set", { space, names }));
 
 export type DraftStatus = "draft" | "scheduled" | "sending" | "sent" | "opened" | "discarded" | "failed" | "uncertain";
 export type Draft = {

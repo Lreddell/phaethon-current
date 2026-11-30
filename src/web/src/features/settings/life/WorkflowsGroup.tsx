@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { WorkflowRegistration, WorkflowRun, WorkflowSelection, WorkflowView } from "#shared/workflows";
+import type { WorkflowRegistration, WorkflowRunResult, WorkflowSelection, WorkflowView } from "#shared/workflows";
 import { cleanMessage, FieldError } from "@/components/errors";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
@@ -7,10 +7,12 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { invoke } from "@/lib/core";
 import { ConfirmDialog, EmptyRow, Loader, Row, SettingsGroup, useLoad } from "../ui";
+import { ShortcutsGroup } from "./ShortcutsGroup";
+import type { SpaceLite } from "./shared";
 
 const loadWorkflows = () => invoke<WorkflowView>("workflows_get");
 
-export function WorkflowsGroup() {
+export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
   const state = useLoad(loadWorkflows, [], "workflows:list");
   const [candidate, setCandidate] = useState<WorkflowSelection | null>(null);
   const [review, setReview] = useState<WorkflowRegistration | null>(null);
@@ -38,7 +40,7 @@ export function WorkflowsGroup() {
   const run = () => action(async () => {
     if (!review) return;
     setOutput(null);
-    const result = await invoke<{ run: WorkflowRun; output?: string; error?: string }>("workflow_run", { id: review.id, digest: review.digest, input });
+    const result = await invoke<WorkflowRunResult>("workflow_run", { id: review.id, digest: review.digest, input });
     setOutput(result.output || (result.run.status === "completed" ? "Completed without output." : null));
     setError(result.error ?? null);
     await state.reload();
@@ -67,10 +69,11 @@ export function WorkflowsGroup() {
           )}
         </Loader>
       </SettingsGroup>
+      {state.data?.shortcuts ? <ShortcutsGroup spaces={spaces} /> : null}
       {state.data?.runs.length ? (
-        <SettingsGroup label="Recent script runs">
+        <SettingsGroup label="Recent workflow activity" action={<Button size="xs" variant="outline" onClick={() => void state.reload()}>Refresh</Button>}>
           {state.data.runs.slice(0, 10).map((run) => (
-            <Row key={run.id} label={run.name} description={new Date(run.started).toLocaleString()}>
+            <Row key={run.id} label={run.name} description={`${new Date(run.started).toLocaleString()}${run.space ? ` · ${spaces.find((space) => space.id === run.space)?.name ?? run.space}` : ""}`}>
               <span className="text-xs text-muted-foreground">{run.status.replace("-", " ")}</span>
             </Row>
           ))}

@@ -1,4 +1,4 @@
-import { commands, messageOf, Refusal } from "../rpc/registry.ts";
+import { commands, Refusal } from "../rpc/registry.ts";
 import { isValidSpaceId } from "../core/vault.ts";
 import { onStart, onStop } from "../lifecycle.ts";
 import { log } from "../log.ts";
@@ -8,7 +8,6 @@ import { describePerson, findByEmail } from "../people/people.ts";
 import { profilesForPrompt } from "../memory/profile.ts";
 import { describeItem, itemsFor } from "../memory/items.ts";
 import { selectRelevant } from "../memory/relevance.ts";
-import { allowedShortcuts, listShortcuts, readShortcutsSettings, setAllowedShortcuts } from "../shortcuts/shortcuts.ts";
 import { SEND_DELAYS, connector, offeredApps, readMailSettings, refreshAccounts, updateMailSettings, type MailSettings } from "./access.ts";
 import { MANUAL_DELAY_SECONDS, discardDraft, disarmAll, listDrafts, openDraft, readDraft, recoverOutbox, sendDraft, setReview, stopSend, updateDraft, type Draft, type DraftFields } from "./outbox.ts";
 import type { MailApp } from "./types.ts";
@@ -259,18 +258,6 @@ commands({
     return updateDraft(space, id, { body });
   },
 
-  shortcuts_get: async ({ space }: { space?: string }) => {
-    let names: string[] = [];
-    let error: string | undefined;
-    try {
-      names = await listShortcuts();
-    } catch (e) {
-      error = messageOf(e);
-    }
-    return { names, error, allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed };
-  },
-
-  shortcuts_allowed_set: ({ space, names }: { space: string; names: string[] }) => setAllowedShortcuts(space_(space), Array.isArray(names) ? names : []),
 });
 
 onStart("recover the outbox", () => {

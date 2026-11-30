@@ -24,6 +24,7 @@ import { authorizeIntegration } from "../../integrations/policy.ts";
 import { createDraft } from "../../mail/outbox.ts";
 import { decodeRef, type MailSummary } from "../../mail/types.ts";
 import { allowedShortcuts, runShortcut } from "../../shortcuts/shortcuts.ts";
+import { SHORTCUT_INPUT_LIMIT } from "../../../shared/workflows.ts";
 import { addSchedule, describeSchedule } from "../../jobs/schedules.ts";
 
 /**
@@ -210,10 +211,10 @@ export const SCHEDULE_TASK: ToolDef = {
 export function shortcutTool(names: string[]): ToolDef {
   return {
     name: "run_shortcut",
-    description: `Run one of the user's Shortcuts (from the Shortcuts app) that they allowed for this space, with text input, and get its text output. Allowed: ${names.map((n) => `"${n}"`).join(", ")}. Say what it will do before running one that changes something.`,
+    description: `Request an Apple Shortcut the user granted to this Space. Phaethon shows the shortcut and its text input for confirmation before running it. Allowed: ${names.map((n) => `"${n}"`).join(", ")}.`,
     input_schema: {
       type: "object",
-      properties: { name: { type: "string", enum: names }, input: { type: "string" } },
+      properties: { name: { type: "string", enum: names }, input: { type: "string", maxLength: SHORTCUT_INPUT_LIMIT } },
       required: ["name"],
       additionalProperties: false,
     },

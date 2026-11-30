@@ -20,6 +20,7 @@ import { useDelayed } from "@/hooks/use-delayed";
 import { SpaceCourses } from "@/features/courses/components/SpaceCourses";
 import { FilesGroup } from "@/features/files/FilesSettings";
 import { cn } from "@/lib/utils";
+import { platform } from "@/lib/platform";
 import {
   bindWorkspace,
   chooseWorkspace,
@@ -316,6 +317,7 @@ function AgentsGroup({ space }: { space: SpaceView }) {
       />
       <ConfirmDialog open={confirm} onOpenChange={setConfirm} title={`Give coding agents full access in ${space.name}?`} confirm="Turn on full access" destructive onConfirm={() => void access(true)}>
         <p>Claude Code, Codex and Gemini CLI run without Phaethon’s walls in this space: they can edit and delete files, run any command, and reach folders outside the space.</p>
+        {platform() === "win32" ? <p>Native Windows Claude Code runs shell commands without an OS sandbox.</p> : null}
         <p>Phaethon’s own agent isn’t affected. The setting stays on this computer and isn’t synced with your vault.</p>
       </ConfirmDialog>
     </SettingsGroup>

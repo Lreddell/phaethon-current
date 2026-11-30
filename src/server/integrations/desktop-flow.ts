@@ -5,11 +5,12 @@ import type { DesktopFlow } from "../../shared/workflows.ts";
 import { prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
 import { appDataDir } from "../env.ts";
 import { host } from "../host.ts";
+import { log } from "../log.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { authorizeIntegration } from "./policy.ts";
+import { trackWorkflow, workflowActive } from "./workflow-runs.ts";
 
 const file = () => path.join(appDataDir(), "desktop-flows.json");
-const launching = new Set<string>();
 const supported = () => process.platform === "win32" && host().available;
 
 function flows(): DesktopFlow[] {
@@ -40,24 +41,22 @@ commands({
   },
   desktop_flow_launch: async ({ id }: { id: string }, ctx) => {
     authorizeIntegration("execute", "user", supported());
-    if (launching.has(id)) throw new Refusal("Power Automate is already receiving this request.");
-    launching.add(id);
-    try {
-      const flow = flows().find((item) => item.id === id);
-      if (!flow) throw new Refusal("Register this flow before opening it.");
+    const flow = flows().find((item) => item.id === id);
+    if (!flow) throw new Refusal("Register this flow before opening it.");
+    const result = await trackWorkflow({ ...flow, provider: "power-automate" }, ctx.signal, async (signal) => {
       if (!await available()) throw new Refusal("Install and sign in to Power Automate for desktop first.");
-      ctx.signal.throwIfAborted();
+      signal.throwIfAborted();
       const runId = randomUUID();
-      try { await host().call({ op: "desktopFlowLaunch", environmentId: flow.environmentId, workflowId: flow.workflowId, runId }); }
-      catch { throw new Refusal("Windows couldn’t open this flow. Check Power Automate’s installation and sign-in."); }
-      save((previous) => previous.map((item) => item.id === flow.id ? { ...item, lastRequest: { id: runId, at: Date.now() } } : item));
+      await host().call({ op: "desktopFlowLaunch", environmentId: flow.environmentId, workflowId: flow.workflowId, runId });
+      try { save((previous) => previous.map((item) => item.id === flow.id ? { ...item, lastRequest: { id: runId, at: Date.now() } } : item)); }
+      catch { log.warn("could not record Power Automate launch request"); }
       return { status: "launch-requested" };
-    } finally {
-      launching.delete(id);
-    }
+    }, (error) => error instanceof Refusal ? error.message : "Windows couldn’t open this flow. Check Power Automate’s installation and sign-in.");
+    if (result.error) throw new Refusal(result.error);
+    return { status: result.run.status };
   },
   desktop_flow_remove: ({ id }: { id: string }) => {
-    authorizeIntegration("delete", "user", supported() && !launching.has(id));
+    authorizeIntegration("delete", "user", supported() && !workflowActive(id));
     save((previous) => previous.filter((item) => item.id !== id));
   },
 });

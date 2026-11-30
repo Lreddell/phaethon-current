@@ -498,7 +498,7 @@ export function AutomationsSection() {
     <>
       <JobsGroup jobs={jobs} spaces={spaces} running={running} mark={mark} />
       <SchedulesGroup jobs={jobs} spaces={spaces} running={running} mark={mark} />
-      <WorkflowsGroup />
+      <WorkflowsGroup spaces={spaces} />
       {platform() === "win32" ? <DesktopFlowsGroup /> : null}
     </>
   );

@@ -42,6 +42,7 @@ export type HostOp =
   | { op: "explorerLink"; action: "status" | "enable" | "disable" }
   | { op: "mailCredentialAvailable" }
   | { op: "mailCredential"; user: string; server: string; method: "IMAP" | "SMTP"; ticket: string }
+  | { op: "confirmShortcut"; name: string; space: string; input: string }
   /** Opens a sign-in window with its own cookie partition. Resolves with a window id. */
   | { op: "windowOpen"; url: string; title: string; partition: string; width?: number; height?: number }
   /** Cookies the window's session holds for `url`, or every cookie it holds when `url` is left out. */
