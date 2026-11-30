@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SCHEDULER_INTERVAL, type SchedulerStatus } from "#shared/os-scheduler";
+import { SCHEDULER_INTERVAL, schedulerLabel, type SchedulerStatus } from "#shared/os-scheduler";
 import { SkeletonRows } from "@/components/skeletons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -46,11 +46,12 @@ function BackgroundLauncherRow() {
     finally { setPending(false); }
   };
   const state = launcher.data;
-  if (!state || state.state === "unsupported") return null;
+  if (!state?.provider || state.state === "unsupported") return null;
+  const provider = schedulerLabel[state.provider];
   return (
     <Row label="Relaunch for scheduled tasks" description={state.reason ?? (state.enabled
-      ? `Windows Task Scheduler checks every ${SCHEDULER_INTERVAL} minutes while you’re signed in. Phaethon opens without a window if it was closed.`
-      : `Let Windows start Phaethon every ${SCHEDULER_INTERVAL} minutes while you’re signed in, even after you quit the app.`)}>
+      ? `${provider} checks every ${SCHEDULER_INTERVAL} minutes while you’re signed in. Phaethon opens without a window if it was closed.`
+      : `Allow ${provider} to check every ${SCHEDULER_INTERVAL} minutes while you’re signed in, even after you quit Phaethon.`)}>
       {state.enabled && (state.state === "repair" || state.state === "unavailable")
         ? <Button size="xs" variant="outline" disabled={pending} onClick={() => void change(true)}>Repair</Button>
         : null}
