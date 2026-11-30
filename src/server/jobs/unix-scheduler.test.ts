@@ -27,7 +27,7 @@ it("quotes the macOS bundle, runs in the desktop session, and passes only the sc
 it("quotes the Linux executable in a desktop-session user timer", () => {
   const longName = 'Phaethon "$100%"';
   const { service, timer } = systemdUnits(id, `/opt/Apps/${longName}`);
-  expect(service).toContain(`ExecStart=":/opt/Apps/Phaethon \\"$100%%\\"" ${SCHEDULER_FLAG}`);
+  expect(service).toContain(`ExecStart=:/bin/sh -c 'exec "$@"' phaethon-scheduler "/opt/Apps/Phaethon \\"$100%%\\"" ${SCHEDULER_FLAG}`);
   expect(service).toContain("Requisite=graphical-session.target");
   expect(timer).toContain(`OnUnitInactiveSec=${SCHEDULER_INTERVAL}min`);
   expect(timer).toContain("WantedBy=graphical-session.target");

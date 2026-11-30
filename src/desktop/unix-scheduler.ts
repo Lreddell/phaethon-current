@@ -92,7 +92,9 @@ export async function macRegistration(appId: string, executable: string, action:
 export function systemdUnits(name: string, executable: string) {
   const quoted = executable.replace(/[\\"]/g, "\\$&").replace(/%/g, "%%");
   return {
-    service: `# ${managed}\n[Unit]\nDescription=Phaethon scheduled task check\nRequisite=graphical-session.target\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nType=exec\nExecStart=":${quoted}" ${SCHEDULER_FLAG}\n`,
+    // systemd restricts the executable token on some releases. The fixed wrapper
+    // takes the app path as an argument, with no interpolation into the script.
+    service: `# ${managed}\n[Unit]\nDescription=Phaethon scheduled task check\nRequisite=graphical-session.target\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nType=exec\nExecStart=:/bin/sh -c 'exec "$@"' phaethon-scheduler "${quoted}" ${SCHEDULER_FLAG}\n`,
     timer: `# ${managed}\n[Unit]\nDescription=Check Phaethon schedules while signed in\nPartOf=graphical-session.target\n\n[Timer]\nOnActiveSec=${SCHEDULER_INTERVAL}min\nOnUnitInactiveSec=${SCHEDULER_INTERVAL}min\nUnit=${name}.service\n\n[Install]\nWantedBy=graphical-session.target\n`,
   };
 }
