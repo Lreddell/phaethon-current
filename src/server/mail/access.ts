@@ -10,6 +10,7 @@ import { GraphMail } from "./graph.ts";
 import { graphAccounts } from "./graph-auth.ts";
 import { Gmail } from "./gmail.ts";
 import { gmailAuth } from "./google-auth.ts";
+import { StandardsMail, standardsMailAccounts } from "./standards.ts";
 import { Providers } from "../integrations/registry.ts";
 import { isMailApp, type MailAccount, type MailApp, type MailConnector } from "./types.ts";
 
@@ -107,6 +108,7 @@ const built = new Providers<MailApp, MailConnector>()
   .register("outlook-win", () => new WindowsOutlook())
   .register("graph", () => new GraphMail())
   .register("google-mail", () => new Gmail())
+  .register("imap-smtp", () => new StandardsMail())
   .register("fake", () => {
     const file = fakeMailPath();
     if (!file) throw new Refusal("No test mail.");
@@ -140,7 +142,13 @@ export function accountsFor(space: string, s = readMailSettings()): MailAccount[
     ...(s.connectors.graph ? graphAccounts() : []),
     ...(s.connectors["google-mail"] ? gmailAuth.accounts() : []),
   ].map((a) => a.key));
-  return s.known.filter((a) => s.connectors[a.app] === true && (s.access[a.key] ?? []).includes(space) &&
+  let standards: MailAccount[] = [];
+  if (s.connectors["imap-smtp"]) {
+    try { standards = standardsMailAccounts(); }
+    catch { /* Settings reports IMAP setup failures separately from the other connections. */ }
+  }
+  const available = [...s.known.filter((a) => a.app !== "imap-smtp"), ...standards];
+  return available.filter((a) => s.connectors[a.app] === true && (s.access[a.key] ?? []).includes(space) &&
     ((a.app !== "graph" && a.app !== "google-mail") || local.has(a.key)));
 }
 

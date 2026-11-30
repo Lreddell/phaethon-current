@@ -17,8 +17,11 @@ import {
   cancelGmail,
   connectGmail,
   connectGraph,
+  connectStandardsMail,
+  disableStandardsSmtp,
   disconnectGmail,
   disconnectGraph,
+  disconnectStandardsMail,
   gmailStatus,
   graphStatus,
   mailSettings,
@@ -27,6 +30,7 @@ import {
   setAllowedShortcuts,
   setConnector,
   setMailSettings,
+  standardsMailStatus,
   type MailAppView,
   type MailSettings,
   type MailView,
@@ -119,6 +123,75 @@ function GmailConnection({ app, onChanged }: { app: MailAppView; onChanged: () =
       <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({})}>Choose JSON and connect</Button>
     </Row> : local.data ? <EmptyRow>Use the desktop app to sign in to Gmail.</EmptyRow> : null}
     {pending === "sign-in" ? <Row label="Finish signing in in your browser"><Button size="xs" variant="outline" onClick={() => void cancelGmail()}>Cancel</Button></Row> : null}
+    {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
+  </div>;
+}
+
+function StandardsConnection({ app, onChanged }: { app: MailAppView; onChanged: () => Promise<void> }) {
+  const local = useLoad(standardsMailStatus, [], "mail:standards");
+  const [email, setEmail] = useState("");
+  const [imap, setImap] = useState("");
+  const [smtp, setSmtp] = useState<{ key: string; server: string; port: 465 | 587 } | null>(null);
+  const [pending, setPending] = useState<"connect" | "update" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const change = async (kind: "connect" | "update", task: () => Promise<unknown>) => {
+    setPending(kind);
+    setError(null);
+    try {
+      await task();
+      await Promise.all([local.reload(), onChanged()]);
+    } catch (e) { setError(cleanMessage(e)); }
+    finally { setPending(null); }
+  };
+  return <div>
+    <Row label={<span className="flex items-center gap-3"><AppMark app="imap-smtp" />IMAP and SMTP</span>}
+      description={app.reason ?? "Reads mail directly from your provider over IMAP. Sending requires a separate SMTP connection."} />
+    {local.data?.accounts.map((account) => <div key={account.key}>
+      <Row label={account.email} description={`IMAP ${account.imapHost} · ${account.smtpHost ? `SMTP ${account.smtpHost}:${account.smtpPort}` : "Read only"}`}>
+        <div className="flex flex-wrap justify-end gap-1">
+          <Button size="xs" variant="outline" disabled={!!pending || !local.data?.desktop}
+            onClick={() => void change("connect", () => connectStandardsMail({ key: account.key }))}>Reconnect IMAP</Button>
+          <Button size="xs" variant="outline" disabled={!!pending || !local.data?.desktop}
+            onClick={() => setSmtp({ key: account.key, server: account.smtpHost ?? "", port: account.smtpPort ?? 465 })}>
+            {account.smtpHost ? "Reconnect SMTP" : "Enable sending"}
+          </Button>
+          {account.smtpHost ? <Button size="xs" variant="ghost" disabled={!!pending}
+            onClick={() => void change("update", () => disableStandardsSmtp(account.key))}>Disable sending</Button> : null}
+          <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("update", async () => {
+            await disconnectStandardsMail(account.key);
+            if (smtp?.key === account.key) setSmtp(null);
+          })}>Disconnect</Button>
+        </div>
+      </Row>
+      {smtp?.key === account.key ? <Row label="SMTP server" description="Use the submission hostname and encrypted port given by your provider.">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Input aria-label="SMTP hostname" placeholder="smtp.example.com" size="compact" value={smtp.server}
+            disabled={!!pending} onChange={(e) => setSmtp({ ...smtp, server: e.target.value })} />
+          <SmallSelect label="SMTP port" value={String(smtp.port)} disabled={!!pending}
+            options={[{ value: "465", label: "465 · TLS" }, { value: "587", label: "587 · STARTTLS" }]}
+            onChange={(value) => setSmtp({ ...smtp, port: value === "587" ? 587 : 465 })} />
+          <Button size="xs" variant="outline" disabled={!!pending || !smtp.server.trim()} onClick={() => void change("connect", async () => {
+            await connectStandardsMail({ ...smtp, smtp: true });
+            setSmtp(null);
+          })}>Verify SMTP</Button>
+          <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => setSmtp(null)}>Cancel</Button>
+        </div>
+      </Row> : null}
+    </div>)}
+    {local.data?.desktop ? <Row label="Connect an IMAP account" description="Use a provider-issued app password in the desktop prompt. IMAP uses TLS on port 993.">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Input aria-label="Mail account email" type="email" placeholder="you@example.com" size="compact" value={email}
+          disabled={!!pending} onChange={(e) => setEmail(e.target.value)} />
+        <Input aria-label="IMAP hostname" placeholder="imap.example.com" size="compact" value={imap}
+          disabled={!!pending} onChange={(e) => setImap(e.target.value)} />
+        <Button size="xs" variant="outline" disabled={!!pending || !email.trim() || !imap.trim()} onClick={() => void change("connect", async () => {
+          await connectStandardsMail({ email, server: imap });
+          setEmail("");
+          setImap("");
+        })}>Connect IMAP</Button>
+      </div>
+    </Row> : null}
+    {pending === "connect" ? <Row label="Complete or cancel the app password prompt"><Spinner className="size-4" /></Row> : null}
     {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
   </div>;
 }
@@ -336,6 +409,7 @@ export function MailSection() {
           {(v) => (v.apps.length ? v.apps.map((a) => {
             if (a.app === "graph") return <GraphConnection key={a.app} app={a} onChanged={state.reload} />;
             if (a.app === "google-mail") return <GmailConnection key={a.app} app={a} onChanged={state.reload} />;
+            if (a.app === "imap-smtp") return <StandardsConnection key={a.app} app={a} onChanged={state.reload} />;
             return <ConnectorRow key={a.app} app={a} onChanged={state.reload} />;
           }) : <EmptyRow>No mail app can be used on this computer.</EmptyRow>)}
         </Loader>

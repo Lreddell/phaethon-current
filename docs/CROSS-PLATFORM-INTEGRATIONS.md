@@ -12,6 +12,7 @@ This keeps Electron and provider-specific SDKs out of the agent tool interface. 
 | --- | --- | --- | --- |
 | Microsoft mailbox | Graph | Graph | Graph |
 | Gmail mailbox | Gmail API | Gmail API | Gmail API |
+| Standards-based mailbox | TLS IMAP and optional SMTP | TLS IMAP and optional SMTP | TLS IMAP and optional SMTP with Zenity for setup |
 | Calendar | Microsoft Graph and Google Calendar API | Microsoft Graph and Google Calendar API | Microsoft Graph and Google Calendar API |
 | File search | Windows Search and bounded Space search | Spotlight and bounded Space search | Bounded Space search |
 | Native mail app | Running classic Outlook profile | Apple Mail and legacy Outlook with Automation permission | — |
@@ -22,7 +23,7 @@ This keeps Electron and provider-specific SDKs out of the agent tool interface. 
 | Shell import | Optional File Explorer Send to shortcut | Desktop file picker and drag-and-drop | Desktop file picker and drag-and-drop |
 | Window accessibility | Attended Windows UI Automation in Settings | — | — |
 
-IMAP/SMTP sign-in and macOS and Linux scheduled relaunch remain open.
+Scheduled relaunch on macOS and Linux remains open.
 
 ## Connect Microsoft mail
 
@@ -39,6 +40,14 @@ For **Classic Outlook for Windows**, open classic Outlook and sign in to the des
 Enable the Gmail API in your Google Cloud project, configure the consent screen, and create a **Desktop app** OAuth client. Add the Gmail account as a test user if the project is in testing mode. In **Settings → Mail & connectors → Gmail**, choose the downloaded client JSON and finish in the browser. Then assign the account to the Spaces that need it. Phaethon stores the client credential and refresh token in the OS keychain. **Enable sending** grants `gmail.send`. **Enable mailbox drafts** grants `gmail.compose` so Phaethon can save a reviewed message in Gmail Drafts. Phaethon’s send action still requires the separate send grant and the existing outbox approval. [Google desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) and [Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes).
 
 Gmail read and draft scopes are restricted, and sending is sensitive. Public distribution needs Google’s OAuth verification and may need a security assessment if data is stored or transmitted through servers. When an agent in an assigned Space reads a message, the requested content can be sent to the selected model connection. A development OAuth client is intended for its permitted test accounts. No Google client credential ships with this app. [Google’s restricted scope verification requirements](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
+
+## Connect another mail provider
+
+Use **Settings → Mail & connectors → IMAP and SMTP** when your provider supports app-specific passwords. Enter the full email address and the provider’s public IMAP hostname. Select **Connect IMAP** and enter the app password in the desktop prompt. On Linux, the desktop must have Zenity and an available display to open the prompt. The app password is stored in the OS credential store. Phaethon verifies the server certificate and connects using TLS on port 993.
+
+Assign the account to the Spaces that need it. Search checks the most recent 500 envelopes in the selected mailbox. Opening a message reads it without changing its read status. The maximum message size is 6 MB. Drafts stay in Phaethon.
+
+To send, select **Enable sending** beside the account and verify the provider’s SMTP submission hostname and encrypted port. Use port 465 for TLS or 587 for required STARTTLS. Verification authenticates without sending a message. Each send still requires the existing draft approval and countdown. Choose **Disable sending** to remove the SMTP credential or **Disconnect** to remove both credentials and the account’s Space assignments. [ImapFlow TLS options](https://imapflow.com/docs/api/imapflow-client/) and [Nodemailer TLS options](https://nodemailer.com/smtp#tls-options).
 
 ## Connect a calendar
 

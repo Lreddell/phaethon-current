@@ -143,7 +143,7 @@ export const NOTE_PROFILE: ToolDef = {
 export const MAIL_SEARCH: ToolDef = {
   name: "mail_search",
   description:
-    "Find email in this space's mail accounts (through the Mail app on the user's computer). Matches the sender and subject, newest first; returns refs for mail_read. Searching a large mailbox takes a few seconds, so narrow it with from, text and days.",
+    "Find email in this space's connected mail accounts. Matches the sender and subject, newest first; returns refs for mail_read. Searching a large mailbox takes a few seconds, so narrow it with from, text and days.",
   input_schema: {
     type: "object",
     properties: {

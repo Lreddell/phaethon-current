@@ -17,8 +17,11 @@ import { draftForBlock } from "./block.ts";
 import { appIcon } from "./app-icons.ts";
 import { cancelGraphSignIn, connectGraph, disconnectGraph, graphAccounts } from "./graph-auth.ts";
 import { gmailAuth } from "./google-auth.ts";
+import { standardsAuth, standardsPromptAvailable } from "./standards-auth.ts";
+import { standardsMailAccounts } from "./standards.ts";
 import { host } from "../host.ts";
 import { IntegrationFailure, type Health } from "../integrations/registry.ts";
+import { authorizeIntegration } from "../integrations/policy.ts";
 
 /** Settings › Mail & connectors, and the draft card's buttons. */
 
@@ -41,7 +44,7 @@ async function appsView() {
     }
     return { app, label: provider.label, enabled: s.connectors[app] === true, state: health.state,
       ok: health.state === "ready" || (health.state === "setup" && app !== "outlook-win"), reason: health.reason,
-      data: app === "graph" || app === "google-mail" ? "cloud" : "local" };
+      data: app === "graph" || app === "google-mail" || app === "imap-smtp" ? "cloud" : "local" };
   }));
 }
 
@@ -94,6 +97,15 @@ const space_ = (s: unknown) => {
   return s;
 };
 
+function syncStandardsMail(disconnected?: string) {
+  const accounts = standardsMailAccounts();
+  updateMailSettings((s) => {
+    if (disconnected) delete s.access[disconnected];
+    s.connectors["imap-smtp"] = accounts.length > 0;
+    s.known = [...s.known.filter((a) => a.app !== "imap-smtp"), ...accounts];
+  });
+}
+
 commands({
   mail_settings_get: async () => ({ settings: readMailSettings(), apps: await appsView(), delays: SEND_DELAYS, spaces: spaceIds() }),
 
@@ -137,6 +149,24 @@ commands({
       s.known = s.known.filter((a) => a.key !== key);
       if (!s.known.some((a) => a.app === "google-mail")) s.connectors["google-mail"] = false;
     });
+  },
+
+  mail_standards_status: async () => ({ desktop: await standardsPromptAvailable(), accounts: standardsAuth.accounts() }),
+  mail_standards_connect: async (input: { key?: unknown; email?: unknown; server?: unknown; smtp?: unknown; port?: unknown }, ctx) => {
+    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    const account = await standardsAuth.connect(input ?? {}, ctx.signal);
+    syncStandardsMail();
+    return account;
+  },
+  mail_standards_disable_smtp: ({ key }: { key: string }) => {
+    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    standardsAuth.disableSmtp(key);
+    syncStandardsMail();
+  },
+  mail_standards_disconnect: ({ key }: { key: string }) => {
+    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    standardsAuth.disconnect(key);
+    syncStandardsMail(key);
   },
 
   mail_settings_set: ({ patch }: { patch: Partial<Pick<MailSettings, "allowSend" | "sendDelaySeconds" | "indexForPeople" | "addPeopleFromMail">> }) =>

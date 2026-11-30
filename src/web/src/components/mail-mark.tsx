@@ -50,5 +50,5 @@ export function AppMark({ app, className }: { app: MailApp | "shortcuts"; classN
 
 export function appLabel(app: MailApp): string {
   return app === "apple-mail" ? "Apple Mail" : app === "outlook" || app === "outlook-win" ? "Outlook" :
-    app === "graph" ? "Microsoft Graph" : app === "google-mail" ? "Gmail" : "Test mail";
+    app === "graph" ? "Microsoft Graph" : app === "google-mail" ? "Gmail" : app === "imap-smtp" ? "IMAP and SMTP" : "Test mail";
 }

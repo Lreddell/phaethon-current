@@ -10,6 +10,7 @@ import { SCHEDULER_FLAG } from "../shared/os-scheduler.ts";
 import { BackgroundLauncher } from "./background-launcher.ts";
 import { explorerArguments, forwardedExplorerArguments } from "./explorer-arguments.ts";
 import { ExplorerLink } from "./explorer-link.ts";
+import { askMailCredential, mailPromptAvailable } from "./mail-credential.ts";
 import { createTray } from "./tray.ts";
 import { desktopStatus, describeStatus, windowsOverlay } from "./windows-status.ts";
 import { startCore, type CoreProcess } from "./core-process.ts";
@@ -299,6 +300,11 @@ async function handle(op: HostOp): Promise<unknown> {
       return launcher.configure(op.action);
     case "explorerLink":
       return explorer.change(op.action);
+    case "mailCredentialAvailable":
+      return !captureTo && mailPromptAvailable();
+    case "mailCredential":
+      if (!mainWindow?.isVisible() || captureTo) throw new Error("Open the Phaethon window to connect a mail account.");
+      return askMailCredential(op.user, op.server, op.method, op.ticket, mainWindow.getNativeWindowHandle());
     case "pickFolder": {
       const parent = parentWindow();
       const options = { title: op.title, defaultPath: op.defaultPath, properties: ["openDirectory", "createDirectory"] as Array<"openDirectory" | "createDirectory"> };

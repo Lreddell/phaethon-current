@@ -97,7 +97,7 @@ export const deletePerson = (id: string) => write("people:", invoke<boolean>("pe
 
 // ---- Mail ---------------------------------------------------------------------
 
-export type MailApp = "apple-mail" | "outlook" | "outlook-win" | "graph" | "google-mail" | "fake";
+export type MailApp = "apple-mail" | "outlook" | "outlook-win" | "graph" | "google-mail" | "imap-smtp" | "fake";
 export type MailProvider = "icloud" | "gmail" | "outlook" | "exchange" | "yahoo" | "school" | "other";
 export type MailAccount = { key: string; app: MailApp; name: string; emails: string[]; fullName?: string; provider: MailProvider; enabled: boolean; canSend?: boolean; canOpen?: boolean };
 export type MailSettings = {
@@ -129,6 +129,13 @@ export const gmailStatus = () => invoke<{ desktop: boolean; accounts: GmailAccou
 export const connectGmail = (input: { key?: string; scope?: string; replaceClient?: boolean }) => write("mail:", invoke<GmailAccount>("mail_gmail_connect", input));
 export const cancelGmail = () => invoke<void>("mail_gmail_cancel");
 export const disconnectGmail = (key: string) => write("mail:", invoke<void>("mail_gmail_disconnect", { key }));
+
+type StandardsAccount = { key: string; email: string; imapHost: string; smtpHost?: string; smtpPort?: 465 | 587 };
+export const standardsMailStatus = () => invoke<{ desktop: boolean; accounts: StandardsAccount[] }>("mail_standards_status");
+export const connectStandardsMail = (input: { email: string; server: string } | { key: string; smtp?: true; server?: string; port?: 465 | 587 }) =>
+  write("mail:", invoke<StandardsAccount>("mail_standards_connect", input));
+export const disableStandardsSmtp = (key: string) => write("mail:", invoke<void>("mail_standards_disable_smtp", { key }));
+export const disconnectStandardsMail = (key: string) => write("mail:", invoke<void>("mail_standards_disconnect", { key }));
 export const getShortcuts = (space?: string) => invoke<{ names: string[]; error?: string; allowed: string[] | Record<string, string[]> }>("shortcuts_get", space ? { space } : {});
 export const setAllowedShortcuts = (space: string, names: string[]) => write("mail:shortcuts", invoke<{ allowed: Record<string, string[]> }>("shortcuts_allowed_set", { space, names }));
 
