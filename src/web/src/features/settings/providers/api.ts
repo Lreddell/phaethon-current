@@ -104,6 +104,11 @@ export const setProviderUrl = (provider: ProviderId, url: string | null) =>
   announce("provider", invoke<void>("settings_set_provider_url", { provider, url }));
 export const setApiKey = (provider: ProviderId, key: string) => announce("key", invoke<void>("api_key_set", { provider, key }));
 export const clearApiKey = (provider: ProviderId) => announce("key", invoke<void>("api_key_clear", { provider }));
+export const signInReallms = (useSavedCredentials?: boolean) =>
+  announce(
+    "key",
+    invoke<{ keyExpiresAt: number | null }>("reallms_sign_in", useSavedCredentials === undefined ? {} : { useSavedCredentials }),
+  );
 /** Checks a key with one cheap request to that provider only, without saving it. */
 export const checkApiKey = (provider: ProviderId, key: string) =>
   invoke<KeyCheck>("api_key_check", provider === "anthropic" ? { key } : { key, provider });

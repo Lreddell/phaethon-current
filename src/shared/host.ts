@@ -34,9 +34,15 @@ export type HostOp =
   | { op: "revealPath"; path: string }
   | { op: "openExternal"; url: string }
   /** Opens a sign-in window with its own cookie partition. Resolves with a window id. */
-  | { op: "windowOpen"; url: string; title: string; partition: string; width?: number; height?: number }
+  | { op: "windowOpen"; url: string; title: string; partition: string; width?: number; height?: number; show?: boolean }
   /** Cookies the window's session holds for `url`, or every cookie it holds when `url` is left out. */
   | { op: "windowCookies"; window: number; url?: string }
+  /** Reads a single `localStorage` key from the sign-in window, only when its current origin matches `origin`. */
+  | { op: "windowLocalStorage"; window: number; origin: string; key: string }
+  /** Fills a login form in the sign-in window, only when its current host is in `allowedHosts`. Never returns secrets. */
+  | { op: "windowAutofill"; window: number; allowedHosts: string[]; username: string; password: string; submit?: boolean }
+  /** Shows and focuses a sign-in window (for example when a silent refresh needs Duo). */
+  | { op: "windowShow"; window: number }
   | { op: "windowClose"; window: number }
   /** Brings an open sign-in window to the front. */
   | { op: "windowFocus"; window: number }

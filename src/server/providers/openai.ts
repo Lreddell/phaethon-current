@@ -418,7 +418,7 @@ export async function checkKey(p: Preset, base: string, rawKey: string): Promise
     return { ok: false, problem: "billing", message: `Your ${p.name} account is out of credit or has a billing problem. Add credit with ${p.name}, then try again.` };
   }
   if (res.status === 401 && p.id === "reallms") {
-    return { ok: false, problem: "rejected", message: "REALLMS didn’t accept this token. It may have expired (they last 7 days) or be missing a part. Sign in again at reallms.rescloud.iu.edu and copy the whole token." };
+    return { ok: false, problem: "rejected", message: "IU REALLMS didn’t accept this sign-in. It may have expired (sessions last 7 days). Sign in again in Settings › AI & Models › IU REALLMS." };
   }
   if (res.status === 401 || res.status === 403 || isInvalidKeyError(res.status, info)) {
     return { ok: false, problem: "rejected", message: `${who(p)} didn’t accept this key. It may have been deleted, or part of it is missing. Copy it again and paste it here.` };

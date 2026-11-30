@@ -32,7 +32,7 @@ import {
   setProviderUrl,
 } from "../providers/api";
 import { isAdded, providerModel, providerNeed, readableModel } from "../providers/logic";
-import { KeyRow, ModelRow, type Server, ServerRow, UrlRow } from "../providers/rows";
+import { KeyRow, ModelRow, ReallmsRow, type Server, ServerRow, UrlRow } from "../providers/rows";
 import { MODELS_COPY as C } from "./copy";
 
 /**
@@ -430,7 +430,19 @@ function ServiceRow({ p, settings, open, onToggle, onChanged, rowRef }: { p: Pro
       : p.local && server && !running
         ? { tone: "error", text: C.status.notRunning }
         : need
-          ? { tone: "warning", text: need.field === "model" ? C.status.chooseModel : need.field === "key" ? C.status.needsKey : C.status.needsAddress }
+          ? {
+              tone: need.field === "key" && p.id === "reallms" && p.hasKey ? "error" : "warning",
+              text:
+                need.field === "model"
+                  ? C.status.chooseModel
+                  : need.field === "key"
+                    ? p.id === "reallms"
+                      ? p.hasKey
+                        ? "Expired"
+                        : "Sign in"
+                      : C.status.needsKey
+                    : C.status.needsAddress,
+            }
           : { tone: "ready", text: C.status.ready };
 
   const tagline = p.local && running && !added ? <span className="text-success-foreground">{C.status.foundLocal}</span> : C.taglines[p.id];
@@ -451,7 +463,11 @@ function ServiceRow({ p, settings, open, onToggle, onChanged, rowRef }: { p: Pro
       />
       <Panel id={panelId} open={open}>
         {p.editableBase ? <UrlRow p={p} onChanged={onChanged} /> : null}
-        {p.key !== "none" ? <KeyRow p={p} autoFocus={!added && !p.editableBase} onChanged={onChanged} /> : null}
+        {p.id === "reallms" ? (
+          <ReallmsRow p={p} onChanged={onChanged} />
+        ) : p.key !== "none" ? (
+          <KeyRow p={p} autoFocus={!added && !p.editableBase} onChanged={onChanged} />
+        ) : null}
         {p.local ? <ServerRow p={p} server={server} onCheck={() => void check()} /> : null}
         <ModelRow p={p} settings={settings} onChanged={onChanged} />
         {removable ? removal.button : null}

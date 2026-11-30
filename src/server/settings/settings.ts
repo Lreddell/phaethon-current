@@ -47,6 +47,8 @@ export type VaultSettings = {
   autoFallback: boolean;
   /** Raw JSON: running in the menu bar, at login, automations paused (background/background.ts). */
   background?: unknown;
+  /** Raw JSON: course-site auto-sync settings (lms/auto-sync.ts). */
+  lms?: unknown;
 };
 
 export const DEFAULT_SETTINGS: Readonly<VaultSettings> = Object.freeze({
@@ -73,7 +75,7 @@ function optString(value: unknown): string | null | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "allowWrites", "memory", "digest", "notifications", "background"] as const;
+const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "allowWrites", "memory", "digest", "notifications", "background", "lms"] as const;
 
 let settingsCache: { file: string; mtimeMs: number; size: number; value: VaultSettings } | undefined;
 

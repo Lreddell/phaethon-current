@@ -541,6 +541,13 @@ let exams: { id: string; course?: string; title: string; date: string }[] = empt
       { id: "e2", course: "Calculus II", title: "Midterm 2", date: localDate(12) },
     ];
 let planState = { studyDays: [0, 1, 2, 3, 4, 5], sessionsPerDay: 3, sessionMinutes: 25, done: [] as string[] };
+let lmsSyncSettings = { autoSyncCanvas: false, intervalHours: 6 as 1 | 3 | 6 | 12 | 24 };
+let iuCreds: { saved: boolean; username: string | null; autoFill: boolean; updatedAt: number | null } = {
+  saved: false,
+  username: null,
+  autoFill: true,
+  updatedAt: null,
+};
 
 // ---- Handlers ----
 
@@ -621,6 +628,48 @@ export default {
   lms_disconnect: (args: Args) => {
     const c = connections.find((x) => x.id === args.connection);
     if (c) c.signedIn = false;
+  },
+  lms_sync_settings_get: () => ({ ...lmsSyncSettings }),
+  lms_sync_settings_set: (args: Args) => {
+    if (typeof args.autoSyncCanvas === "boolean") lmsSyncSettings.autoSyncCanvas = args.autoSyncCanvas;
+    if (typeof args.intervalHours === "number" && [1, 3, 6, 12, 24].includes(args.intervalHours)) {
+      lmsSyncSettings.intervalHours = args.intervalHours as 1 | 3 | 6 | 12 | 24;
+    }
+    return { ...lmsSyncSettings };
+  },
+  lms_auto_sync_now: async () => {
+    await sleep(400);
+    const canvas = connections.filter((c) => c.kind === "canvas" && c.courses.length > 0);
+    if (!canvas.length) return { summary: "No imported Canvas courses to sync." };
+    const total = canvas.reduce((sum, c) => sum + c.courses.length, 0);
+    for (const c of canvas) c.lastSync = Date.now();
+    return { summary: `Updated ${total} course${total === 1 ? "" : "s"} across ${canvas.length} Canvas site${canvas.length === 1 ? "" : "s"}.` };
+  },
+  iu_credentials_get: () => ({ ...iuCreds }),
+  iu_credentials_set: (args: Args) => {
+    if (typeof args.username === "string") {
+      const username = args.username.trim();
+      if (!username) throw "Enter your IU username (without spaces).";
+      iuCreds = {
+        saved: true,
+        username,
+        autoFill: typeof args.autoFill === "boolean" ? args.autoFill : iuCreds.autoFill,
+        updatedAt: Date.now(),
+      };
+    } else if (typeof args.autoFill === "boolean") {
+      if (!iuCreds.saved) throw "Save your IU login first.";
+      iuCreds = { ...iuCreds, autoFill: args.autoFill, updatedAt: Date.now() };
+    }
+    return { ...iuCreds };
+  },
+  iu_credentials_clear: () => {
+    iuCreds = { saved: false, username: null, autoFill: true, updatedAt: null };
+    return { ...iuCreds };
+  },
+  iu_credentials_fill_active: async () => {
+    await sleep(150);
+    if (!iuCreds.saved) throw "No saved IU login is stored on this computer.";
+    return { filled: true, submitted: true };
   },
   course_access_get: (args: Args) => {
     if (args.space != null) spaceOk(args);

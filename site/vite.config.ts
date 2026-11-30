@@ -122,7 +122,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), prerender(), preloadFonts()],
   resolve: { alias },
   build: {
-    rollupOptions: { input: ["index.html", "download.html", "status.html"].map((f) => path.resolve(root, f)) },
+    rollupOptions: { input: ["index.html", "download.html", "status.html", "iu.html"].map((f) => path.resolve(root, f)) },
     outDir: "dist",
     emptyOutDir: true,
     assetsInlineLimit: 0,

@@ -159,7 +159,8 @@ describe("keys that expire (sign-in tokens)", () => {
   it("an expired saved key needs replacing; a live one doesn't", () => {
     const s = { model: "claude-opus-5-5" };
     const reallms = p({ id: "reallms", name: "IU REALLMS", hasKey: true, model: "gemma-4-31B-it" });
-    expect(providerNeed({ ...reallms, keyExpiresAt: now - 1 }, s, now)).toEqual({ field: "key", text: "Your IU REALLMS key has expired. Paste a new one." });
+    expect(providerNeed({ ...reallms, hasKey: false }, s, now)).toEqual({ field: "key", text: "Sign in with your IU account." });
+    expect(providerNeed({ ...reallms, keyExpiresAt: now - 1 }, s, now)).toEqual({ field: "key", text: "Your IU REALLMS sign-in has expired. Sign in again." });
     expect(providerNeed({ ...reallms, keyExpiresAt: now + h }, s, now)).toBeNull();
     expect(providerNeed(reallms, s, now)).toBeNull();
     expect(PROVIDER_IDS).toContain("reallms");

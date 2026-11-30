@@ -306,6 +306,7 @@ async function handle(op: HostOp): Promise<unknown> {
       await shell.openExternal(op.url);
       return null;
     case "windowOpen": {
+      const visible = op.show !== false;
       const window = new BrowserWindow({
         width: op.width ?? 980,
         height: op.height ?? 760,
@@ -313,7 +314,8 @@ async function handle(op: HostOp): Promise<unknown> {
         minWidth: 480,
         minHeight: 480,
         center: true,
-        parent: mainWindow,
+        show: visible,
+        parent: visible ? mainWindow : undefined,
         webPreferences: { partition: op.partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
       });
       lockPermissions(window.webContents.session, NO_PERMISSIONS);
@@ -366,6 +368,103 @@ async function handle(op: HostOp): Promise<unknown> {
       if (!window) throw new Error("That sign-in window is closed.");
       const cookies = await window.webContents.session.cookies.get(op.url ? { url: op.url } : {});
       return cookies.map((c) => ({ name: c.name, value: c.value, domain: c.domain ?? "", path: c.path ?? "/", secure: c.secure ?? false, httpOnly: c.httpOnly ?? false, expires: c.expirationDate }));
+    }
+    case "windowLocalStorage": {
+      const window = signInWindows.get(op.window);
+      if (!window) throw new Error("That sign-in window is closed.");
+      let current: URL;
+      let target: URL;
+      try {
+        current = new URL(window.webContents.getURL());
+        target = new URL(op.origin);
+      } catch {
+        return null;
+      }
+      if (current.origin !== target.origin) return null;
+      const value = await window.webContents.executeJavaScript(
+        `(() => { try { const v = window.localStorage.getItem(${JSON.stringify(op.key)}); return typeof v === "string" ? v : null; } catch { return null; } })()`,
+      );
+      return typeof value === "string" ? value : null;
+    }
+    case "windowAutofill": {
+      const window = signInWindows.get(op.window);
+      if (!window) throw new Error("That sign-in window is closed.");
+      let current: URL;
+      try {
+        current = new URL(window.webContents.getURL());
+      } catch {
+        return { filled: false, submitted: false };
+      }
+      const hostName = current.hostname.toLowerCase();
+      const allowedProtocol =
+        current.protocol === "https:" ||
+        (process.env.PHAETHON_TEST === "1" && current.protocol === "http:" && (hostName === "127.0.0.1" || hostName === "localhost"));
+      const allowedHosts = op.allowedHosts.map((h) => h.toLowerCase());
+      if (!allowedProtocol || !allowedHosts.includes(hostName)) return { filled: false, submitted: false };
+      const script = `((u, p, submit) => {
+        const visible = (el) => {
+          if (!el || el.disabled || el.readOnly) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const pass = [
+          'input[name="j_password"]',
+          'input[name="password"]',
+          'input#password',
+          'input[autocomplete="current-password"]',
+          'input[type="password"]'
+        ].map((s) => document.querySelector(s)).find((el) => el instanceof HTMLInputElement && visible(el));
+        if (!pass) return { filled: false, submitted: false };
+        const scope = pass.form || document;
+        const user = [
+          'input[name="j_username"]',
+          'input[name="username"]',
+          'input#username',
+          'input[autocomplete="username"]',
+          'input[type="email"]',
+          'input[type="text"]'
+        ].map((s) => scope.querySelector(s)).find((el) => el instanceof HTMLInputElement && el !== pass && visible(el));
+        if (!user) return { filled: false, submitted: false };
+        const setVal = (el, val) => {
+          const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+          if (desc && desc.set) desc.set.call(el, val);
+          else el.value = val;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        setVal(user, u);
+        setVal(pass, p);
+        if (!submit) return { filled: true, submitted: false };
+        const form = pass.form || user.form;
+        const btn = [
+          'button[name="_eventId_proceed"]',
+          'button[type="submit"]',
+          'input[type="submit"]',
+          'button#login-button'
+        ].map((s) => (form || document).querySelector(s)).find((el) => el instanceof HTMLElement && visible(el));
+        if (btn) {
+          btn.click();
+          return { filled: true, submitted: true };
+        }
+        if (form) {
+          if (typeof form.requestSubmit === "function") form.requestSubmit();
+          else form.submit();
+          return { filled: true, submitted: true };
+        }
+        return { filled: true, submitted: false };
+      })(${JSON.stringify(op.username)}, ${JSON.stringify(op.password)}, ${JSON.stringify(op.submit !== false)})`;
+      const result = await window.webContents.executeJavaScript(script).catch(() => ({ filled: false, submitted: false }));
+      return result && typeof result === "object" && "filled" in result ? result : { filled: false, submitted: false };
+    }
+    case "windowShow": {
+      const window = signInWindows.get(op.window);
+      if (window && !window.isDestroyed()) {
+        window.show();
+        window.focus();
+      }
+      return null;
     }
     case "windowFocus":
       signInWindows.get(op.window)?.focus();

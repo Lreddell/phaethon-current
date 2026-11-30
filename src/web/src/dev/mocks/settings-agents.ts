@@ -271,11 +271,20 @@ const handlers: Record<string, (args: Args) => unknown> = {
   async api_key_clear({ provider }) {
     prov[provider as ProviderId].hasKey = false;
   },
+  async reallms_sign_in() {
+    await wait(600);
+    prov.reallms.hasKey = true;
+    return { keyExpiresAt: Date.now() + 6 * 86_400_000 + 3_600_000 };
+  },
   async models_list({ provider = "anthropic" }) {
     await wait(provider === "anthropic" ? 300 : 650);
     if (provider === "anthropic") return ANTHROPIC_MODELS;
     if (provider === "openrouter") return OPENROUTER_MODELS;
     if (provider === "ollama") return OLLAMA_MODELS;
+    if (provider === "reallms") return [
+      { id: "gemma-4-31B-it", name: "Gemma4 31B IT" },
+      { id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
+    ];
     if (provider === "lmstudio") throw "Nothing answers at http://127.0.0.1:1234/v1. Start LM Studio’s server, then try again.";
     if (provider === "openai") return [
       { id: "gpt-5.5", name: "gpt-5.5" },

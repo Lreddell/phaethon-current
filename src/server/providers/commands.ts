@@ -5,6 +5,7 @@ import * as anthropic from "./anthropic.ts";
 import * as openai from "./openai.ts";
 import { readKey } from "./build.ts";
 import { baseUrl, bindCustomKey, checkBase, isValidCompatModel, isValidModelId, keyFor, keyProblem, presetOrRefuse } from "./presets.ts";
+import { signInReallms } from "./reallms-login.ts";
 
 /**
  * Provider, key and model commands. Keys go from the renderer into the
@@ -79,6 +80,12 @@ commands({
     if (typeof key !== "string") return { ok: false, problem: "format", message: "That does not look like an API key." };
     if (p.id === "anthropic") return anthropic.checkKey(baseUrl(readSettings(), p), key);
     return openai.checkKey(p, baseUrl(readSettings(), p), key);
+  },
+
+  reallms_sign_in: async ({ useSavedCredentials }: { useSavedCredentials?: unknown }) => {
+    return signInReallms({
+      useSavedCredentials: typeof useSavedCredentials === "boolean" ? useSavedCredentials : undefined,
+    });
   },
 
   models_list: async ({ provider }: { provider?: unknown }) => {

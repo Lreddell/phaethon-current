@@ -4,6 +4,7 @@
  * later modules' startup tasks read the vault).
  */
 import "./spaces/storage.ts";
+import "./core/iu-credentials.ts";
 import "./system/commands.ts";
 import "./latex/commands.ts";
 import "./voice/commands.ts";

@@ -1,10 +1,12 @@
 import { spaceDir, vaultName } from "../core/vault.ts";
 import { canTrash } from "../files/manage.ts";
+import { allJobs, setJobEnabled } from "../jobs/scheduler.ts";
 import { onStart } from "../lifecycle.ts";
 import { log } from "../log.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { allCourses, parsePart, set as setAccess, view as accessView, visible, type Part } from "./access.ts";
+import { CANVAS_SYNC_JOB_ID, readLmsSyncSettings, runCanvasAutoSync, writeLmsSyncSettings } from "./auto-sync.ts";
 import { courseContent } from "./browse.ts";
 import { partitionFor, signIn } from "./login.ts";
 import { run as migrate } from "./migrate.ts";
@@ -46,14 +48,32 @@ function strings(v: unknown, what: string): string[] {
 commands({
   lms_schools: (a: { kind: unknown; query: unknown }) => schools(kindOf(a.kind), str(a.query, "The search")),
 
-  lms_connect: async (a: { kind: unknown; address: unknown; schoolName?: unknown }) => {
+  lms_connect: async (a: { kind: unknown; address: unknown; schoolName?: unknown; useSavedCredentials?: unknown }) => {
     const site = Site.create(kindOf(a.kind), str(a.address, "The address"));
     const given = typeof a.schoolName === "string" && a.schoolName.trim() ? a.schoolName : null;
     const school = given ?? (site.base.hostname || "your school");
     await probe(site);
-    const credential = await signIn(site, `Sign in to ${school}`, partitionFor(vaultName()));
+    const signInOpts =
+      a.useSavedCredentials === false
+        ? { useSavedIuCredentials: false }
+        : a.useSavedCredentials === true
+          ? { useSavedIuCredentials: true, forceSavedIuCredentials: true }
+          : {};
+    const credential = await signIn(site, `Sign in to ${school}`, partitionFor(vaultName()), signInOpts);
     return finishSignIn(site, credential, given);
   },
+
+  lms_sync_settings_get: () => readLmsSyncSettings(),
+
+  lms_sync_settings_set: (a: { autoSyncCanvas?: unknown; intervalHours?: unknown }) => {
+    const next = writeLmsSyncSettings(a);
+    if (allJobs().some((j) => j.id === CANVAS_SYNC_JOB_ID)) {
+      setJobEnabled(CANVAS_SYNC_JOB_ID, next.autoSyncCanvas);
+    }
+    return next;
+  },
+
+  lms_auto_sync_now: async () => ({ summary: await runCanvasAutoSync({ notify: false }) }),
 
   lms_connections: () => connections(),
 

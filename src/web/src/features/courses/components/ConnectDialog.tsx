@@ -5,10 +5,12 @@ import { LmsMark } from "@/components/site-mark";
 import { icons } from "@/components/icons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { fillActiveIuSignIn, getIuCredentials, type IuCredentialsStatus } from "@/lib/iu-credentials";
 import { cn } from "@/lib/utils";
 import { lmsConnect, lmsSchools } from "../api";
 import { checkAddress, connectionName, hostOf, isCancelled, KINDS, kindLabel } from "../lib/sites";
@@ -16,6 +18,15 @@ import type { LmsConnection, LmsKind, LmsSchool } from "../lib/types";
 import { useCourses } from "../store";
 
 type Step = "kind" | "address" | "waiting";
+
+function isIuTarget(target: string, schoolName?: string | null): boolean {
+  const host = hostOf(target).trim().toLowerCase();
+  if (host === "iu.instructure.com" || host === "iu.edu" || host.endsWith(".iu.edu") || host === "indiana.instructure.com") {
+    return true;
+  }
+  const name = (schoolName ?? "").toLowerCase();
+  return name.includes("indiana university");
+}
 
 /** Each kind's tile: a plain monogram, so the four rows tell apart at a glance without borrowing anyone's logo. */
 /**
@@ -41,9 +52,29 @@ export function ConnectDialog({
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [iuCreds, setIuCreds] = useState<IuCredentialsStatus | null>(null);
+  const [useSavedIu, setUseSavedIu] = useState(true);
+  const [fillingIu, setFillingIu] = useState(false);
   const attempt = useRef(0);
   const loadConnections = useCourses((s) => s.loadConnections);
   const connections = useCourses((s) => s.connections.data);
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    getIuCredentials()
+      .then((creds) => {
+        if (!live) return;
+        setIuCreds(creds);
+        setUseSavedIu(creds.autoFill);
+      })
+      .catch(() => {
+        if (live) setIuCreds(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -65,14 +96,15 @@ export function ConnectDialog({
 
   const info = KINDS.find((k) => k.kind === kind)!;
   const target = school?.address ?? address;
+  const showSavedIu = Boolean(iuCreds?.saved && iuCreds.username && isIuTarget(target, school?.name ?? again?.schoolName));
 
-  async function signIn(k: LmsKind, addr: string, schoolName?: string) {
+  async function signIn(k: LmsKind, addr: string, schoolName?: string, useSavedCredentials?: boolean) {
     const mine = ++attempt.current;
     setStep("waiting");
     setError(null);
     setNote(null);
     try {
-      const c = await lmsConnect(k, addr, schoolName);
+      const c = await lmsConnect(k, addr, schoolName, useSavedCredentials);
       void loadConnections();
       if (mine !== attempt.current) return;
       toast.success(`Connected to ${connectionName(c)}`);
@@ -92,10 +124,23 @@ export function ConnectDialog({
   }
 
   function submit() {
-    if (school) return void signIn(kind, school.address, school.name);
+    const savedChoice = showSavedIu ? useSavedIu : undefined;
+    if (school) return void signIn(kind, school.address, school.name, savedChoice);
     const checked = checkAddress(address, info.example);
     if (!checked.ok) return setError(checked.problem);
-    void signIn(kind, checked.address);
+    void signIn(kind, checked.address, undefined, savedChoice);
+  }
+
+  async function triggerSavedIuFill() {
+    setFillingIu(true);
+    try {
+      await fillActiveIuSignIn();
+      toast.success("Filled saved IU login");
+    } catch (e) {
+      toast.error("Couldn’t fill IU login", cleanMessage(e));
+    } finally {
+      setFillingIu(false);
+    }
   }
 
   function cancelWaiting() {
@@ -186,6 +231,12 @@ export function ConnectDialog({
                 {error ? <FieldError>{error}</FieldError> : <p className="text-2xs text-muted-foreground">Usually {info.hint}</p>}
                 {note ? <p className="text-muted-foreground text-xs">{note}</p> : null}
               </div>
+              {showSavedIu && iuCreds?.username ? (
+                <label className="flex cursor-pointer items-center gap-2 text-foreground text-sm">
+                  <Checkbox checked={useSavedIu} onCheckedChange={(v) => setUseSavedIu(v === true)} />
+                  <span>Use saved IU login ({iuCreds.username})</span>
+                </label>
+              ) : null}
             </DialogPanel>
             <DialogFooter>
               {again ? null : (
@@ -210,7 +261,13 @@ export function ConnectDialog({
                 Use the window that opened for {school?.name ?? (hostOf(target) || "your school")}. This closes by itself when you’re in.
               </DialogDescription>
             </DialogHeader>
-            <DialogFooter variant="bare" className="justify-center sm:justify-center">
+            <DialogFooter variant="bare" className="justify-center gap-2 sm:justify-center">
+              {showSavedIu ? (
+                <Button variant="secondary" size="sm" disabled={fillingIu} onClick={() => void triggerSavedIuFill()}>
+                  {fillingIu ? <Spinner size="sm" /> : null}
+                  Use saved IU login
+                </Button>
+              ) : null}
               <Button variant="outline" size="sm" onClick={cancelWaiting}>
                 Cancel
               </Button>
