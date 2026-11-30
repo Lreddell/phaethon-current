@@ -3,13 +3,14 @@ import path from "node:path";
 import { afterAll, afterEach, expect, it } from "vitest";
 import { call, tempHome } from "../../../tests/harness.ts";
 import { explorerArguments, forwardedExplorerArguments, localExplorerPath } from "../../desktop/explorer-arguments.ts";
+import { realpath } from "../core/fsx.ts";
 import { ensureVault, spaceDir } from "../core/vault.ts";
 import { host, setHost } from "../host.ts";
 import { receiveExplorerSelection } from "./explorer-import.ts";
 
 const env = tempHome("phaethon-explorer-import-");
 const originalHost = host();
-const fixture = fs.realpathSync(env.home);
+const fixture = realpath(env.home);
 ensureVault();
 afterEach(() => setHost(originalHost));
 afterAll(env.cleanup);
