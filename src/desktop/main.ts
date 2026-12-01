@@ -39,7 +39,8 @@ if (CHANNEL === "dev") {
 // Headless capture (scripts/capture.mjs) renders offscreen, skips the single-instance lock and uses
 // a throwaway browser profile, so a capture never reads or leaves state in the app's real one.
 if (captureTo) app.setPath("userData", process.env.PHAETHON_CAPTURE_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-capture-")));
-if (!captureTo && !app.requestSingleInstanceLock()) {
+const hasSingleInstanceLock = Boolean(captureTo) || app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
   app.quit();
 }
 
@@ -559,13 +560,6 @@ function watchMainWindow(window: BrowserWindow): void {
   });
 }
 
-// The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
-// window's own frame may ask.
-ipcMain.on("phaethon:connect", (event) => {
-  if (!core || event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
-  event.sender.postMessage("phaethon:port", null, [core.connect()]);
-});
-
 function bringBack(): void {
   if (captureTo) return;
   if (!mainWindow) return openApp();
@@ -575,60 +569,69 @@ function bringBack(): void {
   mainWindow.focus();
 }
 
-app.on("second-instance", bringBack);
-// macOS: clicking the Dock icon brings the window back.
-app.on("activate", bringBack);
-
-app.on("web-contents-created", (_e, contents) => {
-  contents.on("will-attach-webview", (event) => event.preventDefault());
-});
-
-app.whenReady().then(async () => {
-  lockPermissions(session.defaultSession, APP_PERMISSIONS);
-  core = await startCore({
-    entry: path.join(distDir, "server", "main.mjs"),
-    appVersion: app.getVersion(),
-    env: { PHAETHON_PACKAGED: app.isPackaged ? "1" : "", PHAETHON_SELF_UPDATE: canSelfUpdate() ? "1" : "0" },
-    handle,
-    onExit: (code) => {
-      if (!quitting) {
-        dialog.showErrorBox("Phaethon stopped", `Phaethon's core stopped unexpectedly (code ${code}). Restart the app to continue.`);
-        app.quit();
-      }
-    },
+if (hasSingleInstanceLock) {
+  // The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
+  // window's own frame may ask.
+  ipcMain.on("phaethon:connect", (event) => {
+    if (!core || event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
+    event.sender.postMessage("phaethon:port", null, [core.connect()]);
   });
-  serveApp();
-  if (!captureTo)
-    tray = createTray({
-      open: openApp,
-      action: (action) => {
-        if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] action: ${JSON.stringify(action)}`);
-        core?.emit({ kind: "trayAction", action });
+
+  app.on("second-instance", bringBack);
+  // macOS: clicking the Dock icon brings the window back.
+  app.on("activate", bringBack);
+
+  app.on("web-contents-created", (_e, contents) => {
+    contents.on("will-attach-webview", (event) => event.preventDefault());
+  });
+
+  app.whenReady().then(async () => {
+    lockPermissions(session.defaultSession, APP_PERMISSIONS);
+    core = await startCore({
+      entry: path.join(distDir, "server", "main.mjs"),
+      appVersion: app.getVersion(),
+      env: { PHAETHON_PACKAGED: app.isPackaged ? "1" : "", PHAETHON_SELF_UPDATE: canSelfUpdate() ? "1" : "0" },
+      handle,
+      onExit: (code) => {
+        if (!quitting) {
+          dialog.showErrorBox("Phaethon stopped", `Phaethon's core stopped unexpectedly (code ${code}). Restart the app to continue.`);
+          app.quit();
+        }
       },
-      quit: () => app.quit(),
     });
-  if (!captureTo && startHidden()) {
-    if (process.platform === "darwin") app.dock?.hide();
-  } else {
-    mainWindow = createMainWindow();
-    watchMainWindow(mainWindow);
-    if (captureTo) void capture(mainWindow);
-  }
-});
+    serveApp();
+    if (!captureTo)
+      tray = createTray({
+        open: openApp,
+        action: (action) => {
+          if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] action: ${JSON.stringify(action)}`);
+          core?.emit({ kind: "trayAction", action });
+        },
+        quit: () => app.quit(),
+      });
+    if (!captureTo && startHidden()) {
+      if (process.platform === "darwin") app.dock?.hide();
+    } else {
+      mainWindow = createMainWindow();
+      watchMainWindow(mainWindow);
+      if (captureTo) void capture(mainWindow);
+    }
+  });
 
-app.on("window-all-closed", () => {
-  // Phaethon stays in the menu bar to run reminders, automations and timed sends; the Dock icon goes with the window.
-  if (keepRunning()) {
-    if (process.platform === "darwin") app.dock?.hide();
-    return;
-  }
-  app.quit();
-});
+  app.on("window-all-closed", () => {
+    // Phaethon stays in the menu bar to run reminders, automations and timed sends; the Dock icon goes with the window.
+    if (keepRunning()) {
+      if (process.platform === "darwin") app.dock?.hide();
+      return;
+    }
+    app.quit();
+  });
 
-app.on("before-quit", (event) => {
-  if (quitting || !core) return;
-  event.preventDefault();
-  quitting = true;
-  core.emit({ kind: "quitting" });
-  void core.stop().finally(() => app.quit());
-});
+  app.on("before-quit", (event) => {
+    if (quitting || !core) return;
+    event.preventDefault();
+    quitting = true;
+    core.emit({ kind: "quitting" });
+    void core.stop().finally(() => app.quit());
+  });
+}

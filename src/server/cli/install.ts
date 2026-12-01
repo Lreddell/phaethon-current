@@ -86,7 +86,7 @@ export function interpreter(cli: InstallableCli, file: string, platform: Platfor
   if (platform === "win32") {
     const root = process.env.SystemRoot ?? "C:\\Windows";
     const bin = findOnPath("powershell", [path.join(root, "System32", "WindowsPowerShell", "v1.0")]);
-    return bin ? { bin, args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file] } : null;
+    return bin ? { bin, args: ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-File", file] } : null;
   }
   const bin = findOnPath(cli === "claude" ? "bash" : "sh", ["/bin", "/usr/bin"]);
   return bin ? { bin, args: [file] } : null;

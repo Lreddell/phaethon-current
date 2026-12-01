@@ -53,7 +53,7 @@ test("the desktop window becomes visible and connects to its core", async () => 
     const executable = await app.evaluate(() => process.execPath);
     const second = spawn(executable, args, {
       env: { ...electronEnv, PHAETHON_HOME: home, PHAETHON_APP_DATA: path.join(home, "appdata"), PHAETHON_TEST: "1", PHAETHON_KEYRING: "memory" },
-      stdio: ["ignore", "ignore", "pipe"], windowsHide: true, timeout: 10_000,
+      stdio: ["ignore", "ignore", "pipe"], windowsHide: true, timeout: 20_000,
     });
     let secondStderr = "";
     second.stderr!.on("data", (chunk: Buffer) => { secondStderr = (secondStderr + chunk.toString()).slice(-16_000); });

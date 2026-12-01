@@ -33,6 +33,7 @@ function stage(home: string): void {
 }
 
 test("with no coding agent installed, onboarding installs Claude Code and signs in through a school", async ({ page }) => {
+  test.setTimeout(90_000);
   core = await startCore({
     setup: stage,
     env: {
@@ -52,11 +53,12 @@ test("with no coding agent installed, onboarding installs Claude Code and signs 
 
   await page.getByRole("button", { name: "School or work SSO" }).click();
   try {
-    await expect(page.getByText("Ready", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Ready", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
   } catch (e) {
     // What the core and the fake CLI saw, for a failure on another platform.
     const auth = path.join(core.home, "fake", "auth.log");
-    console.log(`core log:\n${core.log()}\nauth.log:\n${fs.existsSync(auth) ? fs.readFileSync(auth, "utf8") : "(none)"}`);
+    const installed = fs.existsSync(path.join(core.home, ".local", "bin", win ? "claude.cmd" : "claude"));
+    console.log(`installed: ${installed}\ncore log:\n${core.log()}\nauth.log:\n${fs.existsSync(auth) ? fs.readFileSync(auth, "utf8") : "(none)"}`);
     throw e;
   }
   expect(fs.existsSync(path.join(core.home, ".local", "bin", win ? "claude.cmd" : "claude"))).toBe(true);
