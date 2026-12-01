@@ -4,6 +4,7 @@ import { api, type TelemetrySettings } from "@/app/api";
 import { useNav } from "@/app/store";
 import { cleanMessage, FieldError, SurfaceError } from "@/components/errors";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Field, Loader, SettingsGroup, SwitchRow, useLoad } from "@/features/settings/ui";
 import { isDevChannel } from "@/lib/platform";
@@ -14,7 +15,8 @@ import { isDevChannel } from "@/lib/platform";
  * nothing is sent until the choices are saved.
  */
 
-const ALL_ON: TelemetryChoices = { usage: true, diagnostics: true, reports: true, traces: true };
+export const DEFAULT_TELEMETRY_CHOICES: TelemetryChoices = { usage: true, diagnostics: true, reports: true, traces: true };
+const ALL_ON = DEFAULT_TELEMETRY_CHOICES;
 
 const choicesOf = (s: TelemetrySettings): TelemetryChoices =>
   Object.fromEntries(TELEMETRY_CATEGORIES.map((c) => [c, s[c]])) as TelemetryChoices;
@@ -92,6 +94,59 @@ export function OnboardingPrivacy({ onSaved, actions }: { onSaved: () => void; a
     <Loader state={state} errorTitle="Couldn’t read privacy settings">
       {(s) => <ChoicesForm initial={s.configured ? choicesOf(s) : ALL_ON} onSaved={onSaved} actions={actions} />}
     </Loader>
+  );
+}
+
+/**
+ * Calm ToS-style telemetry disclosure shown under the primary onboarding CTA.
+ * Clicking "Privacy choices" opens a modal dialog to customize or opt out of
+ * each category before entering the app.
+ */
+export function OnboardingPrivacyNotice({ onSaved }: { onSaved?: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (isDevChannel()) return null;
+  return (
+    <>
+      <p className="mt-3.5 text-center text-[11px] text-muted-foreground/60 leading-snug">
+        By continuing, you agree to your{" "}
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="cursor-pointer underline decoration-current/40 underline-offset-2 transition-colors hover:text-muted-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          privacy choices
+        </button>{" "}
+        for usage, diagnostics and redacted chat data.
+      </p>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogPopup className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Privacy choices</DialogTitle>
+            <DialogDescription>
+              Choose what Phaethon may collect, use and share — including de-identified data for product improvement, research or licensing. Change or opt out anytime in Settings → Privacy.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <OnboardingPrivacy
+              onSaved={() => {
+                onSaved?.();
+                setOpen(false);
+              }}
+              actions={(busy) => (
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" pending={busy} disabled={busy}>
+                    Save choices
+                  </Button>
+                </div>
+              )}
+            />
+          </DialogPanel>
+        </DialogPopup>
+      </Dialog>
+    </>
   );
 }
 

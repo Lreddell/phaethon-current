@@ -63,14 +63,16 @@ test("first run walks through to the app, keeping the vault's spaces", async ({ 
   core = await startCore({ consent: "unset" });
   await core.open(page, { onboarding: true });
   await expect(page.getByRole("heading", { level: 1, name: "Welcome to Phaethon" })).toBeVisible();
+  // Telemetry disclosure sits calmly under Get started, with privacy choices in a dialog.
+  await page.getByRole("button", { name: /privacy choices/i }).click();
+  await expect(page.getByRole("heading", { name: "Privacy choices", exact: true })).toBeVisible();
+  for (const choice of ["Anonymous usage", "Diagnostics", "Testing reports", "Chat traces"]) await page.getByRole("switch", { name: choice, exact: true }).uncheck();
+  await page.getByRole("button", { name: "Save choices" }).click();
   await page.getByRole("button", { name: "Get started" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "How should Phaethon answer?" })).toBeVisible();
   await page.getByRole("button", { name: "Skip for now" }).click();
   // A fresh vault already has School and Work, so the last step offers them.
   await expect(page.getByRole("heading", { level: 1, name: "Your spaces" })).toBeVisible();
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Your privacy choices" })).toBeVisible();
-  for (const choice of ["Anonymous usage", "Diagnostics", "Testing reports", "Chat traces"]) await page.getByRole("switch", { name: choice, exact: true }).uncheck();
   await page.getByRole("button", { name: "Continue" }).click();
   // The finish step sums up what was set up, then Explore opens the app.
   await expect(page.getByRole("heading", { level: 1, name: "You’re all set" })).toBeVisible();

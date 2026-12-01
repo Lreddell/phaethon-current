@@ -24,7 +24,7 @@ import { type Backend, checkApiKey, getSettings, type ProviderId, type ProviderI
 import { canSaveUnchecked, checkAndSave, isSaved, type KeyOutcome, outcomeText } from "@/features/settings/providers/logic";
 import { useDelayed } from "@/hooks/use-delayed";
 import { cn } from "@/lib/utils";
-import { OnboardingPrivacy } from "@/features/telemetry/Privacy";
+import { DEFAULT_TELEMETRY_CHOICES, OnboardingPrivacyNotice } from "@/features/telemetry/Privacy";
 import { StepPreview } from "./Preview";
 import { isDevChannel } from "@/lib/platform";
 
@@ -44,7 +44,7 @@ export type Draft = {
 };
 const DRAFT = "phaethon.onboarding";
 const START: Draft = { step: 0, method: null, provider: "anthropic", name: "", edu: true, answer: null, spaces: [] };
-const LAST = 4;
+const LAST = 3;
 
 function readDraft(): Draft {
   try {
@@ -56,11 +56,12 @@ function readDraft(): Draft {
 }
 
 /** Each step's art (docs/UI-REBUILD.md › Art: onboarding cycles sky → dawn → meadow). */
-const PALETTES: ArtPalette[] = ["sky", "dawn", "meadow", "dawn", "sky"];
+const PALETTES: ArtPalette[] = ["sky", "dawn", "meadow", "sky"];
 
 /** First run: what Phaethon is, how it answers, and a first space. */
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const [draft, setDraft] = useState<Draft>(readDraft);
+  const [telemetrySaved, setTelemetrySaved] = useState(false);
   const patch = (p: Partial<Draft>) =>
     setDraft((d) => {
       const n = { ...d, ...p };
@@ -71,7 +72,20 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
       }
       return n;
     });
-  const finish = () => {
+
+  const ensureTelemetrySaved = async () => {
+    if (isDevChannel() || telemetrySaved) return;
+    try {
+      const current = await api.telemetry();
+      if (!current.configured) await api.saveTelemetry(DEFAULT_TELEMETRY_CHOICES);
+      setTelemetrySaved(true);
+    } catch {
+      // If core isn't ready yet, TelemetryGate handles it as a fallback.
+    }
+  };
+
+  const finish = async () => {
+    await ensureTelemetrySaved();
     try {
       localStorage.removeItem(DRAFT);
     } catch {
@@ -84,7 +98,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector("[data-slot=select-popup],[role=listbox]")) return;
+      if (document.querySelector("[data-slot=select-popup],[role=listbox],[data-slot=dialog-popup]")) return;
       (document.activeElement as HTMLElement | null)?.blur?.();
     };
     window.addEventListener("keydown", onKey);
@@ -92,9 +106,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   }, []);
 
   const reduce = useReducedMotion();
-  // Phaethon Dev has no telemetry collector, so it has no privacy choices to ask for.
-  const skipPrivacy = isDevChannel();
-  const step = Math.min(skipPrivacy && draft.step === 3 ? 4 : draft.step, LAST);
+  const step = Math.min(draft.step, LAST);
   return (
     <main className="@container/onboarding relative flex h-full bg-background">
       <div aria-hidden className="app-drag absolute inset-x-0 top-0 h-(--titlebar-height)" />
@@ -104,7 +116,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         </div>
         <div className="page-scroll min-h-0 flex-1">
           <div className="mx-auto flex min-h-full w-full max-w-sm flex-col justify-start px-6 pt-(--onboarding-top) pb-16">
-            <Dots index={skipPrivacy && step === 4 ? 3 : step} count={skipPrivacy ? LAST : LAST + 1} />
+            <Dots index={step} count={LAST + 1} />
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={step}
@@ -113,11 +125,18 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 exit={reduce ? undefined : { opacity: 0, y: -4 }}
                 transition={{ duration: 0.18, ease: "easeOut" }}
               >
-                {step === 0 ? <Welcome onNext={() => patch({ step: 1 })} /> : null}
+                {step === 0 ? (
+                  <Welcome
+                    onPrivacySaved={() => setTelemetrySaved(true)}
+                    onNext={async () => {
+                      await ensureTelemetrySaved();
+                      patch({ step: 1 });
+                    }}
+                  />
+                ) : null}
                 {step === 1 ? <Answers draft={draft} patch={patch} onBack={() => patch({ step: 0 })} onNext={() => patch({ step: 2 })} /> : null}
-                {step === 2 ? <FirstSpace draft={draft} patch={patch} onBack={() => patch({ step: 1 })} onDone={(spaces) => patch({ step: skipPrivacy ? 4 : 3, spaces })} /> : null}
-                {step === 3 ? <Privacy onBack={() => patch({ step: 2 })} onNext={() => patch({ step: 4 })} /> : null}
-                {step === 4 ? <AllSet draft={draft} onBack={() => patch({ step: skipPrivacy ? 2 : 3 })} onDone={finish} /> : null}
+                {step === 2 ? <FirstSpace draft={draft} patch={patch} onBack={() => patch({ step: 1 })} onDone={(spaces) => patch({ step: 3, spaces })} /> : null}
+                {step === 3 ? <AllSet draft={draft} onBack={() => patch({ step: 2 })} onDone={() => void finish()} /> : null}
               </motion.div>
             </AnimatePresence>
           </div>
@@ -182,7 +201,8 @@ const FEATURES: { icon: IconData; title: string; text: string }[] = [
   { icon: icons.folder, title: "Plain files you own", text: "Everything lives in a folder on this computer" },
 ];
 
-function Welcome({ onNext }: { onNext: () => void }) {
+function Welcome({ onNext, onPrivacySaved }: { onNext: () => void | Promise<void>; onPrivacySaved: () => void }) {
+  const [busy, setBusy] = useState(false);
   return (
     <section>
       <Title sub="An assistant that keeps each part of your life in its own space.">Welcome to Phaethon</Title>
@@ -198,10 +218,19 @@ function Welcome({ onNext }: { onNext: () => void }) {
         ))}
       </ul>
       <Footer>
-        <Button ref={quietFocus} onClick={onNext}>
+        <Button
+          ref={quietFocus}
+          pending={busy}
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void Promise.resolve(onNext()).finally(() => setBusy(false));
+          }}
+        >
           Get started
         </Button>
       </Footer>
+      <OnboardingPrivacyNotice onSaved={onPrivacySaved} />
     </section>
   );
 }
@@ -637,26 +666,6 @@ function FirstSpace({ draft, patch, onBack, onDone }: { draft: Draft; patch: (p:
 // ---- Done ----
 
 /** "You're all set" (c06d): what was set up, with blue tick discs, then into the app. */
-function Privacy({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
-  return (
-    <section>
-      <Title sub="Choose what to share with Phaethon’s developers. You can change each choice later in Settings → Privacy.">
-        Your privacy choices
-      </Title>
-      <OnboardingPrivacy
-        onSaved={onNext}
-        actions={(busy) => (
-          <Footer onBack={onBack}>
-            <Button type="submit" pending={busy} disabled={busy}>
-              Continue
-            </Button>
-          </Footer>
-        )}
-      />
-    </section>
-  );
-}
-
 function AllSet({ draft, onBack, onDone }: { draft: Draft; onBack: () => void; onDone: () => void }) {
   const openSettings = () => {
     onDone();
