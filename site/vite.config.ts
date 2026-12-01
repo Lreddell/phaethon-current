@@ -34,8 +34,9 @@ type Server = typeof import("./src/entry-server.tsx");
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 /** Everything in a page's <head>: the shared tags, then its own title, description and links. */
-function head({ title, description, path: at }: { title: string; description: string; path: string }, home: boolean): string {
+function head({ title, description, path: at, image }: { title: string; description: string; path: string; image?: string }, home: boolean): string {
   const url = `https://phaethon.app${at}`;
+  const ogImage = `https://phaethon.app${image ?? "/og.jpg"}`;
   return [
     `<meta charset="utf-8" />`,
     `<meta name="viewport" content="width=device-width, initial-scale=1" />`,
@@ -51,8 +52,11 @@ function head({ title, description, path: at }: { title: string; description: st
     `<meta property="og:url" content="${url}" />`,
     `<meta property="og:title" content="${escape(title)}" />`,
     `<meta property="og:description" content="${escape(description)}" />`,
-    `<meta property="og:image" content="https://phaethon.app/og.jpg" />`,
+    `<meta property="og:image" content="${ogImage}" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:image" content="${ogImage}" />`,
     ...(home
       ? [
           `<link rel="preload" as="image" href="/shots/chat-light.webp" media="(prefers-color-scheme: light)" />`,
