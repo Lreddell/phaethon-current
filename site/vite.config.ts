@@ -80,7 +80,7 @@ function prerender(): Plugin {
         const { render, routeFor, routes } = (await server.ssrLoadModule("/src/entry-server.tsx")) as Server;
         const route = routeFor(path.basename(ctx.filename));
         return html
-          .replace("<!--head-->", () => head(routes[route], route === "home"))
+          .replace("<!--head-->", () => head(routes[route], route === "home" || route === "iu"))
           .replace(`<div id="root">`, `<div id="root" data-route="${route}">`)
           // Callbacks, so a "$" in a commit message is text, not a replacement pattern.
           .replace("<!--app-->", () => render(route, snap!))
