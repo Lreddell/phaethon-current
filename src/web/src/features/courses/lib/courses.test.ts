@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { applyImportEvent, endText, finishRun, newRun, SIGNED_OUT_DURING_IMPORT, stepText, type Run } from "./import-run";
+import { applyImportEvent, endText, finishRun, newRun, SIGNED_OUT_DURING_IMPORT, stepText, type Run } from "#shared/course-import.ts";
 import { coursesWithout, hiddenCourses, reachOf } from "./reach";
 import { courseFolder, courseMatches, folderKey, GENERAL, reconcile, resolveChoice, sameFolder } from "./selection";
 import { checkAddress, connectionName, formatBytes, hostOf, isCancelled, isSignedOut, typeLabel } from "./sites";

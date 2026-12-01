@@ -16,7 +16,7 @@ import { lmsCourses } from "../api";
 import { byCode } from "../lib/selection";
 import { connectionName, isSignedOut, plural } from "../lib/sites";
 import type { LmsConnection, LmsCourse } from "../lib/types";
-import { useCourses } from "../store";
+import { selectCourseRun, useCourses } from "../store";
 
 /**
  * Choose courses to import from one site, and which spaces see the new ones.
@@ -43,7 +43,7 @@ export function ImportDialog({
   const [older, setOlder] = useState(false);
   const allSpaces = useCourses((s) => s.spaces);
   const startImport = useCourses((s) => s.startImport);
-  const busy = useCourses((s) => s.run?.status === "running");
+  const busy = useCourses((s) => selectCourseRun(s)?.status === "running");
   const showSkeleton = useDelayed(open && !courses && !error);
 
   useEffect(() => {

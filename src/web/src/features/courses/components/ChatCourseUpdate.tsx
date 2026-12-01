@@ -10,11 +10,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { relativeTime } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import { endText } from "../lib/import-run";
+import { endText } from "#shared/course-import.ts";
 import { visibleCourses } from "../lib/selection";
 import { whenText } from "../lib/sites";
 import type { LmsConnection } from "../lib/types";
-import { useCourses } from "../store";
+import { selectCourseRun, useCourses } from "../store";
 import { ConnectDialog } from "./ConnectDialog";
 import { CourseProgress } from "./ImportRun";
 
@@ -27,7 +27,7 @@ export function useChatCourseUpdate(space: SpaceView) {
   const access = useCourses((s) => s.access.data);
   const loadConnections = useCourses((s) => s.loadConnections);
   const loadAccess = useCourses((s) => s.loadAccess);
-  const run = useCourses((s) => s.run);
+  const run = useCourses(selectCourseRun);
   const startUpdate = useCourses((s) => s.startUpdate);
   const cancelUpdate = useCourses((s) => s.cancelImport);
   const dismissRun = useCourses((s) => s.dismissRun);
@@ -66,7 +66,12 @@ export function useChatCourseUpdate(space: SpaceView) {
   const status = updated ? `Canvas updated ${time}` : "Canvas update time unknown";
   const timestamp = updated ? `Oldest course update · ${whenText(updated, now)}` : status;
   const busy = run?.status === "running";
-  const canvasRun = run?.update && run.space === space.id && run.courses.every((row) => courses.some((c) => c.key === row.id)) ? run : null;
+  const rows = run?.courses.filter((row) => courses.some((c) => c.key === row.id));
+  const canvasRun = run?.update && rows?.length
+    ? run.autoSync
+      ? { ...run, courses: rows, signInConnection: courses.some((c) => c.connection === run.signInConnection) ? run.signInConnection : undefined }
+      : run.space === space.id && rows.length === run.courses.length ? run : null
+    : null;
   const running = canvasRun?.status === "running";
   const completed = canvasRun?.courses.filter((c) => c.result || c.failed).length ?? 0;
   const runStatus = canvasRun && (running ? `${completed} of ${canvasRun.courses.length} courses` : endText(canvasRun));
@@ -87,7 +92,7 @@ export function useChatCourseUpdate(space: SpaceView) {
             className={cn(stale && !canvasRun && "text-warning-foreground")}
             aria-label={label}
             disabled={running ? canvasRun.cancelling : busy}
-            onClick={running ? () => void cancelUpdate() : reconnect ? () => setAgain(reconnect) : update}
+            onClick={running ? () => void cancelUpdate(canvasRun) : reconnect ? () => setAgain(reconnect) : update}
           />
         }>
           {canvasRun?.cancelling ? <Spinner size="xs" /> : <Icon icon={icon} />}
@@ -111,7 +116,7 @@ export function useChatCourseUpdate(space: SpaceView) {
                 {running ? <Spinner size="xs" /> : <Icon icon={canvasRun.status === "failed" ? icons.warning : icons.courses} className="size-3.5 shrink-0" />}
                 <p className="min-w-0 flex-1 font-medium">{running ? "Updating Canvas…" : runStatus}</p>
                 {!running ? (
-                  <Button size="icon-xs" variant="ghost-muted" aria-label="Dismiss Canvas update" onClick={dismissRun}>
+                  <Button size="icon-xs" variant="ghost-muted" aria-label="Dismiss Canvas update" onClick={() => dismissRun(canvasRun)}>
                     <Icon icon={icons.close} />
                   </Button>
                 ) : null}
