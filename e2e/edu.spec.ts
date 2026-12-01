@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, startCore, test, type Core } from "./core";
+import { expect, openSettings, startCore, test, type Core } from "./core";
 
 /**
  * Study and Grades against the real core with the scripted model: making a
@@ -59,6 +59,25 @@ const quizReply = JSON.stringify({
   ],
 });
 const verdicts = JSON.stringify({ verdicts: [1, 2, 3, 4].map((i) => ({ id: `i${i}`, verdict: "yes", missing: "", answerOk: true })) });
+
+test("Canvas sync shows the course update result and sign-in action in Settings and Courses", async ({ page }) => {
+  core = await startCore({ setup: (home) => vault(home) });
+  await core.open(page);
+  await openSettings(page, "Courses");
+  await page.getByRole("switch", { name: "Sync Canvas automatically" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
+
+  const result = page.getByTestId("import-run").filter({ visible: true });
+  await expect(result.getByRole("status")).toHaveText("0 of 1 courses updated");
+  await expect(result.getByText(COURSE)).toBeVisible();
+  await expect(result.getByRole("button", { name: "Sign in again" })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await page.getByRole("list", { name: "Views" }).getByRole("button", { name: /^Courses/ }).click();
+  await expect(result.getByRole("status")).toHaveText("0 of 1 courses updated");
+  await result.getByRole("button", { name: "Dismiss" }).click();
+  await expect(result).toHaveCount(0);
+});
 
 test("make a quiz for a test from the dialog, take it with keys, and read the results", async ({ page }) => {
   core = await startCore({ script: { claude: true, steps: [{ text: mapReply }, { text: quizReply, delayMs: 3000 }, { text: verdicts }] }, setup: (home) => vault(home) });

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
+import type { Run } from "#shared/course-import.ts";
 import type { AppNotification, AppTarget, NotificationKind, TrayState } from "#shared/host.ts";
 import { host } from "../host.ts";
 import { log } from "../log.ts";
@@ -158,19 +159,27 @@ export function markSeen(): void {
 
 // ---- The app-wide event stream -------------------------------------------------------
 
-export type AppEvent = { kind: "open"; target: AppTarget } | { kind: "notification"; notification: AppNotification };
+export type AppEvent = { kind: "open"; target: AppTarget } | { kind: "notification"; notification: AppNotification } | { kind: "canvasSync"; run: Run };
 
 const listeners = new Set<Channel<AppEvent>>();
 let waiting: AppTarget | undefined;
+let canvasSync: Run | undefined;
 
 export function subscribe(ch: Channel<AppEvent>): void {
   listeners.add(ch);
   ch.onClose(() => listeners.delete(ch));
+  if (canvasSync) ch.send({ kind: "canvasSync", run: canvasSync });
   if (waiting) {
     const t = waiting;
     waiting = undefined;
     ch.send({ kind: "open", target: t });
   }
+}
+
+/** Keep the latest update available when the main window is opened again. */
+export function publishCanvasSync(run: Run): void {
+  canvasSync = run;
+  broadcast({ kind: "canvasSync", run });
 }
 
 function broadcast(e: AppEvent): boolean {
@@ -234,5 +243,6 @@ export function _resetBackground(): void {
   unseen = 0;
   listeners.clear();
   waiting = undefined;
+  canvasSync = undefined;
   last = "";
 }

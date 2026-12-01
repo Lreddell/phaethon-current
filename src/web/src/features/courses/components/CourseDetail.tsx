@@ -21,7 +21,7 @@ import { useDelayed } from "@/hooks/use-delayed";
 import { cn } from "@/lib/utils";
 import { lmsCourseContent } from "../api";
 import { fileGroups, skippedGroups } from "../lib/content";
-import { stepText } from "../lib/import-run";
+import { stepText } from "#shared/course-import.ts";
 import { connectionName, formatBytes, plural, whenText } from "../lib/sites";
 import type { CourseContent, CourseContentEntry, CourseInfo, LmsConnection } from "../lib/types";
 import { partsOf, useCourses } from "../store";

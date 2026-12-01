@@ -6,6 +6,7 @@
  * graded, making fails with a model error), `signedout` (the site's session
  * ended), `signin-cancelled` (the sign-in window is closed).
  */
+import { applyImportEvent, finishRun, newRun, type Run } from "#shared/course-import.ts";
 import type { MockChannel } from "../mock-core";
 import { mockScenario } from "../mock-core";
 
@@ -542,6 +543,15 @@ let exams: { id: string; course?: string; title: string; date: string }[] = empt
     ];
 let planState = { studyDays: [0, 1, 2, 3, 4, 5], sessionsPerDay: 3, sessionMinutes: 25, done: [] as string[] };
 let lmsSyncSettings = { autoSyncCanvas: false, intervalHours: 6 as 1 | 3 | 6 | 12 | 24 };
+let syncRun: Run | undefined;
+let syncStopped = false;
+const appListeners = new Set<MockChannel>();
+
+function publishSync(run: Run) {
+  syncRun = run;
+  for (const listener of appListeners) listener.send({ kind: "canvasSync", run });
+}
+
 let iuCreds: { saved: boolean; username: string | null; autoFill: boolean; updatedAt: number | null } = {
   saved: false,
   username: null,
@@ -552,6 +562,13 @@ let iuCreds: { saved: boolean; username: string | null; autoFill: boolean; updat
 // ---- Handlers ----
 
 export default {
+  app_events: (args: Args) => {
+    const listener = args.onEvent as MockChannel;
+    appListeners.add(listener);
+    listener.onClose(() => appListeners.delete(listener));
+    if (syncRun) listener.send({ kind: "canvasSync", run: syncRun });
+  },
+
   spaces_list: () => spaces,
 
   // Course sites
@@ -638,12 +655,35 @@ export default {
     return { ...lmsSyncSettings };
   },
   lms_auto_sync_now: async () => {
-    await sleep(400);
     const canvas = connections.filter((c) => c.kind === "canvas" && c.courses.length > 0);
     if (!canvas.length) return { summary: "No imported Canvas courses to sync." };
-    const total = canvas.reduce((sum, c) => sum + c.courses.length, 0);
-    for (const c of canvas) c.lastSync = Date.now();
+    const targets = canvas.flatMap((c) => c.courses.map((id) => ({ id: `${c.id}/${id}`, name: catalogOf(c.id).find((course) => course.id === id)?.name ?? id })));
+    const first = canvas[0];
+    let run: Run = { ...newRun(Date.now(), "", [], first.id, canvas.length === 1 ? first.schoolName ?? "Canvas" : "", targets), update: true, autoSync: true };
+    syncStopped = false;
+    publishSync(run);
+    for (const c of targets) {
+      run = applyImportEvent(run, { type: "progress", course: c.id, step: "reading", done: 0, total: 1 }).run;
+      publishSync(run);
+      await sleep(400);
+      if (syncStopped) {
+        publishSync(finishRun(run, "cancelled", undefined, "Stopped"));
+        return { summary: "Update stopped" };
+      }
+      const [connection, id] = c.id.split("/");
+      const folder = catalogOf(connection).find((course) => course.id === id)?.folder ?? id;
+      run = applyImportEvent(run, { type: "course", course: c.id, folder: `courses/${folder}`, files: 12, readings: 0, links: 5, skipped: [] }).run;
+      connections.find((site) => site.id === connection)!.lastSync = Date.now();
+      publishSync(run);
+    }
+    publishSync(finishRun(run, "done"));
+    const total = targets.length;
     return { summary: `Updated ${total} course${total === 1 ? "" : "s"} across ${canvas.length} Canvas site${canvas.length === 1 ? "" : "s"}.` };
+  },
+  lms_auto_sync_cancel: (args: Args) => {
+    if (syncRun?.key !== args.key || syncRun?.status !== "running") return false;
+    syncStopped = true;
+    return true;
   },
   iu_credentials_get: () => ({ ...iuCreds }),
   iu_credentials_set: (args: Args) => {

@@ -38,6 +38,7 @@ export const NEEDS_INTERACTION = "needsInteraction";
 export type SignInOptions = {
   show?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
   useSavedIuCredentials?: boolean;
   /** Fill saved IU credentials once even if global autoFill is turned off. */
   forceSavedIuCredentials?: boolean;
@@ -103,11 +104,16 @@ export async function signIn(site: Site, title: string, partition: string, optio
   const useSavedIuCredentials = options.useSavedIuCredentials ?? true;
   const forceSavedIuCredentials = options.forceSavedIuCredentials ?? false;
   const duoGraceMs = options.duoGraceMs ?? timing.duoGrace;
+  const signal = options.signal;
 
+  if (signal?.aborted) throw new Refusal(CANCELLED);
   acquireSignInWindow(silent);
   let windowId: number | null = null;
   let unlisten = () => {};
   let timer: NodeJS.Timeout | undefined;
+  let wake: (() => void) | null = null;
+  const onAbort = () => wake?.();
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const started = Date.now();
     const autofillState: AutofillAttemptState = { attempted: false };
@@ -115,7 +121,6 @@ export async function signIn(site: Site, title: string, partition: string, optio
     let duoSince: number | null = null;
     let closed = false;
     let checking = false;
-    let wake: (() => void) | null = null;
     const pending: HostEventBody[] = [];
     unlisten = host().on((e) => {
       pending.push(e);
@@ -162,7 +167,7 @@ export async function signIn(site: Site, title: string, partition: string, optio
           }
         }
       }
-      if (closed) throw new Refusal(CANCELLED);
+      if (closed || signal?.aborted) throw new Refusal(CANCELLED);
       if (Date.now() - started > limitMs) throw new Refusal(silent ? NEEDS_INTERACTION : CANCELLED);
       if (tick && at !== null && !checking) {
         tick = false;
@@ -175,6 +180,7 @@ export async function signIn(site: Site, title: string, partition: string, optio
             // The window went away mid-check: the close event says so.
             jar = [];
           }
+          if (signal?.aborted) throw new Refusal(CANCELLED);
           let url: URL | null = null;
           try {
             url = new URL(at);
@@ -203,11 +209,12 @@ export async function signIn(site: Site, title: string, partition: string, optio
       tick = false;
       await new Promise<void>((resolve) => {
         wake = resolve;
-        if (pending.length) resolve();
+        if (pending.length || signal?.aborted) resolve();
       });
       wake = null;
     }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     clearInterval(timer);
     unlisten();
     if (typeof windowId === "number") await host().call({ op: "windowClose", window: windowId }).catch(() => {});

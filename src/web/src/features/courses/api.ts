@@ -32,6 +32,7 @@ export const lmsConnect = (kind: LmsKind, address: string, schoolName?: string, 
 export const lmsSyncSettingsGet = () => invoke<LmsSyncSettings>("lms_sync_settings_get");
 export const lmsSyncSettingsSet = (patch: Partial<LmsSyncSettings>) => invoke<LmsSyncSettings>("lms_sync_settings_set", patch);
 export const lmsAutoSyncNow = () => invoke<{ summary: string }>("lms_auto_sync_now");
+export const lmsAutoSyncCancel = (key: number) => invoke<boolean>("lms_auto_sync_cancel", { key });
 export const lmsConnections = () => invoke<LmsConnection[]>("lms_connections");
 export const lmsSiteIcon = (connection: string) => invoke<{ dataUrl: string | null }>("lms_site_icon", { connection });
 export const lmsCourses = (connection: string) => invoke<LmsCourse[]>("lms_courses", { connection });

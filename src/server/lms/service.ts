@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { LmsImportEvent as ImportEvent } from "#shared/course-import.ts";
 import { deleteItem } from "../files/manage.ts";
 import { keychainDelete, keychainGet, keychainSet, lmsVaultAccount } from "../core/secrets.ts";
 import { spaceDir, vaultRoot } from "../core/vault.ts";
@@ -9,8 +10,8 @@ import { allowAll, can, courseKey, forget, visible, type Visible } from "./acces
 import { account, accountFingerprint, content as readContent, courses as readCourses, grades as readGrades } from "./adapters/index.ts";
 import { sha256Hex } from "./hash.ts";
 import { request } from "./http.ts";
-import { defaultOptions, importCourse, writeGrades, type Step } from "./import.ts";
-import { summarise, type Summary } from "./material.ts";
+import { defaultOptions, importCourse, writeGrades } from "./import.ts";
+import { summarise } from "./material.ts";
 import { dirIn } from "./names.ts";
 import { Session } from "./session.ts";
 import {
@@ -46,12 +47,7 @@ export type ConnectionView = { id: string; kind: Kind; address: string; schoolNa
 export type CourseView = { id: string; name: string; code?: string; term?: string; current: boolean; imported: boolean; partial?: true };
 export type School = { name: string; address: string };
 
-export type ImportEvent =
-  | { type: "progress"; course: string; step: "reading" | Step; done: number; total: number }
-  | { type: "course"; course: string; folder: string; files: number; readings: number; links: number; skipped: string[]; material?: Summary }
-  | { type: "cancelled" }
-  | { type: "done" }
-  | { type: "error"; message: string };
+export type { ImportEvent };
 
 export type GradesEvent =
   | { type: "progress"; course: string; step: "grades"; done: number; total: number }
@@ -279,14 +275,15 @@ export async function courses(id: string): Promise<CourseView[]> {
 
 // ---- Imports -------------------------------------------------------------------
 
-const importing = new Set<string>();
-const running = new Map<string, AbortController>();
+type ImportRun = { connection: string; background: boolean; abort: AbortController; finished: Promise<void> };
+const importing = new Map<string, ImportRun[]>();
+const deleting = new Set<string>();
 
-/** Signals a running import for that connection; false when none runs. */
+/** Stops the manual import for this connection, even if it is waiting for auto-sync. */
 export function cancelImport(connection: string): boolean {
-  const c = running.get(connection);
-  if (!c) return false;
-  c.abort();
+  const run = importing.get(vaultRoot())?.find((r) => !r.background && r.connection === connection);
+  if (!run) return false;
+  run.abort.abort();
   return true;
 }
 
@@ -309,7 +306,14 @@ function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /** Import the chosen courses. Results come as events; always ends with exactly one `done`. */
-export async function importCourses(id: string, courseIds: string[], spaces: string[], emit: (e: ImportEvent) => void, refresh = false): Promise<void> {
+export async function importCourses(
+  id: string,
+  courseIds: string[],
+  spaces: string[],
+  emit: (e: ImportEvent) => void,
+  refresh = false,
+  options: { background?: boolean; signal?: AbortSignal } = {},
+): Promise<void> {
   try {
     for (const s of spaces) {
       try {
@@ -319,16 +323,28 @@ export async function importCourses(id: string, courseIds: string[], spaces: str
       }
     }
     const root = vaultRoot();
-    if (importing.has(root)) throw new Refusal("Courses are already being imported. Wait for that to finish.");
-    importing.add(root);
+    const background = options.background ?? false;
+    const queue = importing.get(root) ?? [];
+    if (deleting.has(root) || (!background && queue.some((r) => !r.background))) {
+      throw new Refusal("Courses are already being imported. Wait for that to finish.");
+    }
     const abort = new AbortController();
-    running.set(id, abort);
+    const signal = options.signal ? AbortSignal.any([abort.signal, options.signal]) : abort.signal;
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    const run = { connection: id, background, abort, finished };
+    queue.push(run);
+    importing.set(root, queue);
     try {
-      const s = session(id).withSignal(abort.signal);
-      await importWith(id, s, courseIds, refresh ? [] : spaces, abort.signal, emit, refresh);
+      // Manual updates and Canvas sync take turns writing the same course folders.
+      while (queue[0] !== run) await raceAbort(queue[0].finished, signal);
+      if (signal.aborted) throw new Error(CANCELLED);
+      const s = session(id).withSignal(signal);
+      await importWith(id, s, courseIds, refresh ? [] : spaces, signal, emit, refresh);
     } finally {
-      importing.delete(root);
-      if (running.get(id) === abort) running.delete(id);
+      queue.splice(queue.indexOf(run), 1);
+      if (queue.length === 0) importing.delete(root);
+      finish();
     }
   } catch (e) {
     const m = isCancelled(e) ? CANCELLED : msg(e);
@@ -521,8 +537,8 @@ export async function refreshGradesWith(s: Session, id: string, allowed: (cid: s
 /** Remove an imported course from the vault and from every space that sees it. */
 export async function deleteCourse(connection: string, courseId: string): Promise<void> {
   const root = vaultRoot();
-  if (importing.has(root)) throw new Refusal("Wait for the course import or update to finish.");
-  importing.add(root);
+  if (importing.has(root) || deleting.has(root)) throw new Refusal("Wait for the course import or update to finish.");
+  deleting.add(root);
   try {
     const store = load(root);
     const conn = getConn(store, connection);
@@ -549,14 +565,17 @@ export async function deleteCourse(connection: string, courseId: string): Promis
       current.lastSync = times.length ? Math.max(...times) : undefined;
     });
   } finally {
-    importing.delete(root);
+    deleting.delete(root);
   }
 }
 
 export function disconnect(id: string): void {
-  if (!getConn(load(vaultRoot()), id)) throw new Refusal("That course site isn’t connected.");
+  const root = vaultRoot();
+  if (!getConn(load(root), id)) throw new Refusal("That course site isn’t connected.");
   keychainDelete(lmsVaultAccount(id), "could not remove the sign-in from the keychain");
-  cancelImport(id);
+  for (const run of importing.get(root) ?? []) {
+    if (run.connection === id) run.abort.abort();
+  }
   markSignedIn(id, false);
 }
 

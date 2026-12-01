@@ -6,7 +6,7 @@ import { log } from "../log.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { allCourses, parsePart, set as setAccess, view as accessView, visible, type Part } from "./access.ts";
-import { CANVAS_SYNC_JOB_ID, readLmsSyncSettings, runCanvasAutoSync, writeLmsSyncSettings } from "./auto-sync.ts";
+import { CANVAS_SYNC_JOB_ID, cancelCanvasSync, readLmsSyncSettings, runCanvasAutoSync, writeLmsSyncSettings } from "./auto-sync.ts";
 import { courseContent } from "./browse.ts";
 import { partitionFor, signIn } from "./login.ts";
 import { run as migrate } from "./migrate.ts";
@@ -74,6 +74,7 @@ commands({
   },
 
   lms_auto_sync_now: async () => ({ summary: await runCanvasAutoSync({ notify: false }) }),
+  lms_auto_sync_cancel: (a: { key: unknown }) => cancelCanvasSync(a.key),
 
   lms_connections: () => connections(),
 

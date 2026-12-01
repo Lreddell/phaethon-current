@@ -2,13 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HostCookie, HostEventBody, HostOp } from "#shared/host.ts";
-import { call, tempHome } from "../../../tests/harness.ts";
+import { call, channel, tempHome } from "../../../tests/harness.ts";
+import { _resetBackground, subscribe, type AppEvent } from "../background/background.ts";
 import { clearIuCredentials, saveIuCredentials } from "../core/iu-credentials.ts";
 import { keychainSet, lmsVaultAccount, resetMemoryKeychain } from "../core/secrets.ts";
 import { ensureVault, vaultRoot } from "../core/vault.ts";
 import { setHost, type Host } from "../host.ts";
 import { registerBuiltinJobs } from "../jobs/builtin.ts";
-import { _resetJobs, viewJobs } from "../jobs/scheduler.ts";
+import { _resetJobs, runJob, viewJobs } from "../jobs/scheduler.ts";
 import { setSetting } from "../settings/settings.ts";
 import { setForbiddenRetryDelaysForTests } from "./adapters/canvas.ts";
 import {
@@ -21,7 +22,7 @@ import {
 } from "./auto-sync.ts";
 import "./commands.ts";
 import { DUO_GRACE_MS, setLoginTimingForTests } from "./login.ts";
-import { connections, setSiteResolverForTests } from "./service.ts";
+import { connections, setSiteResolverForTests, type ImportEvent } from "./service.ts";
 import { allowLoopbackForTests } from "./session.ts";
 import { save, type Conn } from "./store.ts";
 import { json, serve, status, type FakeSite, type Reply, type Seen } from "./testing/fake-site.ts";
@@ -80,8 +81,8 @@ class FakeHost implements Host {
 
 const servers: FakeSite[] = [];
 
-async function fakeCanvas(validSessionValue: string): Promise<FakeSite> {
-  const s = await serve((target: string, req: Seen): Reply => {
+async function fakeCanvas(validSessionValue: string, beforeCourse?: () => Promise<void>): Promise<FakeSite> {
+  const s = await serve(async (target: string, req: Seen): Promise<Reply> => {
     const cookie = req.cookie ?? "";
     if (!cookie.includes(`_normandy_session=${validSessionValue}`)) {
       return status(401);
@@ -91,6 +92,7 @@ async function fakeCanvas(validSessionValue: string): Promise<FakeSite> {
       case "/api/v1/users/self":
         return json('{"id":42,"name":"Test Student"}');
       case "/api/v1/courses/101":
+        await beforeCourse?.();
         return json('{"id":101,"syllabus_body":"<p>Updated syllabus</p>"}');
       case "/api/v1/courses/101/modules":
       case "/api/v1/courses/101/pages":
@@ -130,6 +132,7 @@ function reset(): void {
   resetMemoryKeychain();
   clearIuCredentials();
   _resetJobs();
+  _resetBackground();
 }
 
 beforeEach(reset);
@@ -195,6 +198,81 @@ describe("Canvas auto-sync", () => {
     expect(conn.signedIn).toBe(true);
     expect(conn.lastSync).toBeTypeOf("number");
   });
+
+  it("streams scheduled progress, replays it to a newly opened window, and accepts Stop", async () => {
+    const s = await fakeCanvas("good-session", () => new Promise<void>(() => {}));
+    seedCanvasVault(s.base, "good-session");
+    registerBuiltinJobs();
+    setHost(new FakeHost());
+    const events = channel<AppEvent>();
+    subscribe(events);
+
+    const sync = runJob(CANVAS_SYNC_JOB_ID, { force: true });
+    const otherWindow = channel<AppEvent>();
+    const first = events.messages[0];
+    try {
+      expect(first).toMatchObject({ kind: "canvasSync", run: { status: "running", update: true, courses: [{ id: "canvas-iu/101", name: "Algorithms" }] } });
+      if (first?.kind !== "canvasSync") throw new Error("No Canvas progress was published.");
+      await expect.poll(() => events.messages.at(-1)).toMatchObject({
+        kind: "canvasSync",
+        run: { status: "running", courses: [{ step: "reading", done: 0 }] },
+      });
+      subscribe(otherWindow);
+      expect(otherWindow.messages[0]).toEqual(events.messages.at(-1));
+      expect(await call("lms_auto_sync_cancel", { key: first.run.key })).toBe(true);
+      await expect(sync).resolves.toBe("Update stopped");
+      expect(otherWindow.messages.at(-1)).toMatchObject({ kind: "canvasSync", run: { status: "cancelled", courses: [{ failed: "Stopped" }] } });
+    } finally {
+      if (first?.kind === "canvasSync") await call("lms_auto_sync_cancel", { key: first.run.key });
+      await sync;
+      events.close();
+      otherWindow.close();
+    }
+  });
+
+  it.each(["update", "sync", "cancel update"] as const)(
+    "handles an overlapping manual update and Canvas sync (%s)",
+    async (action) => {
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => { markStarted = resolve; });
+      let releaseCourse!: () => void;
+      const holdCourse = new Promise<void>((resolve) => { releaseCourse = resolve; });
+      const s = await fakeCanvas("good-session", () => {
+        markStarted();
+        return holdCourse;
+      });
+      seedCanvasVault(s.base, "good-session");
+      registerBuiltinJobs();
+      setHost(new FakeHost());
+
+      const onEvent = channel<ImportEvent>();
+      const update = () => call("lms_import", { connection: "canvas-iu", courseIds: ["101"], spaces: [], onEvent, update: true });
+      const foregroundFirst = action === "sync";
+      const first = foregroundFirst ? update() : runJob(CANVAS_SYNC_JOB_ID, { force: true });
+      try {
+        await started;
+        const second = foregroundFirst ? call("lms_auto_sync_now") : update();
+        if (action === "cancel update") {
+          expect(await call("lms_import_cancel", { connection: "canvas-iu" })).toBe(true);
+          await second;
+          expect(onEvent.messages).toEqual([{ type: "cancelled" }, { type: "done" }]);
+        }
+        releaseCourse();
+        const [firstResult, secondResult] = await Promise.all([first, second]);
+        const summary = "Updated 1 course across 1 Canvas site.";
+        if (foregroundFirst) expect(secondResult).toEqual({ summary });
+        else expect(firstResult).toBe(summary);
+        if (action !== "cancel update") {
+          expect(onEvent.messages).toContainEqual(expect.objectContaining({ type: "course", course: "101" }));
+          expect(onEvent.messages.some((event) => event.type === "error")).toBe(false);
+        }
+        expect(s.log.filter((request) => request.target.split("?")[0] === "/api/v1/courses/101")).toHaveLength(action === "cancel update" ? 1 : 2);
+      } finally {
+        releaseCourse();
+        await first;
+      }
+    },
+  );
 
   it("recovers from signedOut via silent re-auth when Duo is not needed and retries refresh", async () => {
     const s = await fakeCanvas("fresh-session");

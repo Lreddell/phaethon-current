@@ -1,7 +1,6 @@
 /**
  * An import run: one row per course, moved along by the ImportEvent channel.
- * Pure (import-run.test.ts); the store in ../import-store.ts wires it to the
- * core.
+ * Shared by the foreground import in the renderer and Canvas sync in the core.
  *
  * The run ends on the channel's terminal event (`done`, `cancelled`), never on
  * the command's return alone: a big `course` event (a long list of flagged
@@ -9,8 +8,30 @@
  * marked such a course "It wasn’t imported." while it had been. The store
  * waits for the terminal event, with a grace period if none ever comes.
  */
-import { isSignedOut } from "./sites";
-import type { LmsCourse, LmsImportEvent, LmsImportStep, MaterialSummary } from "./types";
+export type LmsImportStep = "reading" | "files" | "readings" | "writing";
+
+export type MaterialSummary = {
+  documents: number;
+  typedDocuments: number;
+  handwritingPages: number;
+  unreadablePages: number;
+  pictures: number;
+  readability?: "good" | "fair" | "poor";
+  knownWords?: number;
+  cantRecognise?: string;
+  lines: string[];
+  flagged: { path: string; handwriting: number; unreadable: number; pictures: number; knownWords?: number }[];
+};
+
+export type LmsImportEvent =
+  | { type: "progress"; course: string; step: LmsImportStep; done: number; total: number }
+  | { type: "course"; course: string; folder: string; files: number; readings: number; links: number; skipped: string[]; material?: MaterialSummary }
+  | { type: "cancelled" }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+/** The session has expired. */
+export const isSignedOut = (e: unknown) => /signed ?out/i.test(String(e));
 
 export type CourseRun = {
   id: string;
@@ -31,6 +52,7 @@ export type Run = {
   connection: string;
   school: string;
   update?: boolean;
+  autoSync?: true;
   signInConnection?: string;
   courses: CourseRun[];
   status: RunStatus;
@@ -44,7 +66,7 @@ export const SIGNED_OUT_DURING_IMPORT =
   "You were signed out of your course site partway through. Sign in again, then import again: what’s already here stays, and only what changed is downloaded.";
 const SIGNED_OUT_DURING_UPDATE = "You were signed out of your course site. Sign in again, then update your courses.";
 
-export function newRun(key: number, space: string, spaces: string[], connection: string, school: string, courses: Pick<LmsCourse, "id" | "name">[]): Run {
+export function newRun(key: number, space: string, spaces: string[], connection: string, school: string, courses: { id: string; name: string }[]): Run {
   return { key, space, spaces, connection, school, status: "running", courses: courses.map((c) => ({ id: c.id, name: c.name, done: 0, total: 0 })) };
 }
 

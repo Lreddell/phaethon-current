@@ -21,6 +21,7 @@ import {
 } from "./api";
 import { ConnectDialog } from "./components/ConnectDialog";
 import { DisconnectDialog } from "./components/DisconnectDialog";
+import { ImportRun } from "./components/ImportRun";
 import { IuLoginCard } from "./components/IuLoginCard";
 import { SpaceAccess } from "./components/SpaceAccess";
 import { connectionName, hostOf, kindLabel, whenText } from "./lib/sites";
@@ -56,6 +57,7 @@ export function CourseSettings() {
   const load = useCourses((s) => s.load);
   const connections = useCourses((s) => s.connections);
   const access = useCourses((s) => s.access);
+  const syncRun = useCourses((s) => s.syncRun);
   const [connect, setConnect] = useState(false);
   const [again, setAgain] = useState<LmsConnection | null>(null);
   const [disconnecting, setDisconnecting] = useState<LmsConnection | null>(null);
@@ -99,12 +101,7 @@ export function CourseSettings() {
     setSyncingNow(true);
     try {
       const { summary } = await lmsAutoSyncNow();
-      void useCourses.getState().loadConnections();
-      if (/needs .*sign-in/i.test(summary)) {
-        toast.show({ type: "warning", title: summary });
-      } else {
-        toast.success(summary);
-      }
+      if (summary === "No imported Canvas courses to sync.") toast.success(summary);
     } catch (e) {
       toast.error("Couldn’t sync Canvas courses", cleanMessage(e));
     } finally {
@@ -113,6 +110,8 @@ export function CourseSettings() {
   }
 
   const list = connections.data ?? [];
+  const signInForSync = list.find((c) => c.id === syncRun?.signInConnection);
+  const syncBusy = syncingNow || syncRun?.status === "running";
 
   return (
     <div className="flex flex-col gap-6">
@@ -210,15 +209,16 @@ export function CourseSettings() {
                       ))}
                     </SelectPopup>
                   </Select>
-                  <Button size="xs" variant="outline" disabled={syncingNow} onClick={() => void handleSyncNow()}>
-                    {syncingNow ? <Spinner size="sm" /> : <Icon icon={icons.sync} className="size-3.5" />}
-                    {syncingNow ? "Syncing…" : "Sync now"}
+                  <Button size="xs" variant="outline" disabled={syncBusy} onClick={() => void handleSyncNow()}>
+                    {syncBusy ? <Spinner size="sm" /> : <Icon icon={icons.sync} className="size-3.5" />}
+                    {syncBusy ? "Syncing…" : "Sync now"}
                   </Button>
                 </div>
               </div>
             ) : null}
           </div>
         )}
+        {syncRun ? <ImportRun run={syncRun} onSignInAgain={() => setAgain(signInForSync ?? null)} /> : null}
       </Group>
 
       <Group label="IU login">
@@ -239,7 +239,14 @@ export function CourseSettings() {
         {access.data?.courses.length ? <p className="px-1 text-muted-foreground text-xs">Pick single parts from the Courses page of a space.</p> : null}
       </Group>
 
-      <ConnectDialog open={connect || !!again} again={again} onOpenChange={(o) => (o ? undefined : (setConnect(false), setAgain(null)))} />
+      <ConnectDialog
+        open={connect || !!again}
+        again={again}
+        onOpenChange={(o) => (o ? undefined : (setConnect(false), setAgain(null)))}
+        onConnected={(connection) => {
+          if (syncRun && connection.id === syncRun.signInConnection) useCourses.getState().dismissRun(syncRun);
+        }}
+      />
       <DisconnectDialog connection={disconnecting} onOpenChange={(o) => !o && setDisconnecting(null)} />
     </div>
   );

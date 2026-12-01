@@ -7,7 +7,7 @@ import { Truncate } from "@/components/truncate";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import { type CourseRun, endText, type Run, stepText } from "../lib/import-run";
+import { type CourseRun, endText, type Run, stepText } from "#shared/course-import.ts";
 import { plural } from "../lib/sites";
 import { useCourses } from "../store";
 
@@ -52,7 +52,7 @@ export function ImportRun({ run, onSignInAgain }: { run: Run; onSignInAgain: () 
     <div className="relative overflow-hidden rounded-card border bg-card" data-testid="import-run">
       <CourseProgress run={run} className="absolute inset-x-0 top-0" />
       <div className="flex h-12 items-center gap-2 px-5 pt-0.5">
-        <div className="min-w-0 flex-1 text-sm">
+        <div className="min-w-0 flex-1 text-sm" role="status">
           {running ? (
             <Truncate className="font-medium">{run.cancelling ? `Stopping the ${run.update ? "update" : "import"}…` : progressTitle}</Truncate>
           ) : (
@@ -64,13 +64,13 @@ export function ImportRun({ run, onSignInAgain }: { run: Run; onSignInAgain: () 
             <span className="shrink-0 text-muted-foreground text-xs type-live">
               {finished}/{run.courses.length}
             </span>
-            <Button size="sm" variant="outline" onClick={() => void cancel()} disabled={run.cancelling} className="min-w-16">
+            <Button size="sm" variant="outline" onClick={() => void cancel(run)} disabled={run.cancelling} className="min-w-16">
               {run.cancelling ? <Spinner size="sm" /> : <Icon icon={icons.stop} />}
               {run.cancelling ? "Stopping…" : "Stop"}
             </Button>
           </>
         ) : (
-          <Button size="icon-xs" variant="ghost-muted" aria-label="Dismiss" onClick={dismiss}>
+          <Button size="icon-xs" variant="ghost-muted" aria-label="Dismiss" onClick={() => dismiss(run)}>
             <Icon icon={icons.close} />
           </Button>
         )}
