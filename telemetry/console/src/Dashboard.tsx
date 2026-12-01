@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from "react";
-import { request, SessionExpired, type EventSummary, type Session, type TelemetryCategory } from "./api";
+import { request, SessionExpired, type EventFilters, type EventSummary, type Session, type TelemetryCategory } from "./api";
 import { ConsoleShell, type Page } from "./ConsoleShell";
 import { EventsPage } from "./EventsPage";
 import { TableSkeleton } from "./Loading";
@@ -30,15 +30,17 @@ export default function Dashboard({ session, onSignOut }: { session: Session; on
   const [staffCache] = useState(createStaffCache);
   const [days, setDays] = useState(7);
   const [category, setCategory] = useState<TelemetryCategory | "">("");
+  const [filters, setFilters] = useState<EventFilters>({});
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<EventSummary | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
 
-  // Overview always counts every category; the category filter belongs to Events.
+  // Overview always counts every category; filters belong to Events.
   const queryCategory = page === "overview" ? "" : category;
-  const telemetry = useTelemetry({ days, category: queryCategory, refresh, onExpired: onSignOut });
+  const queryFilters = page === "overview" ? {} : filters;
+  const telemetry = useTelemetry({ days, category: queryCategory, filters: queryFilters, refresh, onExpired: onSignOut });
 
   useEffect(() => {
     const changed = () => setPage(readPage(session));
@@ -47,7 +49,7 @@ export default function Dashboard({ session, onSignOut }: { session: Session; on
   }, [session]);
 
   // A new query replaces the event list, so the selection would point at nothing.
-  useEffect(() => setSelected(null), [days, queryCategory, refresh]);
+  useEffect(() => setSelected(null), [days, queryCategory, queryFilters.provider, queryFilters.errorCode, queryFilters.school, queryFilters.sessionId, refresh]);
 
   const navigate = (next: Page) => {
     if (next !== "events") telemetry.cancelExport();
@@ -70,6 +72,17 @@ export default function Dashboard({ session, onSignOut }: { session: Session; on
     }
   };
 
+  const clearFilter = (key: keyof EventFilters | "all") => {
+    if (key === "all") setFilters({});
+    else {
+      setFilters((cur) => {
+        const next = { ...cur };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
   const overviewPage = () => (
     <OverviewPage
       busy={telemetry.busy}
@@ -78,10 +91,18 @@ export default function Dashboard({ session, onSignOut }: { session: Session; on
       selectedId={selected?.id}
       onOpenCategory={(next) => {
         setCategory(next);
+        setFilters({});
+        navigate("events");
+      }}
+      onFilterEvents={(next) => {
+        setCategory("");
+        setSearch("");
+        setFilters(next);
         navigate("events");
       }}
       onOpenEvent={(event) => {
         setCategory("");
+        setFilters({});
         setSearch("");
         navigate("events");
         setSelected(event);
@@ -96,6 +117,13 @@ export default function Dashboard({ session, onSignOut }: { session: Session; on
       events={telemetry.events}
       category={category}
       onCategoryChange={setCategory}
+      filters={filters}
+      onClearFilter={clearFilter}
+      onViewSession={(sessionId) => {
+        setCategory("");
+        setSearch("");
+        setFilters({ sessionId });
+      }}
       search={search}
       onSearchChange={setSearch}
       selected={selected}

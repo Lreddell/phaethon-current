@@ -42,7 +42,11 @@ function PrivacyChoices({
   return (
     <div className="flex flex-col gap-5">
       <SettingsGroup label="Usage">
-        {row("usage", "Anonymous usage", "App opens, views, and action counts. No chat text, names, or file paths.")}
+        {row(
+          "usage",
+          "Anonymous usage",
+          "App opens, feature counts, setup steps, and an anonymous rotating session ID deleted if turned off. No chat text, names, or file paths.",
+        )}
       </SettingsGroup>
       <SettingsGroup
         label="Help improve Phaethon"
@@ -123,7 +127,7 @@ export function OnboardingPrivacyNotice({ onSaved }: { onSaved?: () => void }) {
           <DialogHeader>
             <DialogTitle>Privacy choices</DialogTitle>
             <DialogDescription>
-              Choose what Phaethon may collect, use and share — including de-identified data for product improvement, research or licensing. Change or opt out anytime in Settings → Privacy.
+              Choose what Phaethon may collect, use and share, including de-identified data for product improvement, research or licensing. Change or opt out anytime in Settings → Privacy.
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -196,10 +200,11 @@ export function TelemetryGate({ children }: { children: ReactNode }) {
   );
 }
 
-/** Counts each view and file opened. The core drops these unless anonymous usage is on. */
+/** Counts views, file opens, space switches, and renderer crashes (never raw text). */
 function UsageObserver() {
   useEffect(() => {
     let lastView = "";
+    let lastSpace: string | null = null;
     let lastFile: unknown = null;
     const observe = () => {
       const nav = useNav.getState();
@@ -208,13 +213,40 @@ function UsageObserver() {
         lastView = view;
         void api.telemetryUsage("view_opened", { view }).catch(() => {});
       }
+      if (nav.activeSpace) {
+        if (lastSpace !== null && nav.activeSpace !== lastSpace) {
+          void api.telemetryUsage("action_completed", { action: "space_switched" }).catch(() => {});
+        }
+        lastSpace = nav.activeSpace;
+      }
       if (nav.viewer && nav.viewer !== lastFile) {
         void api.telemetryUsage("action_completed", { action: "file_opened" }).catch(() => {});
       }
       lastFile = nav.viewer;
     };
     observe();
-    return useNav.subscribe(observe);
+    const unsub = useNav.subscribe(observe);
+
+    // Report only fixed error codes for uncaught renderer failures (never messages or stack traces).
+    let windowStart = Date.now();
+    let windowCount = 0;
+    const reportCrash = () => {
+      const now = Date.now();
+      if (now - windowStart > 60_000) {
+        windowStart = now;
+        windowCount = 0;
+      }
+      if (windowCount >= 5) return;
+      windowCount++;
+      void api.telemetryDiagnostic({ source: "renderer", code: "unhandled", fatal: false }).catch(() => {});
+    };
+    window.addEventListener("error", reportCrash);
+    window.addEventListener("unhandledrejection", reportCrash);
+    return () => {
+      unsub();
+      window.removeEventListener("error", reportCrash);
+      window.removeEventListener("unhandledrejection", reportCrash);
+    };
   }, []);
   return null;
 }

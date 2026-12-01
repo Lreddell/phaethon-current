@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeAll, test } from "vitest";
 import worker from "./index.ts";
+import { RATE_LIMITS } from "./auth.ts";
 import { maintain } from "./maintain.ts";
 import type { Bucket, Database, Env, Statement } from "./bindings.ts";
 import { base64, hashPassword, makeReceipt, sha256 } from "./crypto.ts";
@@ -22,7 +23,12 @@ class LocalDB implements Database {
   failStaffAudit = false;
   beforeBatch?: () => void;
   private queue: Promise<unknown> = Promise.resolve();
-  constructor() { this.sql.exec(readFileSync(new URL("../migrations/0001_telemetry.sql", import.meta.url), "utf8")); open.push(this.sql); }
+  constructor() {
+    const dir = new URL("../migrations/", import.meta.url);
+    const files = readdirSync(dir).filter(name => name.endsWith(".sql")).sort();
+    for (const file of files) this.sql.exec(readFileSync(new URL(file, dir), "utf8"));
+    open.push(this.sql);
+  }
   prepare(sql: string): Statement {
     const db = this;
     let values: unknown[] = [];
@@ -454,9 +460,9 @@ test("staff mutations and audit records commit or roll back together", async () 
 test("login and public ingestion are rate limited with short-lived digests only", async () => {
   const h = harness();
   // Invalid schemas avoid expensive hashing and still consume the IP budget.
-  for (let i = 0; i < 20; i++) assert.equal((await h.post("/api/login", {}, { "CF-Connecting-IP": "192.0.2.8" })).status, 401);
+  for (let i = 0; i < RATE_LIMITS.login.perAddress; i++) assert.equal((await h.post("/api/login", {}, { "CF-Connecting-IP": "192.0.2.8" })).status, 401);
   assert.equal((await h.post("/api/login", {}, { "CF-Connecting-IP": "192.0.2.8" })).status, 429);
-  for (let i = 0; i < 60; i++) assert.equal((await h.post("/api/ingest", {}, { "CF-Connecting-IP": "192.0.2.9" })).status, 400);
+  for (let i = 0; i < RATE_LIMITS.ingest.perAddress; i++) assert.equal((await h.post("/api/ingest", {}, { "CF-Connecting-IP": "192.0.2.9" })).status, 400);
   assert.equal((await h.post("/api/ingest", {}, { "CF-Connecting-IP": "192.0.2.9" })).status, 429);
   const rows = h.DB.sql.prepare("SELECT * FROM rate_limits").all();
   for (const row of rows) { assert.match(String(row.key), /^[0-9a-f]{64}$/); assert(Number(row.expires_at) <= Date.now() + 15 * 60_000); }
@@ -560,4 +566,192 @@ test("non-API routes use ASSETS and APIs never fall back to console HTML", async
 test("shared parser accepts canonical envelope and rejects byte-bound payloads", async () => {
   const e = await envelope(); assert.deepEqual(parseTelemetryEnvelope(e), e);
   assert.throws(() => parseTelemetryEnvelope({ ...e, payload: "x".repeat(193 * 1024) }));
+});
+
+test("rich analytics ingest, overview breakdowns, event filters, and /api/site funnel", async () => {
+  const h = harness();
+  const cohortIu = crypto.randomUUID();
+  const sessionIu = crypto.randomUUID();
+  const cohortOther = crypto.randomUUID();
+  const sessionOther = crypto.randomUUID();
+
+  const samples: TelemetryPayload[] = [
+    {
+      category: "usage",
+      event: "app_opened",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: { count: 1, school: "iu", spaceCount: 2, lmsCount: 1, readyProviders: 2 },
+    },
+    {
+      category: "usage",
+      event: "onboarding_step",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: { step: "welcome", status: "viewed" },
+    },
+    {
+      category: "usage",
+      event: "onboarding_step",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: { step: "classes_iu", status: "completed", school: "iu", method: "canvas" },
+    },
+    {
+      category: "usage",
+      event: "integration_event",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: { kind: "lms_auto_sync", target: "canvas", outcome: "needs_duo", count: 0, durationMs: 420, school: "iu" },
+    },
+    {
+      category: "usage",
+      event: "view_opened",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: { view: "study" },
+    },
+    {
+      category: "usage",
+      event: "action_completed",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: { action: "quiz_generated", count: 5, school: "iu" },
+    },
+    {
+      category: "diagnostics",
+      event: "turn_completed",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: {
+        backend: "phaethon",
+        outcome: "failed",
+        durationMs: 900,
+        steps: 0,
+        provider: "reallms",
+        model: "glm-5.3-flash",
+        errorCode: "rateLimit",
+        school: "iu",
+      },
+    },
+    {
+      category: "diagnostics",
+      event: "turn_completed",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      sessionId: sessionIu,
+      cohortId: cohortIu,
+      data: {
+        backend: "codex-cli",
+        outcome: "completed",
+        durationMs: 1300,
+        steps: 3,
+        provider: "codex-cli",
+        isFallback: true,
+        fallbackFromBackend: "phaethon",
+        fallbackFromProvider: "reallms",
+        firstTokenMs: 250,
+        attachmentCount: 2,
+        school: "iu",
+      },
+    },
+    {
+      category: "diagnostics",
+      event: "app_error",
+      appVersion: "0.4.5",
+      platform: "win32",
+      sessionId: sessionOther,
+      cohortId: cohortOther,
+      data: { source: "renderer", code: "unhandled", fatal: false },
+    },
+  ];
+  for (const item of samples) {
+    assert.equal((await h.post("/api/ingest", await envelope(item))).status, 201);
+  }
+
+  // Reports and traces must reject sessionId / cohortId correlation keys.
+  assert.throws(() => parseTelemetryPayload({ ...payload("reports"), sessionId: sessionIu }));
+  assert.throws(() => parseTelemetryPayload({ ...payload("traces"), cohortId: cohortIu }));
+
+  // Site funnel accepts CORS preflight and both application/json and text/plain sendBeacon payloads.
+  const preflight = await h.call("/api/site", { method: "OPTIONS", headers: { Origin: "https://phaethon.app" } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "https://phaethon.app");
+  assert.equal((await h.call("/api/site", { method: "OPTIONS", headers: { Origin: "https://evil.example" } })).status, 403);
+
+  const siteSession = crypto.randomUUID();
+  const s1 = await h.call("/api/site", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain", Origin: "https://phaethon.app" },
+    body: JSON.stringify({ event: "page_view", path: "/iu", platform: "mac", referrerHost: "reddit.com", utmSource: "iu", sessionId: siteSession }),
+  });
+  assert.equal(s1.status, 204);
+  assert.equal(s1.headers.get("Access-Control-Allow-Origin"), "https://phaethon.app");
+
+  const s2 = await h.call("/api/site", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://www.phaethon.app" },
+    body: JSON.stringify({ event: "download_click", path: "/iu", platform: "mac", target: "iu-hero-mac-arm64", sessionId: siteSession }),
+  });
+  assert.equal(s2.status, 204);
+
+  const badSite = await h.call("/api/site", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://phaethon.app" },
+    body: JSON.stringify({ event: "page_view", path: "/admin", extra: true }),
+  });
+  assert.equal(badSite.status, 400);
+  assert.equal(badSite.headers.get("Access-Control-Allow-Origin"), "https://phaethon.app");
+
+  const Cookie = await h.login();
+  const overviewRes = await h.call("/api/overview?days=7", { headers: { Cookie } });
+  assert.equal(overviewRes.status, 200);
+  const ov = (await overviewRes.json()) as Record<string, any>;
+  assert.deepEqual(ov.outcomes, [
+    { outcome: "completed", count: 1 },
+    { outcome: "failed", count: 1 },
+  ]);
+  assert.equal(ov.engagement.activeCohorts, 2);
+  assert.equal(ov.engagement.iuCohorts, 1);
+  assert.equal(ov.engagement.totalTurns, 2);
+  assert.equal(ov.engagement.fallbackTurns, 1);
+  assert.equal(ov.engagement.failedTurns, 1);
+  assert.equal(ov.engagement.errorEvents, 1);
+  assert.equal(ov.providers.length, 2);
+  assert.equal(ov.models[0].model, "glm-5.3-flash");
+  assert.equal(ov.onboardingFunnel.length, 2);
+  assert.equal(ov.integrations[0].outcome, "needs_duo");
+  assert.equal(ov.site.iuPageViews, 1);
+  assert.equal(ov.site.iuDownloadClicks, 1);
+  assert.equal(ov.site.referrers[0].host, "reddit.com");
+
+  const bySession = await h.call(`/api/events?days=7&sessionId=${sessionIu}`, { headers: { Cookie } });
+  assert.equal(bySession.status, 200);
+  assert.equal(((await bySession.json()) as { items: unknown[] }).items.length, 8);
+
+  const byError = await h.call("/api/events?days=7&errorCode=rateLimit", { headers: { Cookie } });
+  const errItems = ((await byError.json()) as { items: Array<{ provider?: string; errorCode?: string }> }).items;
+  assert.equal(errItems.length, 1);
+  assert.equal(errItems[0]!.provider, "reallms");
+  assert.equal(errItems[0]!.errorCode, "rateLimit");
+  assert.equal((await h.call("/api/events?days=7&errorCode=invalid", { headers: { Cookie } })).status, 400);
+
+  // Retention cleanup clears expired site_events rows too.
+  h.DB.sql.prepare("UPDATE site_events SET expires_at = 0").run();
+  await maintain(h.env);
+  assert.equal(h.DB.sql.prepare("SELECT COUNT(*) AS count FROM site_events").get()!.count, 0);
 });

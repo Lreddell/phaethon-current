@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { TelemetryIntegrationTarget, TelemetryOnboardingStatus, TelemetryOnboardingStep, TelemetrySchool } from "#shared/telemetry.ts";
 import { api, type SpaceView } from "@/app/api";
 import { HUES } from "@/app/NewSpaceDialog";
 import { useNav } from "@/app/store";
@@ -85,10 +86,28 @@ const PALETTE_OF: Record<OnboardingStep, ArtPalette> = {
   done: "meadow",
 };
 
+export function trackOnboardingStep(
+  step: TelemetryOnboardingStep,
+  status: TelemetryOnboardingStatus,
+  school?: TelemetrySchool,
+  method?: TelemetryIntegrationTarget,
+): void {
+  void api
+    .telemetryUsage("onboarding_step", {
+      step,
+      status,
+      ...(school ? { school } : {}),
+      ...(method ? { method } : {}),
+    })
+    .catch(() => {});
+}
+
 /** First run: welcome, spaces, optional classes + auto-sync, tailored AI, done. */
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const [draft, setDraft] = useState<Draft>(readDraft);
   const [telemetrySaved, setTelemetrySaved] = useState(false);
+  const seenStepRef = useRef<OnboardingStep | null>(null);
+  const welcomeViewedRef = useRef(false);
   const patch = (p: Partial<Draft>) =>
     setDraft((d) => {
       const n = { ...d, ...p };
@@ -113,6 +132,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
   const finish = async () => {
     await ensureTelemetrySaved();
+    trackOnboardingStep("done", "completed", draft.school === "iu" ? "iu" : "other");
     try {
       localStorage.removeItem(DRAFT);
     } catch {
@@ -137,6 +157,25 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const step: OnboardingStep = draft.step === "classes" && !draft.hasStudy ? "ai" : draft.step;
   const dotIndex = Math.max(0, visibleSteps.indexOf(step));
 
+  useEffect(() => {
+    if (step === "ai") {
+      seenStepRef.current = "ai";
+      return;
+    }
+    if (step === "welcome") {
+      if (!telemetrySaved) return;
+      seenStepRef.current = "welcome";
+      if (!welcomeViewedRef.current) {
+        welcomeViewedRef.current = true;
+        trackOnboardingStep("welcome", "viewed");
+      }
+      return;
+    }
+    if (seenStepRef.current === step) return;
+    seenStepRef.current = step;
+    trackOnboardingStep(step, "viewed", draft.school === "iu" ? "iu" : undefined);
+  }, [step, telemetrySaved]);
+
   return (
     <main className="@container/onboarding relative flex h-full bg-background">
       <div aria-hidden className="app-drag absolute inset-x-0 top-0 h-(--titlebar-height)" />
@@ -157,9 +196,20 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               >
                 {step === "welcome" ? (
                   <Welcome
-                    onPrivacySaved={() => setTelemetrySaved(true)}
+                    onPrivacySaved={() => {
+                      setTelemetrySaved(true);
+                      if (!welcomeViewedRef.current) {
+                        welcomeViewedRef.current = true;
+                        trackOnboardingStep("welcome", "viewed");
+                      }
+                    }}
                     onNext={async () => {
                       await ensureTelemetrySaved();
+                      if (!welcomeViewedRef.current) {
+                        welcomeViewedRef.current = true;
+                        trackOnboardingStep("welcome", "viewed");
+                      }
+                      trackOnboardingStep("welcome", "completed");
                       patch({ step: "spaces" });
                     }}
                   />
@@ -168,15 +218,24 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                   <FirstSpace
                     draft={draft}
                     patch={patch}
-                    onBack={() => patch({ step: "welcome" })}
-                    onDone={(spaces, hasStudy) => patch({ spaces, hasStudy, step: hasStudy ? "classes" : "ai" })}
+                    onBack={() => {
+                      trackOnboardingStep("spaces", "back");
+                      patch({ step: "welcome" });
+                    }}
+                    onDone={(spaces, hasStudy) => {
+                      trackOnboardingStep("spaces", "completed");
+                      patch({ spaces, hasStudy, step: hasStudy ? "classes" : "ai" });
+                    }}
                   />
                 ) : null}
                 {step === "classes" ? (
                   <ClassesStep
                     draft={draft}
                     patch={patch}
-                    onBack={() => patch({ step: "spaces" })}
+                    onBack={() => {
+                      trackOnboardingStep("classes", "back", draft.school === "iu" ? "iu" : "other");
+                      patch({ step: "spaces" });
+                    }}
                     onNext={() => patch({ step: "ai" })}
                     Title={Title}
                     Footer={Footer}
@@ -186,13 +245,25 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                   <AiStep
                     draft={draft}
                     patch={patch}
-                    onBack={() => patch({ step: draft.hasStudy ? "classes" : "spaces" })}
+                    onBack={() => {
+                      trackOnboardingStep("ai", "back", draft.school === "iu" ? "iu" : "other");
+                      patch({ step: draft.hasStudy ? "classes" : "spaces" });
+                    }}
                     onNext={() => patch({ step: "done" })}
                     Title={Title}
                     Footer={Footer}
                   />
                 ) : null}
-                {step === "done" ? <AllSet draft={draft} onBack={() => patch({ step: "ai" })} onDone={() => void finish()} /> : null}
+                {step === "done" ? (
+                  <AllSet
+                    draft={draft}
+                    onBack={() => {
+                      trackOnboardingStep("done", "back", draft.school === "iu" ? "iu" : "other");
+                      patch({ step: "ai" });
+                    }}
+                    onDone={() => void finish()}
+                  />
+                ) : null}
               </motion.div>
             </AnimatePresence>
           </div>

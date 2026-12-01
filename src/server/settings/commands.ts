@@ -1,5 +1,6 @@
 import { commands, messageOf, Refusal } from "../rpc/registry.ts";
 import { vaultRoot } from "../core/vault.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { isValidAppearance, parseBackend, readSettings, setSetting, validateAppearance, type VaultSettings } from "./settings.ts";
 
 /**
@@ -64,8 +65,15 @@ commands({
   settings_set_backend: ({ backend }: { backend: unknown }) => {
     const chosen = parseBackend(backend);
     if (!chosen) throw new Refusal("That isn’t an assistant Phaethon knows.");
+    const current = readSettings();
     try {
       setSetting("backend", chosen);
+      if (chosen !== current.backend) {
+        telemetry.capture("usage", "action_completed", {
+          action: "model_switched",
+          provider: chosen === "phaethon" ? (current.provider ?? "anthropic") : chosen,
+        });
+      }
     } catch (e) {
       throw new Refusal(`Could not save the setting: ${messageOf(e)}`);
     }

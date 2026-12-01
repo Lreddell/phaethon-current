@@ -30,8 +30,9 @@ import {
 } from "@/features/settings/providers/api";
 import { canSaveUnchecked, checkAndSave, isSaved, type KeyOutcome, outcomeText } from "@/features/settings/providers/logic";
 import { cleanModelTitle } from "@/features/chat/model-semantics";
+import type { TelemetryIntegrationTarget } from "#shared/telemetry.ts";
 import { cn } from "@/lib/utils";
-import type { Draft } from "./Onboarding";
+import { trackOnboardingStep, type Draft } from "./Onboarding";
 
 const KEY_PROVIDERS: ProviderId[] = ["google", "anthropic", "openai", "openrouter", "groq", "together", "mistral", "deepseek", "xai"];
 const isCancelled = (e: unknown) => String(e).trim().toLowerCase() === "cancelled";
@@ -202,6 +203,24 @@ export function AiStep({
   const claudeErr = cliError?.cli === "claude" ? cliError.text : installer.error?.cli === "claude" ? installer.error.text : null;
 
   const anyReady = connectedNames.length > 0;
+  const primaryMethod = (
+    chatgptReady
+      ? "codex"
+      : reallmsReady
+        ? "reallms"
+        : claudeReady
+          ? "claude"
+          : apiReadyProvider?.id
+  ) as TelemetryIntegrationTarget | undefined;
+  const seenAiSchoolRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settings) return;
+    const school = isIu ? "iu" : "other";
+    if (seenAiSchoolRef.current === school) return;
+    const first = seenAiSchoolRef.current === null;
+    seenAiSchoolRef.current = school;
+    if (first) trackOnboardingStep("ai", "viewed", school);
+  }, [settings, isIu]);
 
   return (
     <section>
@@ -417,7 +436,13 @@ export function AiStep({
       )}
 
       <Footer onBack={onBack}>
-        <Button variant={anyReady ? "default" : "outline"} onClick={onNext}>
+        <Button
+          variant={anyReady ? "default" : "outline"}
+          onClick={() => {
+            trackOnboardingStep("ai", anyReady ? "completed" : "skipped", isIu ? "iu" : "other", primaryMethod);
+            onNext();
+          }}
+        >
           {anyReady ? "Continue" : "Skip for now"}
         </Button>
       </Footer>

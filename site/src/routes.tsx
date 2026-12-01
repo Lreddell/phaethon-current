@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { trackPageView } from "./analytics.ts";
+import { detectPlatform } from "./format.ts";
 import type { Snapshot } from "./github.ts";
 import { Shell, useLive, type Route } from "./layout.tsx";
 import { DownloadPage } from "./pages/download.tsx";
@@ -49,6 +51,9 @@ export function routeFor(file: string): Route {
 export function App({ route, built }: { route: Route; built: Snapshot }) {
   const live = useLive(built);
   useEffect(reveal, []);
+  useEffect(() => {
+    trackPageView(routes[route].path as "/" | "/iu" | "/download" | "/status", detectPlatform());
+  }, [route]);
   return (
     <Shell route={route} stars={live.snap.stars} bleed={route === "home" || route === "iu"}>
       {route === "home" ? <HomePage {...live} /> : route === "download" ? <DownloadPage {...live} /> : route === "iu" ? <IuPage {...live} /> : <StatusPage {...live} />}

@@ -1,6 +1,7 @@
 import { spaceDir } from "../core/vault.ts";
 import { commands } from "../rpc/registry.ts";
 import { visibleFor } from "../study/visible.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { asPlanState, detectedExams, examsGet, examsSet, savePlan, stateGet, stateSet, upcoming, type Exam } from "./plan.ts";
 
 /** The study planner's commands (`plan_*`), as the Tauri ones were. */
@@ -34,7 +35,9 @@ commands({
   plan_save: ({ space, markdown }: { space: unknown; markdown: unknown }) => {
     const dir = spaceDir(space);
     if (typeof markdown !== "string") throw "invalid args `markdown` for command `plan_save`: expected a string";
-    return savePlan(dir, markdown);
+    const res = savePlan(dir, markdown);
+    telemetry.capture("usage", "action_completed", { action: "plan_saved" });
+    return res;
   },
   plan_state_get: ({ space }: { space: unknown }) => stateGet(spaceDir(space)),
   plan_state_set: ({ space, planState }: { space: unknown; planState: unknown }) => {

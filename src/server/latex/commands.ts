@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { spaceDir } from "../core/vault.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { cacheDir, cachedPdf, compileCached, engines, save, type Saved } from "./compile.ts";
 import { NO_TEX, TIMEOUT_MS, choose, figureDocument, isDocument, kindName } from "./tex.ts";
 
@@ -19,8 +20,18 @@ commands({
     };
   },
 
-  latex_compile: (args: { source: string; figure?: boolean }) => {
-    return compileCached(cacheDir(), engines(), String(args.source ?? ""), Boolean(args.figure), TIMEOUT_MS);
+  latex_compile: async (args: { source: string; figure?: boolean }) => {
+    const started = performance.now();
+    const res = await compileCached(cacheDir(), engines(), String(args.source ?? ""), Boolean(args.figure), TIMEOUT_MS);
+    const durationMs = Math.min(86_400_000, Math.round(performance.now() - started));
+    const ok = res.status === "ok";
+    telemetry.capture("usage", "action_completed", { action: "latex_compiled" });
+    telemetry.capture("diagnostics", "perf_metric", {
+      metric: "latex_compile",
+      durationMs,
+      outcome: ok ? "succeeded" : "failed",
+    });
+    return res;
   },
 
   latex_pdf: (args: { id: string }) => {
@@ -60,6 +71,7 @@ commands({
       throw new Refusal((e as Error).message);
     }
     if (saved.pdf === null && saved.note === null && note !== null) saved.note = `Only the source was saved: ${note}`;
+    telemetry.capture("usage", "action_completed", { action: "latex_exported" });
     return saved;
   },
 });

@@ -6,6 +6,7 @@ import { host } from "../host.ts";
 import { log } from "../log.ts";
 import { messageOf, Refusal } from "../rpc/registry.ts";
 import { readSettings, updateSettings } from "../settings/settings.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { NEEDS_INTERACTION, signIn } from "./login.ts";
 import { cancelImport, connections, finishSignIn, importCourses, markSignedIn, SIGNED_OUT, type ImportEvent } from "./service.ts";
 import { Site } from "./types.ts";
@@ -119,10 +120,12 @@ export async function runCanvasAutoSync(options: { signal?: AbortSignal; notify?
     return "No imported Canvas courses to sync.";
   }
 
+  const started = performance.now();
   let totalUpdatedCourses = 0;
   let syncedSites = 0;
   let needsSignInSites = 0;
   let needsDuoSignIn = false;
+  let hasIu = false;
   let errorCount = 0;
 
   for (const conn of canvasConnections) {
@@ -133,6 +136,7 @@ export async function runCanvasAutoSync(options: { signal?: AbortSignal; notify?
     } catch {
       isIuSite = false;
     }
+    if (isIuSite) hasIu = true;
     const courseIds = [...conn.courses];
     let pass = await runImportPass(conn.id, courseIds, options.signal);
 
@@ -189,6 +193,31 @@ export async function runCanvasAutoSync(options: { signal?: AbortSignal; notify?
       target: { kind: "settings", section: "courses" },
     });
   }
+
+  const durationMs = Math.min(86_400_000, Math.round(performance.now() - started));
+  const integrationOutcome = options.signal?.aborted
+    ? "cancelled"
+    : needsDuoSignIn
+      ? "needs_duo"
+      : needsSignInSites > 0
+        ? "needs_signin"
+        : errorCount > 0 && totalUpdatedCourses === 0
+          ? "failed"
+          : "succeeded";
+  telemetry.capture("usage", "integration_event", {
+    kind: "lms_auto_sync",
+    target: "canvas",
+    outcome: integrationOutcome,
+    count: Math.min(10_000, totalUpdatedCourses),
+    durationMs,
+    school: hasIu ? "iu" : "other",
+  });
+  telemetry.capture("diagnostics", "perf_metric", {
+    metric: "lms_sync",
+    durationMs,
+    count: Math.min(10_000, totalUpdatedCourses),
+    outcome: integrationOutcome === "succeeded" ? "succeeded" : integrationOutcome === "cancelled" ? "cancelled" : "failed",
+  });
 
   const signInPhrase = needsDuoSignIn ? "Canvas needs Duo sign-in." : "Canvas needs sign-in.";
   if (totalUpdatedCourses > 0 && needsSignInSites === 0) {

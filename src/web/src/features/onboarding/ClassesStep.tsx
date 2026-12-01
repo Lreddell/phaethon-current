@@ -18,7 +18,7 @@ import { getIuCredentials, saveIuCredentials, type IuCredentialsStatus } from "@
 import { isIuConnection, isIuHost, IU_CANVAS_ADDRESS, IU_CANVAS_NAME } from "@/lib/school";
 import { setSchool } from "@/features/settings/providers/api";
 import { cn } from "@/lib/utils";
-import type { Draft } from "./Onboarding";
+import { trackOnboardingStep, type Draft } from "./Onboarding";
 
 type Mode =
   | { kind: "pick" }
@@ -68,6 +68,7 @@ export function ClassesStep({
   const iuPassId = useId();
   const mountedRef = useRef(true);
   const attemptRef = useRef(0);
+  const seenModeRef = useRef("");
 
   useEffect(() => {
     mountedRef.current = true;
@@ -75,6 +76,19 @@ export function ClassesStep({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const sig = mode.kind === "lms" ? `lms:${mode.lms}` : mode.kind === "connected" ? `connected:${mode.connection.id}` : mode.kind;
+    if (seenModeRef.current === sig) return;
+    seenModeRef.current = sig;
+    if (mode.kind === "iu") trackOnboardingStep("classes_iu", "viewed", "iu", "canvas");
+    else if (mode.kind === "lms") trackOnboardingStep("classes_lms", "viewed", "other", mode.lms);
+    else if (mode.kind === "connected") {
+      const sch = mode.iu ? "iu" : "other";
+      trackOnboardingStep("classes", "completed", sch, mode.connection.kind);
+      if (mode.connection.kind === "canvas") trackOnboardingStep("classes_sync", "viewed", sch, "canvas");
+    }
+  }, [mode]);
 
   useEffect(() => {
     let live = true;
@@ -156,6 +170,7 @@ export function ClassesStep({
       }
       await lmsSyncSettingsSet({ autoSyncCanvas: true, intervalHours: 24 });
       patch({ autoSync: true });
+      trackOnboardingStep("classes_sync", "completed", iu ? "iu" : "other", "canvas");
       onNext();
     } catch (e) {
       setSyncError(cleanMessage(e));
@@ -268,7 +283,14 @@ export function ClassesStep({
         <Footer onBack={() => setMode({ kind: "pick" })}>
           {isCanvas ? (
             <>
-              <Button variant="outline" disabled={syncBusy} onClick={onNext}>
+              <Button
+                variant="outline"
+                disabled={syncBusy}
+                onClick={() => {
+                  trackOnboardingStep("classes_sync", "skipped", mode.iu ? "iu" : "other", "canvas");
+                  onNext();
+                }}
+              >
                 Not now
               </Button>
               <Button pending={syncBusy} disabled={syncBusy} onClick={() => void enableMorningSync(mode.iu)}>
@@ -304,6 +326,7 @@ export function ClassesStep({
             variant="outline"
             onClick={() => {
               attemptRef.current += 1;
+              trackOnboardingStep("classes", "skipped", draft.school === "iu" ? "iu" : "other");
               onNext();
             }}
           >
@@ -356,6 +379,8 @@ export function ClassesStep({
           <Button
             variant="outline"
             onClick={() => {
+              trackOnboardingStep("classes_iu", "skipped", "iu", "canvas");
+              trackOnboardingStep("classes", "skipped", "iu");
               void markIu();
               onNext();
             }}
@@ -498,7 +523,18 @@ export function ClassesStep({
       </div>
 
       <Footer onBack={onBack}>
-        <Button variant={connected ? "default" : "outline"} onClick={onNext}>
+        <Button
+          variant={connected ? "default" : "outline"}
+          onClick={() => {
+            trackOnboardingStep(
+              "classes",
+              connected ? "completed" : "skipped",
+              draft.school === "iu" ? "iu" : "other",
+              connected?.kind,
+            );
+            onNext();
+          }}
+        >
           {connected ? "Continue" : "Skip for now"}
         </Button>
       </Footer>
