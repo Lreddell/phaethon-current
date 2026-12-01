@@ -29,12 +29,6 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: 
 // Sign-in cookies are copied to the core's own keychain entry, so the browser profile can do without.
 if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");
 
-// Skia Graphite (Chromium's Metal rasterizer on macOS) draws vector paths with multisampling: an icon's
-// curves and the active tab's corners came out in about 7 grey levels, stepped instead of smooth.
-// Ganesh, still GPU rasterization, antialiases them analytically (100+ levels, as text is).
-// Measured by screenshotting the real window over CDP with and without the switch.
-app.commandLine.appendSwitch("disable-features", "SkiaGraphite");
-
 // A dev build installs beside the release: its own name, so its own userData (browser profile,
 // window state) and single-instance lock. electron-builder.dev.yml names the packaged app the same.
 if (CHANNEL === "dev") {
