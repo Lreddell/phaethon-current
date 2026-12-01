@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cleanMessage, FieldError, RowError } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -139,9 +139,13 @@ export function AiStep({
     }
   };
 
+  const pendingSsoRef = useRef(false);
+
   const installer = useCliInstall(async (cli) => {
+    const sso = pendingSsoRef.current;
+    pendingSsoRef.current = false;
     await refresh();
-    await finishCliSignIn(cli);
+    await finishCliSignIn(cli, sso);
   });
 
   const connectPlan = async (cli: CliId, sso = false) => {
@@ -164,6 +168,7 @@ export function AiStep({
       return;
     }
     if (canInstall(cli)) {
+      pendingSsoRef.current = sso;
       await installer.install(cli);
       return;
     }
@@ -358,7 +363,7 @@ export function AiStep({
             }
             error={claudeErr}
             secondaryAction={
-              claudeStatus?.installed && !claudeReady && !claudeSigning
+              !claudeReady && !claudeSigning && !claudeInstalling
                 ? { label: "School or work SSO", onClick: () => void connectPlan("claude", true) }
                 : undefined
             }
@@ -491,13 +496,13 @@ function PlanCard({
           type="button"
           disabled={disabled}
           onClick={secondaryAction.onClick}
-          className="mt-2 ml-12 text-muted-foreground text-xs underline decoration-border-strong underline-offset-2 hover:text-foreground disabled:opacity-50"
+          className="mt-2 text-muted-foreground text-xs underline decoration-border-strong underline-offset-2 hover:text-foreground disabled:opacity-50"
         >
           {secondaryAction.label}
         </button>
       ) : null}
 
-      {error ? <FieldError className="mt-2 ml-12">{error}</FieldError> : null}
+      {error ? <FieldError className="mt-2">{error}</FieldError> : null}
     </div>
   );
 }
