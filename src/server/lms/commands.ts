@@ -1,3 +1,4 @@
+import { isIuServiceHost } from "../core/iu-credentials.ts";
 import { spaceDir, vaultName } from "../core/vault.ts";
 import { canTrash } from "../files/manage.ts";
 import { allJobs, setJobEnabled } from "../jobs/scheduler.ts";
@@ -5,6 +6,7 @@ import { onStart } from "../lifecycle.ts";
 import { log } from "../log.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
+import { readSettings, updateSettings } from "../settings/settings.ts";
 import { allCourses, parsePart, set as setAccess, view as accessView, visible, type Part } from "./access.ts";
 import { CANVAS_SYNC_JOB_ID, readLmsSyncSettings, runCanvasAutoSync, writeLmsSyncSettings } from "./auto-sync.ts";
 import { courseContent } from "./browse.ts";
@@ -60,7 +62,15 @@ commands({
           ? { useSavedIuCredentials: true, forceSavedIuCredentials: true }
           : {};
     const credential = await signIn(site, `Sign in to ${school}`, partitionFor(vaultName()), signInOpts);
-    return finishSignIn(site, credential, given);
+    const conn = await finishSignIn(site, credential, given);
+    if (isIuServiceHost(site.base.hostname) && !readSettings().school) {
+      try {
+        updateSettings({ school: "iu" });
+      } catch {
+        // non-fatal
+      }
+    }
+    return conn;
   },
 
   lms_sync_settings_get: () => readLmsSyncSettings(),

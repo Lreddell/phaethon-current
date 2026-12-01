@@ -66,6 +66,13 @@ commands({
     if (problem) throw new Refusal(problem);
     const clean = checkApiKey(key);
     keychainSet(providerAccount(p.id), p.id === "custom" ? bindCustomKey(base, clean) : clean);
+    if (p.id === "reallms" && !settings.school) {
+      try {
+        updateSettings({ school: "iu" });
+      } catch {
+        // non-fatal
+      }
+    }
     return null;
   },
 
@@ -83,9 +90,37 @@ commands({
   },
 
   reallms_sign_in: async ({ useSavedCredentials }: { useSavedCredentials?: unknown }) => {
-    return signInReallms({
+    const res = await signInReallms({
       useSavedCredentials: typeof useSavedCredentials === "boolean" ? useSavedCredentials : undefined,
     });
+    const settings = readSettings();
+    const models = stringMap(settings.providerModels);
+    let defaultModel: string | null = models.reallms ?? null;
+    if (!defaultModel) {
+      try {
+        const p = presetOrRefuse("reallms");
+        const base = baseUrl(settings, p);
+        const key = readKey("reallms") ?? undefined;
+        const listed = await openai.listModels(p, base, key);
+        if (listed.length > 0) {
+          defaultModel = listed[0]!.id;
+          models.reallms = defaultModel;
+        }
+      } catch {
+        // Model can still be picked later if the listing request fails.
+      }
+    }
+    try {
+      const patch: Parameters<typeof updateSettings>[0] = {};
+      if (!settings.school) patch.school = "iu";
+      if (defaultModel && models.reallms === defaultModel && !stringMap(settings.providerModels).reallms) {
+        patch.providerModels = models;
+      }
+      if (Object.keys(patch).length) updateSettings(patch);
+    } catch {
+      // non-fatal
+    }
+    return { ...res, defaultModel };
   },
 
   models_list: async ({ provider }: { provider?: unknown }) => {

@@ -96,7 +96,7 @@ export function IuLoginCard() {
       setPassword("");
       setAutoFill(next.autoFill);
       setEditing(false);
-      toast.success(status?.saved ? "Updated saved IU login" : "Saved IU login to keychain");
+      toast.success(status?.saved ? "Updated saved IU login" : "Saved IU login on this device");
     } catch (err) {
       setError(cleanMessage(err));
     } finally {
@@ -137,7 +137,7 @@ export function IuLoginCard() {
       setEditing(false);
       setError(null);
       setConfirmForget(false);
-      toast.success("Removed saved IU login from keychain");
+      toast.success("Removed saved IU login");
     } catch (err) {
       toast.error("Couldn’t forget saved IU login", cleanMessage(err));
     } finally {
@@ -165,7 +165,7 @@ export function IuLoginCard() {
               <div className="flex min-w-0 items-center gap-2">
                 <Truncate className="min-w-0 font-medium text-sm">{status.username}</Truncate>
                 <Badge variant="success" size="lg" className="shrink-0">
-                  Saved in keychain
+                  Saved on device
                 </Badge>
               </div>
             </div>
@@ -305,20 +305,20 @@ export function IuLoginCard() {
           <div className="flex items-center justify-end px-4 py-2.5">
             <Button type="submit" size="xs" disabled={saving || !username.trim() || !password}>
               {saving ? <Spinner size="sm" /> : null}
-              {saving ? "Saving…" : "Save to keychain"}
+              {saving ? "Saving…" : "Save on device"}
             </Button>
           </div>
         </form>
       )}
 
-      <p className="px-1 text-muted-foreground text-xs">Stored only in your computer’s keychain and used only on IU Login.</p>
+      <p className="px-1 text-muted-foreground text-xs">Stored only on this device and used only on IU Login.</p>
 
       <AlertDialog open={confirmForget} onOpenChange={(o) => !forgetting && setConfirmForget(o)}>
         <AlertDialogPopup className="max-w-sm">
           <AlertDialogHeader>
             <AlertDialogTitle>Forget saved IU login?</AlertDialogTitle>
             <AlertDialogDescription>
-              Your IU username and password will be removed from this computer’s keychain.
+              Your IU username and password will be removed from this device.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -55,6 +55,8 @@ export type Settings = {
   providers: ProviderInfo[];
   /** Automatically fall back to another ready model when the current one fails or is unreachable (defaults to true). */
   autoFallback?: boolean;
+  /** Optional campus profile (e.g. "iu") used to tailor school-specific setup. */
+  school?: string | null;
   appearance: unknown;
   vaultPath: string;
   version: string;
@@ -94,6 +96,8 @@ export const setBackend = (backend: Backend) => announce("backend", invoke<void>
 export const setProvider = (provider: ProviderId) => announce("provider", invoke<void>("settings_set_provider", { provider }));
 export const setAutoFallback = (enabled: boolean) =>
   announce("autoFallback", invoke<void>("settings_set_auto_fallback", { enabled }));
+export const setSchool = (school: "iu" | null) =>
+  announce("provider", invoke<void>("settings_set_school", { school }));
 /** The Anthropic model; null goes back to the recommended one. */
 export const setAnthropicModel = (model: string | null) => announce("model", invoke<void>("settings_set_model", { model }));
 /** Another provider's model; null clears it. */
@@ -107,7 +111,7 @@ export const clearApiKey = (provider: ProviderId) => announce("key", invoke<void
 export const signInReallms = (useSavedCredentials?: boolean) =>
   announce(
     "key",
-    invoke<{ keyExpiresAt: number | null }>("reallms_sign_in", useSavedCredentials === undefined ? {} : { useSavedCredentials }),
+    invoke<{ keyExpiresAt: number | null; defaultModel?: string | null }>("reallms_sign_in", useSavedCredentials === undefined ? {} : { useSavedCredentials }),
   );
 /** Checks a key with one cheap request to that provider only, without saving it. */
 export const checkApiKey = (provider: ProviderId, key: string) =>

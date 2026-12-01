@@ -42,9 +42,7 @@ test("the desktop window becomes visible and connects to its core", async () => 
     await expect(page).toHaveURL(/\?navigation-check=1$/, { timeout: 3000 });
     await expect(page.getByRole("heading", { name: "Welcome to Phaethon" })).toBeVisible();
     await page.getByRole("button", { name: "Get started" }).click();
-    await expect(page.getByRole("heading", { name: "How should Phaethon answer?" })).toBeVisible();
-    // The last step lists the vault's spaces, read from the core over the port.
-    await page.getByRole("button", { name: "Skip for now" }).click();
+    // Spaces come right after Welcome, listing the vault's spaces read from the core over the port.
     await expect(page.getByRole("heading", { name: "Your spaces" })).toBeVisible();
     await expect(page.getByText("School", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Work", { exact: true }).first()).toBeVisible();

@@ -13,7 +13,8 @@ type Args = Record<string, unknown>;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DAY = 86_400_000;
 const scenario = mockScenario();
-const empty = scenario === "empty";
+const fresh = scenario === "fresh";
+const empty = scenario === "empty" || fresh;
 
 function spaceOk(args: Args) {
   if (!spaces.some((s) => s.id === args.space)) throw `space "${String(args.space)}" does not exist in this vault`;
@@ -32,12 +33,17 @@ export const MORE_SPACES = [
   { id: "side", name: "Side projects", description: "", hue: 90, educationEnabled: false, lastUsed: null },
 ];
 
-const spaces = [
-  { id: "school", name: "School", description: "Classes this term", hue: 250, educationEnabled: true, lastUsed: Date.now() },
-  { id: "work", name: "Work", description: "Lab job", hue: 150, educationEnabled: true, lastUsed: Date.now() - DAY },
-  { id: "personal", name: "Personal", description: "", hue: 20, educationEnabled: false, lastUsed: null },
-  ...MORE_SPACES,
-];
+const spaces = fresh
+  ? [
+      { id: "school", name: "School", description: "Classes this term", hue: 250, educationEnabled: true, lastUsed: Date.now() },
+      { id: "work", name: "Work", description: "Projects & notes", hue: 150, educationEnabled: false, lastUsed: Date.now() - DAY },
+    ]
+  : [
+      { id: "school", name: "School", description: "Classes this term", hue: 250, educationEnabled: true, lastUsed: Date.now() },
+      { id: "work", name: "Work", description: "Lab job", hue: 150, educationEnabled: true, lastUsed: Date.now() - DAY },
+      { id: "personal", name: "Personal", description: "", hue: 20, educationEnabled: false, lastUsed: null },
+      ...MORE_SPACES,
+    ];
 
 // ---- Course sites ----
 

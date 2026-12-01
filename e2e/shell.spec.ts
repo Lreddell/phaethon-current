@@ -69,17 +69,44 @@ test("first run walks through to the app, keeping the vault's spaces", async ({ 
   for (const choice of ["Anonymous usage", "Diagnostics", "Testing reports", "Chat traces"]) await page.getByRole("switch", { name: choice, exact: true }).uncheck();
   await page.getByRole("button", { name: "Save choices" }).click();
   await page.getByRole("button", { name: "Get started" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "How should Phaethon answer?" })).toBeVisible();
-  await page.getByRole("button", { name: "Skip for now" }).click();
-  // A fresh vault already has School and Work, so the last step offers them.
+  // Spaces come first so Phaethon knows whether the person is studying before offering classes & AI.
   await expect(page.getByRole("heading", { level: 1, name: "Your spaces" })).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
+  // Because School has Study tools enabled, the classes step follows (with LMS logos and IU quick setup).
+  await expect(page.getByRole("heading", { level: 1, name: "Connect your classes" })).toBeVisible();
+  // Peeking at the IU shortcut and backing out must not lock a non-IU user into IU mode.
+  await page.getByRole("button", { name: /At Indiana University/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Connect IU Canvas" })).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Connect your classes" })).toBeVisible();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  // Non-IU user reaches universal AI setup with zero IU / REALLMS clutter.
+  await expect(page.getByRole("heading", { level: 1, name: "Connect your AI" })).toBeVisible();
+  await expect(page.getByText("IU Campus AI")).toHaveCount(0);
+  await page.getByRole("button", { name: "Skip for now" }).click();
   // The finish step sums up what was set up, then Explore opens the app.
   await expect(page.getByRole("heading", { level: 1, name: "You’re all set" })).toBeVisible();
   await expect(page.getByText("Answers with", { exact: false })).toHaveCount(0);
   await page.getByRole("button", { name: "Explore" }).click();
   await expect(page.getByRole("navigation", { name: "Spaces and conversations" })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("phaethon.onboarded"))).toBe("1");
+});
+
+test("IU onboarding branch leads smoothly to IU Canvas and free IU AI without Codex jargon", async ({ page }) => {
+  core = await startCore();
+  await core.open(page, { onboarding: true });
+  await page.getByRole("button", { name: "Get started" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Your spaces" })).toBeVisible();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Connect your classes" })).toBeVisible();
+  await page.getByRole("button", { name: /At Indiana University/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Connect IU Canvas" })).toBeVisible();
+  await page.getByRole("button", { name: "Skip Canvas for now" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Free AI with your IU account" })).toBeVisible();
+  const mainStep = page.locator("section");
+  await expect(mainStep.getByText("ChatGPT Edu")).toBeVisible();
+  await expect(mainStep.getByText("IU Campus AI")).toBeVisible();
+  await expect(page.getByText("A coding agent")).toHaveCount(0);
 });
 
 test("conversations can be renamed, pinned to the top and deleted after a confirm", async ({ page }) => {

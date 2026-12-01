@@ -12,6 +12,9 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/c
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { useDelayed } from "@/hooks/use-delayed";
+import { getIuCredentials, type IuCredentialsStatus } from "@/lib/iu-credentials";
+import { isIuProfile } from "@/lib/school";
+import { getSettings, type Settings } from "@/features/settings/providers/api";
 import {
   lmsAutoSyncNow,
   lmsSyncSettingsGet,
@@ -63,6 +66,8 @@ export function CourseSettings() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncSaving, setSyncSaving] = useState(false);
   const [syncingNow, setSyncingNow] = useState(false);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [iuCreds, setIuCreds] = useState<IuCredentialsStatus | null>(null);
   const autoSyncId = useId();
   const showConnSkeleton = useDelayed(connections.loading && !connections.data);
 
@@ -78,6 +83,8 @@ export function CourseSettings() {
   useEffect(() => {
     void load();
     void loadSyncSettings();
+    void getSettings().then(setSettings, () => {});
+    void getIuCredentials().then(setIuCreds, () => {});
   }, [load, loadSyncSettings]);
 
   async function updateSyncSettings(patch: Partial<LmsSyncSettings>) {
@@ -113,6 +120,7 @@ export function CourseSettings() {
   }
 
   const list = connections.data ?? [];
+  const showIu = isIuProfile({ settings, connections: list, iuCreds });
 
   return (
     <div className="flex flex-col gap-6">
@@ -180,7 +188,11 @@ export function CourseSettings() {
                 <label htmlFor={autoSyncId} className="cursor-pointer text-foreground text-sm">
                   Sync Canvas automatically
                 </label>
-                <p className="text-muted-foreground text-xs">Refreshes imported Canvas courses in the background when Duo isn’t needed.</p>
+                <p className="text-muted-foreground text-xs">
+                  {showIu
+                    ? "Refreshes imported Canvas courses in the background when Duo isn’t needed."
+                    : "Refreshes imported Canvas courses in the background when sign-in isn’t needed."}
+                </p>
               </div>
               <Switch
                 id={autoSyncId}
@@ -221,9 +233,11 @@ export function CourseSettings() {
         )}
       </Group>
 
-      <Group label="IU login">
-        <IuLoginCard />
-      </Group>
+      {showIu ? (
+        <Group label="IU login">
+          <IuLoginCard />
+        </Group>
+      ) : null}
 
       <Group label="Which space sees which course">
         <SpaceAccess />

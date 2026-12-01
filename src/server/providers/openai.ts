@@ -429,6 +429,39 @@ export async function checkKey(p: Preset, base: string, rawKey: string): Promise
 
 const OPENAI_SKIP = ["embedding", "tts", "whisper", "dall-e", "moderation", "davinci", "babbage", "transcribe", "realtime", "audio", "image", "search", "sora", "computer-use"];
 const GOOGLE_SKIP = ["embedding", "imagen", "veo", "aqa", "tts", "live", "learnlm", "bisheng"];
+const REALLMS_SKIP = ["embedding", "embed", "rerank", "whisper", "tts", "moderation", "bge-", "e5-"];
+
+function paramBillions(text: string): number {
+  const m = /(?:^|[^a-z0-9])(\d+(?:\.\d+)?)\s*b(?=$|[^a-z0-9])/i.exec(text);
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Semantic ranking for IU REALLMS models based on actual model tier & benchmarks:
+ * 1. GLM 5.x (e.g. GLM-5.3-Flash: 320B/18B-active MoE, 1M ctx, multimodal, frontier coding/reasoning)
+ * 2. DeepSeek R / Qwen 3.8+ reasoning models (27B+ dense, multimodal, strong STEM/coding)
+ * 3. Gemma 4 31B+ dense multimodal models (256K ctx, clean everyday assistant)
+ * 4. Llama 4 / DeepSeek V3
+ * 5. GPT-OSS 120B (5.1B active text-only MoE, fast text drafts)
+ * 6. Small flash/mini/lite variants
+ */
+export function reallmsModelRank(m: Pick<ModelInfo, "id" | "name">): number {
+  const s = `${m.id} ${m.name}`.toLowerCase();
+  if (/glm[\s._-]*[5-9]/.test(s)) return 1000 + paramBillions(s);
+  if (/deepseek[\s._-]*r\d|qwq|thinking|reasoner/.test(s)) return 940 + paramBillions(s);
+  if (/qwen[\s._-]*3(?:\.\d+)?/.test(s) && !/flash|mini|lite|0\.5b|1\.5b|3b|4b/.test(s)) return 900 + paramBillions(s);
+  if (/gemma[\s._-]*4/.test(s) && !/e2b|e4b|mini|lite/.test(s)) return 850 + paramBillions(s);
+  if (/llama[\s._-]*4|deepseek[\s._-]*v3/.test(s)) return 800 + paramBillions(s);
+  if (/gpt[\s._-]*oss/.test(s)) return 720 + paramBillions(s);
+  if (/flash|mini|nano|lite|fast/.test(s)) return 600 + paramBillions(s);
+  return 700 + paramBillions(s);
+}
+
+export function reallmsModelOrder(a: ModelInfo, b: ModelInfo): number {
+  const diff = reallmsModelRank(b) - reallmsModelRank(a);
+  if (diff !== 0) return diff;
+  return a.name.localeCompare(b.name);
+}
 
 function googleModelOrder(a: ModelInfo, b: ModelInfo): number {
   const rank = (id: string) => {
@@ -465,15 +498,27 @@ export async function listModels(p: Preset, base: string, key: string | undefine
     if (!isValidCompatModel(id)) continue;
     if (p.id === "openai" && OPENAI_SKIP.some((s) => id.toLowerCase().includes(s))) continue;
     if (p.id === "google" && GOOGLE_SKIP.some((s) => id.toLowerCase().includes(s))) continue;
+    if (p.id === "reallms" && REALLMS_SKIP.some((s) => id.toLowerCase().includes(s))) continue;
     const n = (e as { name?: unknown; display_name?: unknown }).name ?? (e as { display_name?: unknown }).display_name;
     const rawName = typeof n === "string" && n.trim() ? [...n.trim()].slice(0, 100).join("") : id;
     const name = p.id === "google" ? rawName.replace(/^models\//, "") : rawName;
-    const s = fromMetadata(e) ?? (p.id === "google" && id.toLowerCase().startsWith("gemini-") ? "yes" : undefined);
+    const s =
+      fromMetadata(e) ??
+      (p.id === "google" && id.toLowerCase().startsWith("gemini-")
+        ? "yes"
+        : p.id === "reallms"
+          ? /glm[\s._-]*[5-9]|qwen[\s._-]*3\.[5-9]|gemma[\s._-]*4|llama[\s._-]*4|vl\b/i.test(`${id} ${name}`)
+            ? "yes"
+            : /gpt[\s._-]*oss/i.test(`${id} ${name}`)
+              ? "no"
+              : undefined
+          : undefined);
     out.push(s ? { id, name, sees: s } : { id, name });
     if (out.length >= 5000) break;
   }
   if (p.id === "openai") out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (p.id === "google") out.sort(googleModelOrder);
+  if (p.id === "reallms") out.sort(reallmsModelOrder);
   if (p.id === "ollama") out = await ollamaSight(base, out);
   remember(p.id, base, out);
   return out;

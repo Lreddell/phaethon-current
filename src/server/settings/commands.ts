@@ -39,6 +39,7 @@ commands({
     return {
       backend: s.backend,
       autoFallback: s.autoFallback,
+      school: s.school,
       ...providers,
       appearance: s.appearance !== undefined && isValidAppearance(s.appearance) ? s.appearance : {},
       vaultPath: vaultRoot(),
@@ -75,6 +76,19 @@ commands({
     if (typeof enabled !== "boolean") throw new Refusal("Auto-fallback must be enabled or disabled.");
     try {
       setSetting("autoFallback", enabled);
+    } catch (e) {
+      throw new Refusal(`Could not save the setting: ${messageOf(e)}`);
+    }
+    return null;
+  },
+
+  settings_set_school: ({ school }: { school: unknown }) => {
+    const clean = school === null || school === undefined || school === "" ? null : typeof school === "string" ? school.trim().toLowerCase() : undefined;
+    if (clean === undefined || (clean !== null && clean !== "iu")) {
+      throw new Refusal("That isn’t a school profile Phaethon recognizes.");
+    }
+    try {
+      setSetting("school", clean);
     } catch (e) {
       throw new Refusal(`Could not save the setting: ${messageOf(e)}`);
     }
