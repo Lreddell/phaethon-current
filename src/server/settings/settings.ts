@@ -90,7 +90,13 @@ export function readSettings(): VaultSettings {
     if (settingsCache?.file === file) settingsCache = undefined;
     return out;
   }
-  if (settingsCache && settingsCache.file === file && settingsCache.mtimeMs === st.mtimeMs && settingsCache.size === st.size) {
+  if (
+    settingsCache &&
+    settingsCache.file === file &&
+    settingsCache.mtimeMs === st.mtimeMs &&
+    settingsCache.size === st.size &&
+    Date.now() - st.mtimeMs > 50
+  ) {
     return { ...settingsCache.value };
   }
   let text: string;
