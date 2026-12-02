@@ -2,12 +2,12 @@ import { useEffect, useId, useState } from "react";
 import { useNav } from "@/app/store";
 import gmail from "@/assets/mail/gmail.svg";
 import outlook from "@/assets/mail/outlook.svg";
-import canvas from "@/assets/sites/canvas.svg";
 import { PROVIDER_CONNECTOR_LINKS as links, type ConnectorProvider, type ProviderConnectorAccess, type ProviderConnectorCatalog } from "#shared/provider-connectors.ts";
 import { FieldError, cleanMessage } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { ProviderIcon } from "@/components/provider-icon";
+import { LmsMark } from "@/components/site-mark";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -20,11 +20,19 @@ const providers = [
   { id: "claude", name: "Claude", agent: "Claude Code", manage: "Manage Claude connectors in Claude Code", action: "Open Claude connectors" },
 ] as const;
 type Provider = (typeof providers)[number];
-const logos = new Map([["canvas", canvas], ["gmail", gmail], ["outlook", outlook], ["microsoft 365", outlook]]);
+const logos = new Map([["gmail", gmail], ["outlook", outlook], ["microsoft 365", outlook]]);
 const visibleLimit = 8;
 
 function Brand({ src }: { src: string }) {
   return <img src={src} alt="" draggable={false} className="size-6 shrink-0 object-contain" />;
+}
+
+function ConnectorIcon({ name }: { name: string }) {
+  const label = name.toLowerCase();
+  if (label === "canvas") return <LmsMark kind="canvas" className="size-6" />;
+  if (label === "chatgpt space") return <ProviderIcon id="openai" className="size-6" />;
+  const logo = logos.get(label);
+  return logo ? <Brand src={logo} /> : <Icon icon={icons.server} className="size-6 shrink-0 p-1 text-muted-foreground" />;
 }
 
 function ExternalLink({ href, children }: { href: string; children: string }) {
@@ -100,7 +108,7 @@ function ConnectorList({ provider, space }: { provider: Provider; space: string 
               {loading && !catalog ? <div role="status"><EmptyRow>Checking connected apps…</EmptyRow></div> : null}
               {error || saveError ? <FieldError className="px-3 py-2">{error ?? saveError}</FieldError> : null}
               {!loading && !error && !apps.length ? <EmptyRow>{catalog?.note ?? `Connect an app in ${provider.name}, then refresh here.`}</EmptyRow> : null}
-              {apps.length > visibleLimit ? (
+              {apps.length > visibleLimit || search ? (
                 <div className="flex flex-wrap items-center gap-2 px-3 py-2">
                   <Input type="search" size="sm" className="min-w-40 flex-1" aria-label="Search connected apps" placeholder="Search connected apps" value={search} onChange={(event) => setSearch(event.target.value)} />
                   <span className="text-muted-foreground text-xs">{ids.filter((id) => available.has(id)).length} enabled</span>
@@ -111,10 +119,9 @@ function ConnectorList({ provider, space }: { provider: Provider; space: string 
                 {rows.map(({ id, name, available }, index) => {
                   const checked = enabled.has(id);
                   const checkboxId = `${listId}-${index}`;
-                  const logo = logos.get(name.toLowerCase());
                   return (
                     <Row key={id} htmlFor={checkboxId} label={<span className="flex min-w-0 items-center gap-2.5">
-                      {logo ? <Brand src={logo} /> : name.toLowerCase() === "chatgpt space" ? <ProviderIcon id="openai" className="size-6" /> : <Icon icon={icons.server} className="size-6 shrink-0 p-1 text-muted-foreground" />}
+                      <ConnectorIcon name={name} />
                       <span className="truncate" title={name}>{name}</span>
                     </span>} description={available ? undefined : "Disconnected from the provider"}>
                       <Checkbox id={checkboxId} checked={checked} disabled={saving !== null || loading || (!checked && (!available || Boolean(error)))} onCheckedChange={(value) => void update(id, value === true)} />
