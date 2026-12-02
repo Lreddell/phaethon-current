@@ -6,7 +6,7 @@ import { speechModel } from "./model.ts";
 
 type Whisper = {
   WhisperContext: new (options: { filePath: string; useGpu: boolean; maxModelBytes: number }) => {
-    transcribeData(audio: Uint8Array, options: { language: SpeechLanguage; maxThreads: number }): {
+    transcribeData(audio: ArrayBuffer, options: { language: SpeechLanguage; maxThreads: number }): {
       stop: () => Promise<void>;
       promise: Promise<{ result: string; isAborted: boolean }>;
     };
@@ -32,7 +32,10 @@ export async function transcribeBundled(model: string, wav: Buffer, language: Sp
   const { WhisperContext } = require(packageName) as Whisper;
   const context = new WhisperContext({ filePath: model, useGpu: false, maxModelBytes: speechModel.bytes });
   try {
-    const job = context.transcribeData(wav.subarray(44), { language, maxThreads: Math.min(4, availableParallelism()) });
+    // The stable Linux binding accepts ArrayBuffer. Copy only the PCM bytes so
+    // the engine cannot see the WAV header or unrelated bytes from the Buffer pool.
+    const pcm = new Uint8Array(wav.subarray(44)).buffer;
+    const job = context.transcribeData(pcm, { language, maxThreads: Math.min(4, availableParallelism()) });
     const cancel = () => { void job.stop().catch(() => {}); };
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) cancel();
