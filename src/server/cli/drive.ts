@@ -26,6 +26,8 @@ export type DriveContext = {
   /** Folders the CLI may read besides the working folder. */
   dirs: string[];
   fullAccess: boolean;
+  /** ChatGPT apps approved for this space. */
+  codexConnectors?: readonly string[];
   /** Labels for paths in other spaces' granted folders. */
   granted: Granted;
   run: Run;

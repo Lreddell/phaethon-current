@@ -7,6 +7,7 @@ import type { Outcome } from "./cli.ts";
 import { abortion, finishChild, type DriveContext, type Driver, type Invocation } from "./drive.ts";
 import { JsonRpcPeer, PeerClosed, RpcError } from "./jsonrpc.ts";
 import { sleep, stopGroup } from "./process.ts";
+import { codexConnectorConfig } from "./codex-connectors.ts";
 import { commandLabel, commandLine, ToolEvents, type Granted } from "./tools.ts";
 
 /**
@@ -55,7 +56,7 @@ export function ownDirs(bin: string): string[] {
 /** A TOML basic string: JSON escaping keeps quotes and backslashes inside it. */
 const toml = (s: string) => JSON.stringify(s);
 
-function shared(): string[] {
+function shared(connectorCatalog = false): string[] {
   return [
     "-c",
     "project_doc_max_bytes=0",
@@ -68,12 +69,12 @@ function shared(): string[] {
     "mcp_servers={}",
     // --disable rejects flags absent from older CLI releases before RPC starts.
     // Config overrides disable known features while tolerating absent names.
-    ...DISABLED_FEATURES.flatMap((f) => ["-c", `features.${f}=false`]),
+    ...DISABLED_FEATURES.flatMap((f) => ["-c", `features.${f}=${connectorCatalog && f === "apps"}`]),
   ];
 }
 
 /** `app-server` arguments for a walled turn: read-only profile over `readable`, no network, no approvals asked. */
-export function appServerArgs(readable: string[]): string[] {
+export function appServerArgs(readable: string[], connectorCatalog = false): string[] {
   const filesystem = `{${[`":minimal"="read"`, ...readable.map((p) => `${toml(p)}="read"`)].join(",")}}`;
   return [
     "app-server",
@@ -88,17 +89,18 @@ export function appServerArgs(readable: string[]): string[] {
     // MXC can enforce these read boundaries without legacy administrator setup.
     // Older CLIs ignore the unknown config key and keep their existing backend.
     ...(process.platform === "win32" ? ["-c", "features.prefer_mxc=true"] : []),
-    ...shared(),
+    ...shared(connectorCatalog),
   ];
 }
 
-export function appServerArgsFull(): string[] {
-  return ["app-server", ...shared()];
+export function appServerArgsFull(connectorCatalog = false): string[] {
+  return ["app-server", ...shared(connectorCatalog)];
 }
 
 export function invocation(ctx: DriveContext): Invocation {
-  if (ctx.fullAccess) return { args: appServerArgsFull() };
-  return { args: appServerArgs([ctx.workingDir, ...ctx.dirs, ...ownDirs(ctx.bin)]) };
+  const connectorCatalog = Boolean(ctx.codexConnectors?.length);
+  if (ctx.fullAccess) return { args: appServerArgsFull(connectorCatalog) };
+  return { args: appServerArgs([ctx.workingDir, ...ctx.dirs, ...ownDirs(ctx.bin)], connectorCatalog) };
 }
 
 type Item = Record<string, unknown> & { type?: unknown; id?: unknown };
@@ -315,6 +317,18 @@ export const drive: Driver = async (gc, ctx, emit) => {
       approvalPolicy: "never",
       developerInstructions: ctx.mode,
     };
+    if (ctx.codexConnectors?.length) {
+      try {
+        threadParams.config = await codexConnectorConfig(
+          (method, params) => peer.request(method, params), ctx.codexConnectors, ctx.workingDir,
+          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        );
+      } catch {
+        if (signal.aborted) return await stop();
+        threadParams.config = { "features.apps": false };
+        emit({ kind: "progress", text: "Codex couldn’t load the selected apps. Check Settings → Mail & connectors or update Codex." });
+      }
+    }
     if (ctx.fullAccess) threadParams.sandbox = "danger-full-access";
     if (ctx.model) threadParams.model = ctx.model;
     // Phaethon's tools, which Codex runs by asking Phaethon (item/tool/call).
