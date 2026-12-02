@@ -48,6 +48,8 @@ export type HostOp =
   | { op: "windowFocus"; window: number }
   /** Drops a sign-in partition's cookies and storage. */
   | { op: "partitionClear"; partition: string }
+  /** Renders a JS-heavy public web page in an ephemeral, unauthenticated offscreen browser window. */
+  | { op: "webRender"; url: string; timeoutMs?: number }
   | { op: "focusApp" }
   /** Asks the release feed for a newer version; nothing is downloaded. */
   | { op: "updateCheck" }
@@ -121,6 +123,8 @@ export type UpdateCheckResult =
 export type UpdateDownloadResult = { kind: "ok" } | { kind: "failed"; error: UpdateError };
 
 export type HostCookie = { name: string; value: string; domain: string; path: string; secure: boolean; httpOnly: boolean; expires?: number };
+
+export type RenderedWebPage = { url: string; title: string; text: string; links: { text: string; url: string }[] };
 
 export type HostEventBody =
   | { kind: "windowNavigated"; window: number; url: string }

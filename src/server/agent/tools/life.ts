@@ -24,6 +24,7 @@ import { createDraft } from "../../mail/outbox.ts";
 import { decodeRef, type MailSummary } from "../../mail/types.ts";
 import { allowedShortcuts, runShortcut } from "../../shortcuts/shortcuts.ts";
 import { addSchedule, describeSchedule } from "../../jobs/schedules.ts";
+import { runWebTool, WEB_FETCH, WEB_SEARCH, WEB_TOOL_NAMES, webDetail, webLabel, webTarget } from "../../web/tools.ts";
 
 /**
  * The agent's tools for the person's life outside a space's files: memory
@@ -219,12 +220,12 @@ export function shortcutTool(names: string[]): ToolDef {
   };
 }
 
-export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "mail_search", "mail_read", "draft_email", "run_shortcut", "schedule_task"]);
+export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "mail_search", "mail_read", "draft_email", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES]);
 
 /** The tools offered in a space right now, in a fixed order. */
 export function lifeTools(space: string, opts: { unattended?: boolean } = {}): ToolDef[] {
   const s = memorySettings();
-  const out: ToolDef[] = [RECALL, PERSON];
+  const out: ToolDef[] = [RECALL, PERSON, WEB_SEARCH, WEB_FETCH];
   if (s.capture) out.push(REMEMBER, UPDATE_MEMORY, UPDATE_PERSON);
   if (s.profileLearning) out.push(NOTE_PROFILE);
   if (mailEnabledFor(space)) out.push(MAIL_SEARCH, MAIL_READ, DRAFT_EMAIL);
@@ -236,7 +237,7 @@ export function lifeTools(space: string, opts: { unattended?: boolean } = {}): T
 
 export function lifeToolNamed(name: string, space: string): ToolDef | undefined {
   if (name === "run_shortcut") return shortcutTool(allowedShortcuts(space));
-  return [RECALL, PERSON, REMEMBER, UPDATE_MEMORY, UPDATE_PERSON, NOTE_PROFILE, MAIL_SEARCH, MAIL_READ, DRAFT_EMAIL, SCHEDULE_TASK].find((t) => t.name === name);
+  return [RECALL, PERSON, WEB_SEARCH, WEB_FETCH, REMEMBER, UPDATE_MEMORY, UPDATE_PERSON, NOTE_PROFILE, MAIL_SEARCH, MAIL_READ, DRAFT_EMAIL, SCHEDULE_TASK].find((t) => t.name === name);
 }
 
 // ---- Running them ----------------------------------------------------------------
@@ -644,6 +645,9 @@ export async function runLifeTool(name: string, input: unknown, ctx: LifeCtx): P
     case "schedule_task":
       if (ctx.unattended) throw new Refusal("a scheduled task can't make schedules");
       return scheduleTask(ctx, i);
+    case "web_search":
+    case "web_fetch":
+      return { text: await runWebTool(name, i, ctx.signal), records: [] };
     default:
       throw new Refusal(`there is no tool named ${name}`);
   }
@@ -651,6 +655,7 @@ export async function runLifeTool(name: string, input: unknown, ctx: LifeCtx): P
 
 /** Status lines and activity rows. */
 export function lifeLabel(name: string, input: unknown): { status: string; category: "read" | "search" | "write" | "other"; label: string } {
+  if (WEB_TOOL_NAMES.has(name)) return webLabel(name, input);
   const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const q = (k: string) => (typeof i[k] === "string" ? String(i[k]).slice(0, 80) : "");
   switch (name) {
@@ -683,6 +688,7 @@ export function lifeLabel(name: string, input: unknown): { status: string; categ
 
 /** What a step was about, in a few words, for its row in the work log ("Dana Reyes", "from dana · 90 days"). */
 export function lifeTarget(name: string, input: unknown): string | undefined {
+  if (WEB_TOOL_NAMES.has(name)) return webTarget(name, input);
   const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const q = (k: string) => (typeof i[k] === "string" && String(i[k]).trim() ? String(i[k]).trim().slice(0, 120) : "");
   switch (name) {
@@ -703,6 +709,7 @@ export function lifeTarget(name: string, input: unknown): string | undefined {
 /** The start of what a step returned, for its row's details. */
 export function lifeDetail(name: string, text: string): string {
   let t = text.trim();
+  if (WEB_TOOL_NAMES.has(name)) t = webDetail(name, t);
   if (name === "mail_read") t = t.replace(/\n<email>[\s\S]*$/, "").replace(/\n\nThe message below[^\n]*/, "").trim();
   // What's addressed to the model (message references, hints, ids) stays out of what the person reads.
   t = t

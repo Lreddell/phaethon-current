@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, session, shell } from "electron";
 import fs from "node:fs";
+import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -141,6 +142,166 @@ function lockPermissions(target: Electron.Session, allowed: ReadonlySet<string>)
 }
 const APP_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 const NO_PERMISSIONS = new Set<string>();
+const WEB_RENDER_PARTITION = "phaethon-web-ephemeral";
+let webRenderSessionReady = false;
+
+function isPrivateIpLiteral(raw: string): boolean {
+  const host = raw.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  if (isIP(host) === 4) {
+    const [a, b, c] = host.split(".").map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b! >= 64 && b! <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b! >= 16 && b! <= 31) ||
+      (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a! >= 224
+    );
+  }
+  if (isIP(host) === 6) {
+    if (host === "::" || host === "::1") return true;
+    if (host.startsWith("::ffff:")) {
+      const tail = host.slice("::ffff:".length);
+      return isIP(tail) === 4 ? isPrivateIpLiteral(tail) : true;
+    }
+    return /^f[c-f]/i.test(host) || /^fe[89ab]/i.test(host) || /^2001:0?db8:/i.test(host);
+  }
+  return false;
+}
+
+function isPublicRenderUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return false;
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (!h) return false;
+    const allowLoopback = process.env.PHAETHON_TEST === "1" && process.env.PHAETHON_WEB_ALLOW_LOOPBACK === "1";
+    if (allowLoopback && (h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "::1")) return true;
+    if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".localdomain") || h.endsWith(".arpa")) {
+      return false;
+    }
+    if (isIP(h)) return !isPrivateIpLiteral(h);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureWebRenderSession(): Electron.Session {
+  const s = session.fromPartition(WEB_RENDER_PARTITION);
+  if (!webRenderSessionReady) {
+    webRenderSessionReady = true;
+    lockPermissions(s, NO_PERMISSIONS);
+    s.on("will-download", (event) => event.preventDefault());
+  }
+  return s;
+}
+
+async function renderPublicWebPage(rawUrl: string, timeoutMs?: number): Promise<{ url: string; title: string; text: string; links: { text: string; url: string }[] }> {
+  if (!isPublicRenderUrl(rawUrl)) throw new Error("Only public http:// and https:// URLs can be rendered.");
+  const webSession = ensureWebRenderSession();
+  const limitMs = Math.min(15_000, Math.max(2_000, typeof timeoutMs === "number" && Number.isFinite(timeoutMs) ? timeoutMs : 10_000));
+  const win = new BrowserWindow({
+    show: false,
+    width: 1280,
+    height: 900,
+    webPreferences: {
+      partition: WEB_RENDER_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      images: false,
+      spellcheck: false,
+    },
+  });
+  const contents = win.webContents;
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+  contents.on("will-navigate", (event, nextUrl) => {
+    if (!isPublicRenderUrl(nextUrl)) event.preventDefault();
+  });
+  contents.on("will-redirect", (event, nextUrl) => {
+    if (!isPublicRenderUrl(nextUrl)) event.preventDefault();
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const loaded = new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        contents.removeListener("did-finish-load", onDone);
+        contents.removeListener("did-fail-load", onFail);
+      };
+      const onDone = () => {
+        cleanup();
+        resolve();
+      };
+      const onFail = (_e: unknown, _code: number, desc: string, _u: string, isMainFrame: boolean) => {
+        if (isMainFrame && desc !== "ERR_ABORTED") {
+          cleanup();
+          reject(new Error(desc || "Failed to load page."));
+        }
+      };
+      contents.once("did-finish-load", onDone);
+      contents.on("did-fail-load", onFail);
+      timer = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, Math.max(1500, limitMs - 800));
+    });
+    loaded.catch(() => {});
+    await win.loadURL(rawUrl).catch((err) => {
+      if ((err as { code?: string })?.code !== "ERR_ABORTED") throw err;
+    });
+    await loaded;
+    // Give client-side SPA frameworks a brief settle window after load.
+    await new Promise((r) => setTimeout(r, 600));
+    if (win.isDestroyed()) throw new Error("Render window closed.");
+
+    const data = await contents.executeJavaScript(`(() => {
+      try {
+        const cloneRoot = (document.querySelector('main, article') || document.body || document.documentElement).cloneNode(true);
+        cloneRoot.querySelectorAll('script, style, noscript, svg, template, iframe').forEach((n) => n.remove());
+        const text = (cloneRoot.innerText || cloneRoot.textContent || '').replace(/\\r\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+        const links = [];
+        const seen = new Set();
+        const cur = new URL(window.location.href);
+        cur.hash = '';
+        for (const a of document.querySelectorAll('a[href]')) {
+          if (links.length >= 40) break;
+          const href = a.getAttribute('href') || '';
+          if (!href || href.startsWith('#')) continue;
+          let u;
+          try { u = new URL(href, window.location.href); } catch { continue; }
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+          u.hash = '';
+          const str = u.toString();
+          if (str === cur.toString() || seen.has(str)) continue;
+          const label = (a.innerText || a.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+          if (!label) continue;
+          seen.add(str);
+          links.push({ text: label, url: str });
+        }
+        return { url: window.location.href, title: String(document.title || ''), text, links };
+      } catch {
+        return null;
+      }
+    })()`);
+    if (!data || typeof data !== "object") throw new Error("Could not extract rendered page content.");
+    return data as { url: string; title: string; text: string; links: { text: string; url: string }[] };
+  } finally {
+    clearTimeout(timer);
+    if (!win.isDestroyed()) win.destroy();
+    await webSession.clearStorageData().catch(() => {});
+  }
+}
 
 /**
  * The system's own menu for text: right-click in a field (spelling fixes,
@@ -470,6 +631,8 @@ async function handle(op: HostOp): Promise<unknown> {
     case "partitionClear":
       await session.fromPartition(op.partition).clearStorageData();
       return null;
+    case "webRender":
+      return renderPublicWebPage(op.url, op.timeoutMs);
     case "focusApp":
       mainWindow?.show();
       mainWindow?.focus();
