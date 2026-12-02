@@ -20,7 +20,7 @@ export const ACTIONS: [id: string, does: string][] = [
   ["settings-courses", "opens Settings › Courses"],
   ["settings-memory", "opens Settings › Memory (what Phaethon remembers, the user's profile and each space's profile, privacy)"],
   ["settings-people", "opens Settings › People (the people Phaethon knows and their history)"],
-  ["settings-mail", "opens Settings › Mail & connectors (connect a mail account, assign it to spaces, review sending and People settings)"],
+  ["settings-mail", "opens Settings › Mail & connectors (set up provider connectors and per-Space access, connect mail and manage sending or People settings)"],
   ["settings-automations", "opens Settings › Automations (background jobs, the daily digest, and schedules)"],
   ["settings-about", "opens Settings › About"],
 ];
@@ -55,7 +55,7 @@ Use this to tell the user exactly where a control is, by its name as it appears.
   - Courses: course sites and which space sees which course.
   - Memory: privacy switches (let agents remember, the daily review of conversations, sharing life events across spaces, letting agents add to the profile), the user's own profile ("About me", read by every space) and each space's profile, the front burner (what is remembered now, with times; mark done, dismiss, edit, add) and its archive, and "Try a message" to see what would come up for a message.
   - People: everyone Phaethon knows, with names and aliases ("my boss"), relation, contact details and links, which spaces see them, notes, and their history across chat and email.
-  - Mail & connectors: choose a local or cloud mail connection, assign accounts to spaces, configure sending and the undo window, and decide whether to keep people's email history from senders and subjects. On Mac, manage Shortcuts for each space in Automations.
+  - Mail & connectors: set up ChatGPT or Claude connectors on the provider’s site, then enable read access for a Space in Codex or Claude Code. Gemini offers setup links. Choose a local or cloud mail connection, assign accounts to spaces, configure sending and the undo window, and decide whether to keep people's email history from senders and subjects. On Mac, manage Shortcuts for each space in Automations.
   - Automations: background jobs (letting memories die off, the daily review, people's email history, the daily digest) with their status and Run now, and the user's own schedules (a prompt run in a space on a schedule).
   - Appearance: light, dark or the computer's theme.
   - About: the version and updates. When a new version is out, Phaethon also shows a window a few seconds after it opens with what changed, and Install and restart, Later or Skip this version; the sidebar shows "Update to …" until it's installed. After updating, a "What's new" window shows once.

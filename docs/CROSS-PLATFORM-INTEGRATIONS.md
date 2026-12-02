@@ -25,17 +25,25 @@ The existing Electron and Node process boundary handles all three platforms. A s
 | Shell import | Optional File Explorer Send to shortcut | Desktop file picker and drag-and-drop | Desktop file picker and drag-and-drop |
 | Window accessibility | Attended Windows UI Automation in Settings | — | — |
 
-## Connect Microsoft mail
+## Connect mail for coding-agent chats
+
+In **Settings → Mail & connectors → Connected apps**, open ChatGPT apps or Claude connectors and connect Gmail or Outlook there if your account offers it. Select **Manage**, choose a Space, and refresh. Both panels list connected apps that the selected coding agent can use. App discovery and consent happen on the provider’s site, and Space access starts off. A Space grant allows vetted read operations. Sending mail and saving a mailbox draft use a separately configured account under **Mail apps** and the existing draft approval.
+
+On macOS, **Mail apps** shows Apple Mail and supported classic Outlook installations. On Windows it shows classic Outlook when that integration is available. Open the mail app and sign in there first, then connect it from Phaethon and assign an account to a Space. Existing account assignments, drafts, and Shortcuts grants continue to use their stored identifiers.
+
+The options under **Mail apps → Advanced account setup** support direct connections. Browser sign-in without a per-user setup file or app ID requires OAuth registrations provisioned and approved for distribution by the project maintainers.
+
+## Connect Microsoft mail directly
 
 1. In Microsoft Entra, use a public client application registration that supports the account type you plan to connect. Add `http://localhost/oauth/callback` under **Mobile and desktop applications**. The port is assigned locally at sign-in. Configure delegated Microsoft Graph permissions for the operations you need. A tenant may require administrator consent. [Microsoft desktop app registration](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) and [redirect URI restrictions](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url).
-2. In **Settings → Mail & connectors**, enter the Entra application ID under **Microsoft Graph** and select **Connect**. Finish in the browser. Initial consent requests `Mail.Read` and allows account-scoped searches and reads. The display address comes from the Microsoft sign-in identity and may be the account’s UPN.
+2. In **Settings → Mail & connectors → Advanced account setup → Outlook or Microsoft 365**, enter the Entra application ID and select **Sign in**. Finish in the browser. Initial consent requests `Mail.Read` and allows account-scoped searches and reads. The display address comes from the Microsoft sign-in identity and may be the account’s UPN.
 3. Assign the account to each space that needs it. **Enable sending** on the connection requests `Mail.Send`. **Enable mailbox drafts** requests `Mail.ReadWrite` and lets you save a copy to the Microsoft mailbox Drafts folder. Enable sending in Phaethon’s mail settings as well. [Microsoft Graph delegated permissions](https://learn.microsoft.com/en-us/graph/permissions-reference).
 4. On a draft, review the sender, recipients, body, and attachments, then press **Send**. Phaethon shows when Microsoft accepts a message. Check Sent Items for the result. Graph attachments are capped at 2.5 MB together. The threaded send path supports one original sender with no CC, BCC, or attachments. Use a new message for those cases. [Microsoft Graph sendMail](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0).
 5. Use **Reconnect** if authorization expires. **Disconnect** deletes the local token cache and removes the Phaethon space assignments for the connection. Manage tenant-level consent in Microsoft Entra.
 
 For **Classic Outlook for Windows**, open classic Outlook and sign in to the desired profile first. In **Mail & connectors**, enable it, refresh accounts, and assign the account to a space. The adapter uses that account’s delivery store and registered sender. New Outlook does not provide the classic Outlook Object Model. Use Microsoft Graph for Microsoft mail on that client. [Microsoft’s classic and new Outlook comparison](https://support.microsoft.com/en-us/office/feature-comparison-between-new-outlook-and-classic-outlook-de453583-1e76-48bf-975a-2e9cd2ee16dd).
 
-## Connect Gmail
+## Connect Gmail directly
 
 Enable the Gmail API in your Google Cloud project, configure the consent screen, and create a **Desktop app** OAuth client. Add the Gmail account as a test user if the project is in testing mode. In **Settings → Mail & connectors → Gmail**, choose the downloaded client JSON and finish in the browser. Then assign the account to the Spaces that need it. Phaethon stores the client credential and refresh token in the OS keychain. **Enable sending** grants `gmail.send`. **Enable mailbox drafts** grants `gmail.compose` so Phaethon can save a reviewed message in Gmail Drafts. Phaethon’s send action still requires the separate send grant and the existing outbox approval. [Google desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) and [Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes).
 

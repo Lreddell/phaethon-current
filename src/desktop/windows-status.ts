@@ -1,5 +1,6 @@
 import { nativeImage, type NativeImage } from "electron";
 import type { TrayState } from "../shared/host.ts";
+import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.ts";
 
 export type DesktopStatus = "sending" | "running" | "unread";
 const colors: Record<DesktopStatus, [number, number, number]> = {
@@ -38,18 +39,26 @@ function drawDot(bitmap: Buffer, width: number, height: number, radius: number, 
   }
 }
 
-export function windowsTrayImage(template: NativeImage, status?: DesktopStatus): NativeImage {
+export function windowsTrayImage(status?: DesktopStatus): NativeImage {
   const icon = nativeImage.createEmpty();
-  for (const scaleFactor of [1, 2]) {
-    const bitmap = template.toBitmap({ scaleFactor });
-    const { width, height } = template.getSize(scaleFactor);
+  const representations = [{ scaleFactor: 1, dataURL: TRAY_ICON_1X }, { scaleFactor: 2, dataURL: TRAY_ICON_2X }];
+  for (const { scaleFactor, dataURL } of representations) {
+    // A scaled NativeImage reports logical dimensions. Decode each PNG separately for its pixel size.
+    const source = nativeImage.createFromDataURL(dataURL);
+    const bitmap = source.toBitmap();
+    const { width, height } = source.getSize();
+    if (source.isEmpty() || bitmap.length !== width * height * 4) {
+      icon.addRepresentation({ dataURL, scaleFactor });
+      continue;
+    }
     for (let i = 0; i < bitmap.length; i += 4) {
       const alpha = bitmap[i + 3]! / 255;
       bitmap[i] = Math.round(253 * alpha);
       bitmap[i + 1] = Math.round(192 * alpha);
       bitmap[i + 2] = Math.round(91 * alpha);
     }
-    if (status) drawDot(bitmap, width, height, 4 * scaleFactor, status);
+    const radius = 4 * scaleFactor;
+    if (status && 2 * radius < Math.min(width, height)) drawDot(bitmap, width, height, radius, status);
     icon.addRepresentation({ buffer: bitmap, width, height, scaleFactor });
   }
   return icon;

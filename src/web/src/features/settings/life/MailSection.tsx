@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { FieldError, cleanMessage } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -33,8 +33,9 @@ import {
   type MailView,
 } from "@/features/life/api";
 import { cn } from "@/lib/utils";
-import { EmptyRow, Loader, Row, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
+import { EmptyRow, Field, Loader, Row, RowDetail, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
 import { SmallSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
+import { ProviderConnectors } from "./ProviderConnectors";
 import { ShortcutsGroup } from "./ShortcutsGroup";
 
 /**
@@ -45,7 +46,7 @@ import { ShortcutsGroup } from "./ShortcutsGroup";
 
 const delayLabel = (s: number) => (s < 60 ? `${s} s` : `${s / 60} min`);
 
-function GraphConnection({ app, onChanged }: { app: MailAppView; onChanged: () => Promise<void> }) {
+function GraphConnection({ onChanged }: { onChanged: () => Promise<void> }) {
   const local = useLoad(graphStatus, [], "mail:graph");
   const [clientId, setClientId] = useState("");
   const [pending, setPending] = useState<"signin" | "disconnect" | null>(null);
@@ -64,8 +65,6 @@ function GraphConnection({ app, onChanged }: { app: MailAppView; onChanged: () =
   };
   return (
     <div>
-      <Row label={<span className="flex items-center gap-3"><AppMark app="graph" />Microsoft Graph</span>}
-        description={app.reason ?? "Connects to Outlook or Microsoft 365 through Microsoft’s cloud."} />
       {local.data?.accounts.map((a) => (
         <Row key={a.key} label={a.name} description={`${a.email} · ${a.scopes.includes("Mail.Send") ? "Read and send" : "Read only"}${a.scopes.includes("Mail.ReadWrite") ? " · Save drafts" : ""}`}>
           <div className="flex flex-wrap justify-end gap-1">
@@ -77,10 +76,12 @@ function GraphConnection({ app, onChanged }: { app: MailAppView; onChanged: () =
         </Row>
       ))}
       {local.data?.desktop ? (
-        <Row label="Desktop application ID" description="Use a Microsoft Entra public desktop registration with the loopback redirect URI http://localhost/oauth/callback.">
-          <Input aria-label="Microsoft application ID" size="compact" value={clientId} disabled={!!pending} onChange={(e) => setClientId(e.target.value)} />
-          <Button size="xs" variant="outline" disabled={!!pending || !clientId.trim()} onClick={() => void change("signin", () => connectGraph({ clientId }))}>Connect</Button>
-        </Row>
+        <Field label="Microsoft Entra application ID" hint="Use your organization’s desktop app registration with http://localhost/oauth/callback as a redirect URI.">
+          <div className="flex gap-2">
+            <Input aria-label="Microsoft application ID" size="sm" value={clientId} disabled={!!pending} onChange={(e) => setClientId(e.target.value)} />
+            <Button size="xs" variant="outline" disabled={!!pending || !clientId.trim()} onClick={() => void change("signin", () => connectGraph({ clientId }))}>Sign in</Button>
+          </div>
+        </Field>
       ) : local.data ? <EmptyRow>Use the desktop app to sign in with Microsoft.</EmptyRow> : null}
       {pending === "signin" ? <Row label="Finish signing in in your browser"><Button size="xs" variant="outline" onClick={() => void cancelGraph()}>Cancel</Button></Row> : null}
       {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
@@ -91,7 +92,7 @@ function GraphConnection({ app, onChanged }: { app: MailAppView; onChanged: () =
 const sendScope = "https://www.googleapis.com/auth/gmail.send";
 const draftsScope = "https://www.googleapis.com/auth/gmail.compose";
 
-function GmailConnection({ app, onChanged }: { app: MailAppView; onChanged: () => Promise<void> }) {
+function GmailConnection({ onChanged }: { onChanged: () => Promise<void> }) {
   const local = useLoad(gmailStatus, [], "mail:gmail");
   const [pending, setPending] = useState<"sign-in" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,8 +105,6 @@ function GmailConnection({ app, onChanged }: { app: MailAppView; onChanged: () =
   };
   const connect = (input: Parameters<typeof connectGmail>[0]) => change("sign-in", () => connectGmail(input));
   return <div>
-    <Row label={<span className="flex items-center gap-3"><AppMark app="google-mail" />Gmail</span>}
-      description={app.reason ?? "Connects directly to your mailbox through the Google Gmail API."} />
     {local.data?.accounts.map(({ key, email, scopes }) => <Row key={key} label={email} description={`${scopes.includes(sendScope) ? "Read and send" : "Read only"}${scopes.includes(draftsScope) ? " · Save drafts" : ""}`}>
       <div className="flex flex-wrap justify-end gap-1">
         <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({ key })}>Reconnect</Button>
@@ -115,15 +114,15 @@ function GmailConnection({ app, onChanged }: { app: MailAppView; onChanged: () =
         <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("disconnect", () => disconnectGmail(key))}>Disconnect</Button>
       </div>
     </Row>)}
-    {local.data?.desktop ? <Row label="Desktop OAuth client" description="Enable the Gmail API in Google Cloud and download a Desktop app OAuth client JSON. Test projects require a permitted test account.">
-      <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({})}>Choose JSON and connect</Button>
+    {local.data?.desktop ? <Row label="Connect a Gmail account" description="Use a Desktop app OAuth client file from a Google Cloud project with the Gmail API enabled.">
+      <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({})}>Choose client file</Button>
     </Row> : local.data ? <EmptyRow>Use the desktop app to sign in to Gmail.</EmptyRow> : null}
     {pending === "sign-in" ? <Row label="Finish signing in in your browser"><Button size="xs" variant="outline" onClick={() => void cancelGmail()}>Cancel</Button></Row> : null}
     {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
   </div>;
 }
 
-function StandardsConnection({ app, onChanged }: { app: MailAppView; onChanged: () => Promise<void> }) {
+function StandardsConnection({ onChanged }: { onChanged: () => Promise<void> }) {
   const local = useLoad(standardsMailStatus, [], "mail:standards");
   const [email, setEmail] = useState("");
   const [imap, setImap] = useState("");
@@ -140,8 +139,6 @@ function StandardsConnection({ app, onChanged }: { app: MailAppView; onChanged: 
     finally { setPending(null); }
   };
   return <div>
-    <Row label={<span className="flex items-center gap-3"><AppMark app="imap-smtp" />IMAP and SMTP</span>}
-      description={app.reason ?? "Reads mail directly from your provider over IMAP. Sending requires a separate SMTP connection."} />
     {local.data?.accounts.map((account) => <div key={account.key}>
       <Row label={account.email} description={`IMAP ${account.imapHost} · ${account.smtpHost ? `SMTP ${account.smtpHost}:${account.smtpPort}` : "Read only"}`}>
         <div className="flex flex-wrap justify-end gap-1">
@@ -192,6 +189,62 @@ function StandardsConnection({ app, onChanged }: { app: MailAppView; onChanged: 
   </div>;
 }
 
+const directMail = {
+  graph: { name: "Outlook or Microsoft 365", detail: "Requires a Microsoft Entra app registration.", Component: GraphConnection },
+  "google-mail": { name: "Gmail", detail: "Requires a Google Cloud OAuth client file.", Component: GmailConnection },
+  "imap-smtp": { name: "Other mail provider", detail: "Requires mail server settings and an app password.", Component: StandardsConnection },
+};
+type DirectApp = keyof typeof directMail;
+function isDirectApp(app: MailAppView["app"]): app is DirectApp {
+  return app === "graph" || app === "google-mail" || app === "imap-smtp";
+}
+
+function MailApps({ state }: { state: Loaded<MailView> }) {
+  const [advanced, setAdvanced] = useState(false);
+  const [current, setCurrent] = useState<DirectApp | null>(null);
+  const advancedId = useId();
+  return (
+    <SettingsGroup label="Mail apps" note="Use a mail account for approved drafts and People. For a chat-only connection, use Connected apps."
+      action={<Button size="xs" variant="ghost" aria-label="Refresh mail apps" onClick={() => void state.reload()}><Icon icon={icons.sync} />Refresh</Button>}>
+      <Loader state={state} errorTitle="Couldn’t read the mail settings" skeleton={<SkeletonRows count={2} className="px-3 py-2" />}>
+        {(view) => {
+          const devices = view.apps.filter((app) => !isDirectApp(app.app) && (app.enabled || app.state !== "not-installed"));
+          const direct = view.apps.filter((app): app is MailAppView & { app: DirectApp } => isDirectApp(app.app));
+          return (
+            <>
+              {devices.map((app) => <ConnectorRow key={app.app} app={app} onChanged={state.reload} />)}
+              {!devices.length ? <EmptyRow>No compatible mail app was found on this device.</EmptyRow> : null}
+              {direct.length ? (
+                <div>
+                  <Row label="Advanced account setup">
+                    <Button size="xs" variant="ghost" aria-expanded={advanced} aria-controls={advancedId} onClick={() => setAdvanced(!advanced)}>
+                      {advanced ? "Hide" : "Show"} <Icon icon={advanced ? icons.chevronUp : icons.chevronDown} />
+                    </Button>
+                  </Row>
+                  {advanced ? <RowDetail id={advancedId}>
+                    {direct.map((app) => {
+                      const { name, detail, Component } = directMail[app.app];
+                      return <div key={app.app}>
+                        <Row label={<span className="flex items-center gap-2.5"><AppMark app={app.app} />{name}</span>}
+                          description={<span className="ms-8.5">{detail}</span>}>
+                          <Button size="xs" variant="ghost" aria-label={`Manage ${name}`} aria-expanded={current === app.app} onClick={() => setCurrent(current === app.app ? null : app.app)}>
+                            {current === app.app ? "Done" : app.enabled ? "Manage" : "Set up"}
+                          </Button>
+                        </Row>
+                        {current === app.app ? <RowDetail><Component onChanged={state.reload} /></RowDetail> : null}
+                      </div>;
+                    })}
+                  </RowDetail> : null}
+                </div>
+              ) : null}
+            </>
+          );
+        }}
+      </Loader>
+    </SettingsGroup>
+  );
+}
+
 function ConnectorRow({ app, onChanged }: { app: MailAppView; onChanged: () => Promise<void> }) {
   const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -219,10 +272,10 @@ function ConnectorRow({ app, onChanged }: { app: MailAppView; onChanged: () => P
       label={
         <span className="flex min-w-0 items-center gap-3">
           <AppMark app={app.app} className="size-6" />
-          <span className="min-w-0 truncate">{app.label}</span>
+          <span className="min-w-0 truncate">{app.app === "outlook-win" ? "Outlook (classic)" : app.label}</span>
         </span>
       }
-      description={pending === true ? <span className="ms-9 block">Asking {app.label} for its accounts…</span> : !app.ok && app.reason ? <span className="ms-9 block">{app.reason}</span> : undefined}
+      description={pending === true ? <span className="ms-9 block">Finding accounts…</span> : !app.ok && app.reason ? <span className="ms-9 block">{app.reason}</span> : undefined}
       below={error ? <FieldError className="ms-9">{error}</FieldError> : undefined}
     >
       {pending !== null ? <Spinner size="sm" tone="muted" /> : null}
@@ -234,8 +287,9 @@ function ConnectorRow({ app, onChanged }: { app: MailAppView; onChanged: () => P
 function AccountsGroup({ view, state, spaces }: { view: MailView; state: Loaded<MailView>; spaces: SpaceLite[] }) {
   const [refreshing, setRefreshing] = useState(false);
   const s = view.settings;
-  const accounts = s.known.filter((a) => s.connectors[a.app] === true);
-  const anyOn = view.apps.some((a) => a.enabled);
+  const enabled = new Set(view.apps.filter((app) => app.enabled).map((app) => app.app));
+  const accounts = s.known.filter((account) => enabled.has(account.app));
+  const anyOn = enabled.size > 0;
   const refresh = async () => {
     setRefreshing(true);
     try {
@@ -328,16 +382,8 @@ export function MailSection() {
   const { pending, save } = useMailSetting(state);
   return (
     <>
-      <SettingsGroup label="Mail apps" action={<Button size="xs" variant="outline" onClick={() => void state.reload()}>Refresh providers</Button>}>
-        <Loader state={state} errorTitle="Couldn’t read the mail settings" skeleton={<SkeletonRows count={2} className="px-3 py-2" />}>
-          {(v) => (v.apps.length ? v.apps.map((a) => {
-            if (a.app === "graph") return <GraphConnection key={a.app} app={a} onChanged={state.reload} />;
-            if (a.app === "google-mail") return <GmailConnection key={a.app} app={a} onChanged={state.reload} />;
-            if (a.app === "imap-smtp") return <StandardsConnection key={a.app} app={a} onChanged={state.reload} />;
-            return <ConnectorRow key={a.app} app={a} onChanged={state.reload} />;
-          }) : <EmptyRow>No mail app can be used on this computer.</EmptyRow>)}
-        </Loader>
-      </SettingsGroup>
+      <ProviderConnectors spaces={spaces} />
+      <MailApps state={state} />
 
       {state.data ? (
         <>

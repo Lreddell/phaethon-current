@@ -72,12 +72,14 @@ export function menuTemplate(state: TrayState, h: TrayHandlers, now = Date.now()
 }
 
 export function createTray(h: TrayHandlers): { update: (state: TrayState) => void; destroy: () => void } {
-  const icon = nativeImage.createEmpty();
-  icon.addRepresentation({ scaleFactor: 1, dataURL: TRAY_ICON_1X });
-  icon.addRepresentation({ scaleFactor: 2, dataURL: TRAY_ICON_2X });
-  icon.setTemplateImage(true);
   const windows = process.platform === "win32";
-  const tray = new Tray(windows ? windowsTrayImage(icon) : icon);
+  const icon = windows ? windowsTrayImage() : nativeImage.createEmpty();
+  if (!windows) {
+    icon.addRepresentation({ scaleFactor: 1, dataURL: TRAY_ICON_1X });
+    icon.addRepresentation({ scaleFactor: 2, dataURL: TRAY_ICON_2X });
+    icon.setTemplateImage(true);
+  }
+  const tray = new Tray(icon);
   tray.setToolTip(IDENTITY.productName);
   if (windows) tray.on("double-click", () => h.open());
   let lastStatus: ReturnType<typeof desktopStatus>;
@@ -102,7 +104,7 @@ export function createTray(h: TrayHandlers): { update: (state: TrayState) => voi
     if (windows) {
       const status = desktopStatus(state);
       if (status !== lastStatus) {
-        tray.setImage(windowsTrayImage(icon, status));
+        tray.setImage(windowsTrayImage(status));
         lastStatus = status;
       }
     }

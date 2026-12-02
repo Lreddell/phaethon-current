@@ -28,7 +28,12 @@ import { authorizeIntegration } from "../integrations/policy.ts";
 
 async function appsView() {
   const s = readMailSettings();
-  return Promise.all(offeredApps().map(async (app) => {
+  const apps = offeredApps().filter((app) => {
+    if (app === "apple-mail" || app === "outlook") return process.platform === "darwin";
+    if (app === "outlook-win") return process.platform === "win32";
+    return true;
+  });
+  return Promise.all(apps.map(async (app) => {
     const provider = connector(app);
     let health: Health;
     try {

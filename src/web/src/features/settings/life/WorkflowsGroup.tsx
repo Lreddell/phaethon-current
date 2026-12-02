@@ -52,7 +52,7 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
 
   return (
     <>
-      <SettingsGroup label="Registered scripts" action={state.data?.canRegister ? <Button size="xs" variant="outline" disabled={pending} onClick={() => void pick()}>Choose script</Button> : null}>
+      {state.data?.platform !== null ? <SettingsGroup label="Registered scripts" action={state.data?.canRegister ? <Button size="xs" variant="ghost" disabled={pending} onClick={() => void pick()}>Choose script</Button> : null}>
         <Loader state={state} errorTitle="Couldn’t load registered scripts">
           {(view) => (
             <>
@@ -68,7 +68,7 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
             </>
           )}
         </Loader>
-      </SettingsGroup>
+      </SettingsGroup> : null}
       {state.data?.shortcuts ? <ShortcutsGroup spaces={spaces} /> : null}
       {state.data?.runs.length ? (
         <SettingsGroup label="Recent workflow activity" action={<Button size="xs" variant="outline" onClick={() => void state.reload()}>Refresh</Button>}>

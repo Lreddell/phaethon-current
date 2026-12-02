@@ -40,7 +40,8 @@ export function AppMark({ app, className }: { app: MailApp | "shortcuts"; classN
   const icon = useLoad(() => invoke<{ dataUrl: string | null }>("mail_app_icon", { app }).catch(() => ({ dataUrl: null })), [app], "mail:appIcon");
   if (icon.data?.dataUrl) return <img src={icon.data.dataUrl} alt="" aria-hidden draggable={false} data-slot="app-mark" className={cn("size-6 shrink-0 object-contain", className)} />;
   if (app === "google-mail") return <MailMark provider="gmail" className={className} />;
-  const glyph = app === "apple-mail" ? icons.apple : app === "outlook" || app === "outlook-win" || app === "graph" ? icons.microsoft : app === "shortcuts" ? icons.automation : icons.mail;
+  if (app === "graph" || app === "outlook" || app === "outlook-win") return <MailMark provider="outlook" className={className} />;
+  const glyph = app === "apple-mail" ? icons.apple : app === "shortcuts" ? icons.automation : icons.mail;
   return (
     <span aria-hidden data-slot="app-mark" className={cn("inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground", className)}>
       <Icon icon={glyph} className="size-[80%]" />
