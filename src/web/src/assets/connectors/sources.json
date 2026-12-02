@@ -4,14 +4,14 @@
     "license": "CC0-1.0",
     "icons": {
       "atlassian": "atlassian",
-      "eventbrite": "eventbrite",
+      "eventbrite": "eventbrite-icon",
       "figma": "figma",
       "github": "github-icon",
       "google-calendar": "google-calendar",
       "google-drive": "google-drive",
       "microsoft-teams": "microsoft-teams",
       "notion": "notion",
-      "slack": "slack",
+      "slack": "slack-icon",
       "zoom": "zoom-icon"
     }
   },
