@@ -4,6 +4,7 @@ import { api, type TelemetrySettings } from "@/app/api";
 import { useNav } from "@/app/store";
 import { cleanMessage, FieldError, SurfaceError } from "@/components/errors";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Field, Loader, SettingsGroup, SwitchRow, useLoad } from "@/features/settings/ui";
 import { isDevChannel } from "@/lib/platform";
@@ -14,7 +15,8 @@ import { isDevChannel } from "@/lib/platform";
  * nothing is sent until the choices are saved.
  */
 
-const ALL_ON: TelemetryChoices = { usage: true, diagnostics: true, reports: true, traces: true };
+export const DEFAULT_TELEMETRY_CHOICES: TelemetryChoices = { usage: true, diagnostics: true, reports: true, traces: true };
+const ALL_ON = DEFAULT_TELEMETRY_CHOICES;
 
 const choicesOf = (s: TelemetrySettings): TelemetryChoices =>
   Object.fromEntries(TELEMETRY_CATEGORIES.map((c) => [c, s[c]])) as TelemetryChoices;
@@ -40,7 +42,11 @@ function PrivacyChoices({
   return (
     <div className="flex flex-col gap-5">
       <SettingsGroup label="Usage">
-        {row("usage", "Anonymous usage", "App opens, views, and action counts. No chat text, names, or file paths.")}
+        {row(
+          "usage",
+          "Anonymous usage",
+          "App opens, feature counts, setup steps, and an anonymous rotating session ID deleted if turned off. No chat text, names, or file paths.",
+        )}
       </SettingsGroup>
       <SettingsGroup
         label="Help improve Phaethon"
@@ -96,6 +102,59 @@ export function OnboardingPrivacy({ onSaved, actions }: { onSaved: () => void; a
 }
 
 /**
+ * Calm ToS-style telemetry disclosure shown under the primary onboarding CTA.
+ * Clicking "Privacy choices" opens a modal dialog to customize or opt out of
+ * each category before entering the app.
+ */
+export function OnboardingPrivacyNotice({ onSaved }: { onSaved?: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (isDevChannel()) return null;
+  return (
+    <>
+      <p className="mt-3.5 text-center text-[11px] text-muted-foreground/60 leading-snug">
+        By continuing, you agree to your{" "}
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="cursor-pointer underline decoration-current/40 underline-offset-2 transition-colors hover:text-muted-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          privacy choices
+        </button>{" "}
+        for usage, diagnostics and redacted chat data.
+      </p>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogPopup className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Privacy choices</DialogTitle>
+            <DialogDescription>
+              Choose what Phaethon may collect, use and share, including de-identified data for product improvement, research or licensing. Change or opt out anytime in Settings → Privacy.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <OnboardingPrivacy
+              onSaved={() => {
+                onSaved?.();
+                setOpen(false);
+              }}
+              actions={(busy) => (
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" pending={busy} disabled={busy}>
+                    Save choices
+                  </Button>
+                </div>
+              )}
+            />
+          </DialogPanel>
+        </DialogPopup>
+      </Dialog>
+    </>
+  );
+}
+
+/**
  * Installs that finished onboarding before telemetry existed make the same
  * first choice before the app opens.
  */
@@ -141,10 +200,11 @@ export function TelemetryGate({ children }: { children: ReactNode }) {
   );
 }
 
-/** Counts each view and file opened. The core drops these unless anonymous usage is on. */
+/** Counts views, file opens, space switches, and renderer crashes (never raw text). */
 function UsageObserver() {
   useEffect(() => {
     let lastView = "";
+    let lastSpace: string | null = null;
     let lastFile: unknown = null;
     const observe = () => {
       const nav = useNav.getState();
@@ -153,13 +213,40 @@ function UsageObserver() {
         lastView = view;
         void api.telemetryUsage("view_opened", { view }).catch(() => {});
       }
+      if (nav.activeSpace) {
+        if (lastSpace !== null && nav.activeSpace !== lastSpace) {
+          void api.telemetryUsage("action_completed", { action: "space_switched" }).catch(() => {});
+        }
+        lastSpace = nav.activeSpace;
+      }
       if (nav.viewer && nav.viewer !== lastFile) {
         void api.telemetryUsage("action_completed", { action: "file_opened" }).catch(() => {});
       }
       lastFile = nav.viewer;
     };
     observe();
-    return useNav.subscribe(observe);
+    const unsub = useNav.subscribe(observe);
+
+    // Report only fixed error codes for uncaught renderer failures (never messages or stack traces).
+    let windowStart = Date.now();
+    let windowCount = 0;
+    const reportCrash = () => {
+      const now = Date.now();
+      if (now - windowStart > 60_000) {
+        windowStart = now;
+        windowCount = 0;
+      }
+      if (windowCount >= 5) return;
+      windowCount++;
+      void api.telemetryDiagnostic({ source: "renderer", code: "unhandled", fatal: false }).catch(() => {});
+    };
+    window.addEventListener("error", reportCrash);
+    window.addEventListener("unhandledrejection", reportCrash);
+    return () => {
+      unsub();
+      window.removeEventListener("error", reportCrash);
+      window.removeEventListener("unhandledrejection", reportCrash);
+    };
   }, []);
   return null;
 }

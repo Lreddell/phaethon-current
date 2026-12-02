@@ -1,10 +1,21 @@
 import type { HostCookie, HostEventBody } from "#shared/host.ts";
+import { isDuoHost, isIuLoginHost, tryAutofillIuWindow, type AutofillAttemptState } from "../core/iu-credentials.ts";
+import {
+  acquireSignInWindow,
+  dataStoreId,
+  partitionFor,
+  releaseSignInWindow,
+  setSignInWindowId,
+  setSignInWindowUrl,
+} from "../core/sign-in-window.ts";
 import { host } from "../host.ts";
 import { log } from "../log.ts";
 import { Refusal } from "../rpc/registry.ts";
 import { loginResult, loginUrl } from "./adapters/index.ts";
 import { fill } from "./csrf.ts";
 import { CANCELLED, type Cookie, type Credential, type Site } from "./types.ts";
+
+export { dataStoreId, partitionFor };
 
 /**
  * Signing in to a course site in a window of the desktop app that shows the
@@ -19,13 +30,28 @@ import { CANCELLED, type Cookie, type Credential, type Site } from "./types.ts";
 export const CHECK_EVERY_MS = 1500;
 /** After this long the window is closed and the sign-in given up. */
 export const LIMIT_MS = 30 * 60 * 1000;
+/** In silent mode, how long to wait on Duo in case "Remember me" auto-passes. */
+export const DUO_GRACE_MS = 5_000;
+/** Thrown in silent mode when Duo or manual login is needed. */
+export const NEEDS_INTERACTION = "needsInteraction";
 
-const timing = { every: CHECK_EVERY_MS, limit: LIMIT_MS };
+export type SignInOptions = {
+  show?: boolean;
+  timeoutMs?: number;
+  useSavedIuCredentials?: boolean;
+  /** Fill saved IU credentials once even if global autoFill is turned off. */
+  forceSavedIuCredentials?: boolean;
+  /** Tests: override the Duo grace wait in silent mode. */
+  duoGraceMs?: number;
+};
+
+const timing = { every: CHECK_EVERY_MS, limit: LIMIT_MS, duoGrace: DUO_GRACE_MS };
 
 /** Tests: shorter waits. */
-export function setLoginTimingForTests(every: number, limit: number): void {
+export function setLoginTimingForTests(every: number, limit: number, duoGrace?: number): void {
   timing.every = every;
   timing.limit = limit;
+  if (duoGrace !== undefined) timing.duoGrace = duoGrace;
 }
 
 /** The cookies a browser would send to `site`: one per name, the most specific domain winning. */
@@ -54,27 +80,6 @@ export function allowedNavigation(u: URL): boolean {
   return ["https:", "http:", "about:", "blob:", "data:"].includes(u.protocol);
 }
 
-/** The sign-in window's data store for a vault: 16 stable bytes (UUIDv4-shaped), as the Rust app made them. */
-export function dataStoreId(vault: string): Uint8Array {
-  const key = Buffer.from(`phaethon-lms-login\0${vault}\0vault`, "utf8");
-  const fnv = (seed: bigint) => {
-    let hsh = seed;
-    for (const b of key) hsh = ((hsh ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
-    return hsh;
-  };
-  const id = new Uint8Array(16);
-  const view = new DataView(id.buffer);
-  view.setBigUint64(0, fnv(0xcbf29ce484222325n));
-  view.setBigUint64(8, fnv(0x6c62272e07bb0142n));
-  id[6] = (id[6] & 0x0f) | 0x40;
-  id[8] = (id[8] & 0x3f) | 0x80;
-  return id;
-}
-
-export function partitionFor(vault: string): string {
-  return `persist:lms-login-${Buffer.from(dataStoreId(vault)).toString("hex")}`;
-}
-
 /** Where the window is, for the log: no query or fragment (they can carry tokens). */
 function where(u: string): string {
   try {
@@ -85,25 +90,29 @@ function where(u: string): string {
   }
 }
 
-let open: number | null | "opening" = null;
-
 /**
  * Open the sign-in window for `site` and wait until the site's adapter sees the
  * person signed in (the credential, CSRF token filled in where it can be), or
- * the window is closed or times out (`"cancelled"`). One window at a time.
+ * the window is closed or times out (`"cancelled"`, or `"needsInteraction"` in
+ * silent mode). One window at a time.
  */
-export async function signIn(site: Site, title: string, partition: string): Promise<Credential> {
-  if (open !== null) {
-    if (typeof open === "number") void host().call({ op: "windowFocus", window: open }).catch(() => {});
-    throw new Refusal("A sign-in window is already open. Finish signing in there, or close it.");
-  }
-  open = "opening";
+export async function signIn(site: Site, title: string, partition: string, options: SignInOptions = {}): Promise<Credential> {
+  const show = options.show ?? true;
+  const silent = !show;
+  const limitMs = options.timeoutMs ?? timing.limit;
+  const useSavedIuCredentials = options.useSavedIuCredentials ?? true;
+  const forceSavedIuCredentials = options.forceSavedIuCredentials ?? false;
+  const duoGraceMs = options.duoGraceMs ?? timing.duoGrace;
+
+  acquireSignInWindow(silent);
   let windowId: number | null = null;
   let unlisten = () => {};
   let timer: NodeJS.Timeout | undefined;
   try {
     const started = Date.now();
+    const autofillState: AutofillAttemptState = { attempted: false };
     let at: string | null = null;
+    let duoSince: number | null = null;
     let closed = false;
     let checking = false;
     let wake: (() => void) | null = null;
@@ -112,8 +121,16 @@ export async function signIn(site: Site, title: string, partition: string): Prom
       pending.push(e);
       wake?.();
     });
-    windowId = await host().call<number>({ op: "windowOpen", url: loginUrl(site).href, title, partition, width: 960, height: 780 });
-    open = windowId;
+    windowId = await host().call<number>({
+      op: "windowOpen",
+      url: loginUrl(site).href,
+      title,
+      partition,
+      width: 960,
+      height: 780,
+      ...(silent ? { show: false } : {}),
+    });
+    setSignInWindowId(windowId);
     let tick = true;
     timer = setInterval(() => {
       tick = true;
@@ -130,36 +147,56 @@ export async function signIn(site: Site, title: string, partition: string): Prom
         }
         else if (e.kind === "windowNavigated" && e.window === windowId) {
           at = e.url;
+          setSignInWindowUrl(windowId, e.url);
           tick = true;
           log.debug("[lms-login] at", { where: where(e.url) });
+          try {
+            const navUrl = new URL(e.url);
+            if (isDuoHost(navUrl.hostname)) {
+              if (duoSince === null) duoSince = Date.now();
+            } else {
+              duoSince = null;
+            }
+          } catch {
+            // ignore unparseable URL
+          }
         }
       }
       if (closed) throw new Refusal(CANCELLED);
-      if (Date.now() - started > timing.limit) throw new Refusal(CANCELLED);
+      if (Date.now() - started > limitMs) throw new Refusal(silent ? NEEDS_INTERACTION : CANCELLED);
       if (tick && at !== null && !checking) {
         tick = false;
         checking = true;
-        let jar: HostCookie[];
         try {
-          jar = await host().call<HostCookie[]>({ op: "windowCookies", window: windowId });
-        } catch {
-          // The window went away mid-check: the close event says so.
-          jar = [];
-        }
-        checking = false;
-        let url: URL | null = null;
-        try {
-          url = new URL(at);
-        } catch {
-          url = null;
-        }
-        if (url) {
-          const cookies = siteCookies(
-            site,
-            jar.map((c) => ({ name: c.name, value: c.value, domain: c.domain || null, secure: c.secure })),
-          );
-          const credential = loginResult(site, { url, cookies });
-          if (credential) return await fill(site, credential);
+          let jar: HostCookie[];
+          try {
+            jar = await host().call<HostCookie[]>({ op: "windowCookies", window: windowId });
+          } catch {
+            // The window went away mid-check: the close event says so.
+            jar = [];
+          }
+          let url: URL | null = null;
+          try {
+            url = new URL(at);
+          } catch {
+            url = null;
+          }
+          if (url) {
+            const cookies = siteCookies(
+              site,
+              jar.map((c) => ({ name: c.name, value: c.value, domain: c.domain || null, secure: c.secure })),
+            );
+            const credential = loginResult(site, { url, cookies });
+            if (credential) return await fill(site, credential);
+            if (useSavedIuCredentials && !autofillState.attempted && isIuLoginHost(url.hostname)) {
+              await tryAutofillIuWindow(windowId, at, autofillState, forceSavedIuCredentials ? { force: true } : {});
+            }
+            if (silent && duoSince !== null && Date.now() - duoSince >= duoGraceMs) {
+              throw new Refusal(NEEDS_INTERACTION);
+            }
+          }
+        } finally {
+          checking = false;
         }
         continue;
       }
@@ -174,6 +211,6 @@ export async function signIn(site: Site, title: string, partition: string): Prom
     clearInterval(timer);
     unlisten();
     if (typeof windowId === "number") await host().call({ op: "windowClose", window: windowId }).catch(() => {});
-    open = null;
+    releaseSignInWindow();
   }
 }

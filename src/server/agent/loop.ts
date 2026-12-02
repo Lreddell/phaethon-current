@@ -258,7 +258,7 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
   const storage = (message: string) => emit({ kind: "error", code: "storage", message });
 
   // Built once per turn (see prompt.ts).
-  const system = systemPrompt(space, { claude: provider.isClaude, mode, turn: turnContext(msgs) });
+  const system = systemPrompt(space, { claude: provider.isClaude, mode, turn: turnContext(msgs), hasHistory: msgs.some((m) => m.role === "assistant") });
   const tools = [...toolDefs({ claude: provider.isClaude, lesson: mode !== "normal" }), ...lifeTools(space, { unattended: t.unattended })];
   const offered = new Set(tools.map((x) => x.name));
   const effort = effortFor(turnKind(mode, msgs), t.effort ?? readSettings().effort);

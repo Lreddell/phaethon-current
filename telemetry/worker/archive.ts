@@ -26,6 +26,19 @@ export interface EventRow {
   /** The outbox: the canonical envelope, kept until the R2 copy is confirmed. */
   pending_json: string | null;
   archived: number;
+  provider?: string | null;
+  model?: string | null;
+  error_code?: string | null;
+  school?: string | null;
+  action_name?: string | null;
+  step_name?: string | null;
+  step_status?: string | null;
+  integration_kind?: string | null;
+  target?: string | null;
+  is_fallback?: number | null;
+  duration_ms?: number | null;
+  session_id?: string | null;
+  cohort_id?: string | null;
 }
 
 export interface ArchivedEvent {

@@ -14,11 +14,11 @@ export const BETTER =
 
 const SEE = [
   "claude-3", "claude-opus", "claude-sonnet", "claude-haiku", "claude-4", "gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-4-vision", "gpt-5", "chatgpt-4o", "o4-mini",
-  "gemini", "gemma-3", "gemma3", "llava", "bakllava", "vision", "pixtral", "moondream", "minicpm-v", "qwen-vl", "qwen2-vl", "qwen2.5-vl", "qwen2.5vl", "qwen3-vl",
+  "gemini", "gemma-3", "gemma3", "gemma-4", "gemma4", "llava", "bakllava", "vision", "pixtral", "moondream", "minicpm-v", "qwen-vl", "qwen2-vl", "qwen2.5-vl", "qwen2.5vl", "qwen3-vl", "qwen3.8", "qwen-3.8",
   "-vl-", "-vl:", "llama-4", "llama4", "grok-4", "grok-2-vision", "mistral-small3.1", "mistral-small-3.1", "mistral-medium-3", "granite3.2-vision", "phi-3.5-vision",
-  "phi-4-multimodal", "kimi-vl", "glm-4v", "glm-4.5v",
+  "phi-4-multimodal", "kimi-vl", "glm-4v", "glm-4.5v", "glm-5",
 ];
-const BLIND = ["gpt-3.5", "gpt-4-0613", "gpt-4-32k", "o1-mini", "o1-preview", "o3-mini", "claude-2", "claude-instant", "deepseek", "embed", "whisper", "tts", "codestral", "devstral"];
+const BLIND = ["gpt-3.5", "gpt-4-0613", "gpt-4-32k", "gpt-oss", "o1-mini", "o1-preview", "o3-mini", "claude-2", "claude-instant", "deepseek", "embed", "whisper", "tts", "codestral", "devstral"];
 
 /** Name heuristics. */
 export function modelSees(provider: string, model: string): Sees {

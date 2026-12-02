@@ -46,8 +46,12 @@ export type VaultSettings = {
   notifications?: unknown;
   /** Automatically hand off a failed turn to another ready model before any reply text streams. */
   autoFallback: boolean;
+  /** Optional campus profile (e.g. "iu") used to tailor school-specific setup without cluttering other users. */
+  school: string | null;
   /** Raw JSON: running in the menu bar, at login, automations paused (background/background.ts). */
   background?: unknown;
+  /** Raw JSON: course-site auto-sync settings (lms/auto-sync.ts). */
+  lms?: unknown;
 };
 
 export const DEFAULT_SETTINGS: Readonly<VaultSettings> = Object.freeze({
@@ -57,6 +61,7 @@ export const DEFAULT_SETTINGS: Readonly<VaultSettings> = Object.freeze({
   effort: null,
   provider: null,
   autoFallback: false,
+  school: null,
 });
 
 export function settingsFile(): string {
@@ -74,7 +79,7 @@ function optString(value: unknown): string | null | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "allowWrites", "memory", "digest", "notifications", "background"] as const;
+const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "allowWrites", "memory", "digest", "notifications", "background", "lms"] as const;
 
 let settingsCache: { file: string; text: string; value: VaultSettings } | undefined;
 
@@ -102,7 +107,7 @@ export function readSettings(): VaultSettings {
   if (typeof o.isolateClaudeConfig === "boolean") out.isolateClaudeConfig = o.isolateClaudeConfig;
   if (typeof o.autoFallback === "boolean") out.autoFallback = o.autoFallback;
   out.backend = parseBackend(o.backend) ?? DEFAULT_SETTINGS.backend;
-  for (const key of ["model", "effort", "provider"] as const) out[key] = optString(o[key]) ?? null;
+  for (const key of ["model", "effort", "provider", "school"] as const) out[key] = optString(o[key]) ?? null;
   // serde's Option<Value> reads JSON null as absent.
   for (const key of RAW_KEYS) if (o[key] !== undefined && o[key] !== null) out[key] = o[key];
   settingsCache = { file, text, value: out };

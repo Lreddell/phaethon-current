@@ -72,6 +72,7 @@ const settings = {
   provider: "anthropic" as ProviderId,
   anthropicModel: null as string | null,
   autoFallback: true,
+  school: null as string | null,
   active: {} as Record<string, string>,
 };
 
@@ -80,12 +81,18 @@ type InstState = { installed: boolean; loggedIn: boolean | null; account: string
 const instances: { config: Instance; state: InstState }[] = [];
 const installed = { claude: true, codex: true, gemini: false };
 
-const SPACES = [
-  { id: "school", name: "School", description: "Courses, deadlines, study notes", hue: 250, educationEnabled: true, lastUsed: Date.now() - 60_000 },
-  { id: "work", name: "Work", description: "Lab job and projects", hue: 150, educationEnabled: false, lastUsed: Date.now() - 3_600_000 },
-  { id: "personal", name: "Personal", description: "", hue: 20, educationEnabled: false, lastUsed: null },
-  ...MORE_SPACES.map((s) => ({ ...s })),
-];
+const SPACES =
+  scenario === "fresh"
+    ? [
+        { id: "school", name: "School", description: "Courses, deadlines, study notes", hue: 250, educationEnabled: true, lastUsed: Date.now() - 60_000 },
+        { id: "work", name: "Work", description: "Lab job and projects", hue: 150, educationEnabled: false, lastUsed: Date.now() - 3_600_000 },
+      ]
+    : [
+        { id: "school", name: "School", description: "Courses, deadlines, study notes", hue: 250, educationEnabled: true, lastUsed: Date.now() - 60_000 },
+        { id: "work", name: "Work", description: "Lab job and projects", hue: 150, educationEnabled: false, lastUsed: Date.now() - 3_600_000 },
+        { id: "personal", name: "Personal", description: "", hue: 20, educationEnabled: false, lastUsed: null },
+        ...MORE_SPACES.map((s) => ({ ...s })),
+      ];
 const spaceModel: Record<string, string> = {};
 const cliModel: Record<string, Partial<Record<string, string>>> = {};
 const reasoning: Record<string, Record<string, Record<string, string>>> = {};
@@ -170,6 +177,7 @@ function settingsView() {
     providerReady: chosen.ready && !!chosen.model,
     providers,
     autoFallback: settings.autoFallback,
+    school: settings.school,
     appearance: {},
     vaultPath: "/Users/student/Phaethon/default",
     version: "0.2.0",
@@ -238,6 +246,9 @@ const handlers: Record<string, (args: Args) => unknown> = {
   async settings_set_auto_fallback({ enabled }) {
     settings.autoFallback = Boolean(enabled);
   },
+  async settings_set_school({ school }) {
+    settings.school = school ? String(school) : null;
+  },
   async settings_set_model({ model }) {
     settings.anthropicModel = (model as string | null) ?? null;
   },
@@ -271,11 +282,24 @@ const handlers: Record<string, (args: Args) => unknown> = {
   async api_key_clear({ provider }) {
     prov[provider as ProviderId].hasKey = false;
   },
+  async reallms_sign_in() {
+    await wait(600);
+    prov.reallms.hasKey = true;
+    settings.school = "iu";
+    if (!prov.reallms.model) prov.reallms.model = "glm-5.3-flash";
+    return { keyExpiresAt: Date.now() + 6 * 86_400_000 + 3_600_000, defaultModel: prov.reallms.model };
+  },
   async models_list({ provider = "anthropic" }) {
     await wait(provider === "anthropic" ? 300 : 650);
     if (provider === "anthropic") return ANTHROPIC_MODELS;
     if (provider === "openrouter") return OPENROUTER_MODELS;
     if (provider === "ollama") return OLLAMA_MODELS;
+    if (provider === "reallms") return [
+      { id: "glm-5.3-flash", name: "GLM 5.3 Flash", sees: "yes" },
+      { id: "qwen3.8-27b", name: "Qwen3.8 27b", sees: "yes" },
+      { id: "gemma-4-31B-it", name: "Gemma4 31B IT", sees: "yes" },
+      { id: "gpt-oss-120b", name: "GPT OSS 120B", sees: "no" },
+    ];
     if (provider === "lmstudio") throw "Nothing answers at http://127.0.0.1:1234/v1. Start LM Studio’s server, then try again.";
     if (provider === "openai") return [
       { id: "gpt-5.5", name: "gpt-5.5" },

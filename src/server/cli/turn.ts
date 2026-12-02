@@ -197,7 +197,7 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   const ask = req.prompt + attachmentNote(req.attachments, req.spaceDir, external);
   const tag = sessionTag(cli, req.configDir);
   let resume = readCliSession(req.spaceDir, req.thread, tag);
-  const mode = systemText({ space: req.space, spaceDir: req.spaceDir, workingDir, fullAccess: req.fullAccess, turn: cliTurn(req.prompt, msgs) });
+  const mode = systemText({ space: req.space, spaceDir: req.spaceDir, workingDir, fullAccess: req.fullAccess, turn: cliTurn(req.prompt, msgs), hasHistory: msgs.some((m) => m.role === "assistant") });
   const dirs = req.addDirs.map((d) => d.path);
   if (external && !req.fullAccess && !dirs.includes(req.spaceDir)) dirs.push(req.spaceDir);
   const granted: Granted = [...req.addDirs];

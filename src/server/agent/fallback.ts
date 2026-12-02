@@ -119,17 +119,22 @@ function claudeShortName(model: string): string | null {
 
 /** Human-readable model/provider label for handoff notes and model-switch events. */
 export function friendlyModelLabel(pick: ModelPick): string {
+  const settings = readSettings();
+  const isIu = settings.school === "iu";
   if (pick.backend === "claude-cli") {
-    if (pick.model) return claudeShortName(pick.model) ?? `Claude Code (${pick.model})`;
+    if (pick.model) return claudeShortName(pick.model) ?? `Claude (${pick.model})`;
     return "Claude Code";
   }
-  if (pick.backend === "codex-cli") return pick.model ? `Codex (${pick.model})` : "Codex";
+  if (pick.backend === "codex-cli") {
+    const label = isIu ? "ChatGPT Edu" : "Codex";
+    return pick.model ? `${label} (${pick.model})` : label;
+  }
   if (pick.backend === "gemini-cli") return pick.model ? `Gemini CLI (${pick.model})` : "Gemini CLI";
-  const settings = readSettings();
   const ref = pick.model ? parseRef(pick.model) : defaultRef(settings);
   if (!ref) return chosen(settings).name;
   if (ref.provider.id === "anthropic") return claudeShortName(ref.model) ?? `Anthropic (${ref.model})`;
   if (ref.provider.id === "google") return `Google Gemini (${ref.model})`;
+  if (ref.provider.id === "reallms") return `IU Campus AI (${ref.model})`;
   return `${ref.provider.name} (${ref.model})`;
 }
 

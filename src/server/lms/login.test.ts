@@ -1,9 +1,27 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import type { HostCookie, HostEventBody, HostOp } from "#shared/host.ts";
+import { tempHome } from "../../../tests/harness.ts";
+import { clearIuCredentials, saveIuCredentials } from "../core/iu-credentials.ts";
+import { resetMemoryKeychain } from "../core/secrets.ts";
+import { isSignInWindowBusy } from "../core/sign-in-window.ts";
+import { ensureVault } from "../core/vault.ts";
 import { setHost, type Host } from "../host.ts";
-import { allowedNavigation, dataStoreId, partitionFor, setLoginTimingForTests, signIn, siteCookies } from "./login.ts";
+import {
+  allowedNavigation,
+  dataStoreId,
+  DUO_GRACE_MS,
+  NEEDS_INTERACTION,
+  partitionFor,
+  setLoginTimingForTests,
+  signIn,
+  siteCookies,
+} from "./login.ts";
 import { html, serve, type FakeSite } from "./testing/fake-site.ts";
 import { Site } from "./types.ts";
+
+const env = tempHome("phaethon-lms-login-");
+ensureVault();
+afterAll(() => env.cleanup());
 
 /** A desktop shell standing in for Electron's main process. */
 class FakeHost implements Host {
@@ -13,6 +31,7 @@ class FakeHost implements Host {
   listeners = new Set<(e: HostEventBody) => void>();
   open = new Set<number>();
   next = 1;
+  autofillResult: { filled: boolean; submitted: boolean } = { filled: true, submitted: true };
   call<T>(op: HostOp): Promise<T> {
     this.ops.push(op);
     switch (op.op) {
@@ -24,6 +43,9 @@ class FakeHost implements Host {
       case "windowCookies":
         if (!this.open.has(op.window)) return Promise.reject(new Error("That sign-in window is closed."));
         return Promise.resolve(this.jar.map((c) => ({ ...c })) as T);
+      case "windowAutofill":
+        if (!this.open.has(op.window)) return Promise.reject(new Error("That sign-in window is closed."));
+        return Promise.resolve({ ...this.autofillResult } as T);
       case "windowClose":
         if (this.open.delete(op.window)) this.emit({ kind: "windowClosed", window: op.window });
         return Promise.resolve(null as T);
@@ -47,7 +69,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const servers: FakeSite[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
-  setLoginTimingForTests(1500, 30 * 60 * 1000);
+  setLoginTimingForTests(1500, 30 * 60 * 1000, DUO_GRACE_MS);
+  clearIuCredentials();
+  resetMemoryKeychain();
 });
 
 async function windowOpened(h: FakeHost): Promise<number> {
@@ -171,5 +195,90 @@ describe("sign-in (ported from login.rs)", () => {
     h.emit({ kind: "windowNavigated", window: id, url: "http://127.0.0.1:9/login" });
     await expect(done).rejects.toThrow("cancelled");
     expect(h.ops.some((o) => o.op === "windowClose" && o.window === id)).toBe(true);
+  });
+
+  it("autofills saved IU credentials once on idp.login.iu.edu", async () => {
+    saveIuCredentials({ username: "jstudent", password: "secret-password", autoFill: true });
+    const site = Site.forTest("canvas", "http://127.0.0.1:9");
+    const h = new FakeHost();
+    setHost(h);
+    setLoginTimingForTests(15, 60_000);
+    const done = signIn(site, "Sign in to Indiana University", "p");
+    const id = await windowOpened(h);
+
+    // Non-IU host should never trigger autofill.
+    h.emit({ kind: "windowNavigated", window: id, url: "https://other.example.edu/login" });
+    await sleep(40);
+    expect(h.ops.filter((o) => o.op === "windowAutofill")).toHaveLength(0);
+
+    // Navigating to IU Login triggers autofill exactly once even across polls and re-navigations.
+    h.emit({ kind: "windowNavigated", window: id, url: "https://idp.login.iu.edu/idp/profile/SAML2/Redirect/SSO" });
+    await sleep(60);
+    h.emit({ kind: "windowNavigated", window: id, url: "https://idp.login.iu.edu/idp/profile/SAML2/Redirect/SSO?execution=e1s2" });
+    await sleep(60);
+    const fills = h.ops.filter((o): o is Extract<HostOp, { op: "windowAutofill" }> => o.op === "windowAutofill");
+    expect(fills).toHaveLength(1);
+    expect(fills[0]).toMatchObject({
+      window: id,
+      username: "jstudent",
+      password: "secret-password",
+      submit: true,
+    });
+
+    // Finish sign-in cleanly.
+    h.jar = [h.cookie("_normandy_session", "iu-sess", "127.0.0.1"), h.cookie("_csrf_token", "tok", "127.0.0.1")];
+    h.emit({ kind: "windowNavigated", window: id, url: "http://127.0.0.1:9/" });
+    expect(await done).toEqual({
+      cookies: [
+        { name: "_normandy_session", value: "iu-sess" },
+        { name: "_csrf_token", value: "tok" },
+      ],
+      csrf: "tok",
+    });
+    expect(isSignInWindowBusy()).toBe(false);
+  });
+
+  it("silent mode opens hidden and completes automatically when cookies appear without Duo", async () => {
+    saveIuCredentials({ username: "jstudent", password: "secret-password", autoFill: true });
+    const site = Site.forTest("canvas", "http://127.0.0.1:9");
+    const h = new FakeHost();
+    setHost(h);
+    setLoginTimingForTests(15, 60_000, 120);
+
+    const done = signIn(site, "Refresh Indiana University", "p", { show: false, timeoutMs: 5_000, useSavedIuCredentials: true });
+    const id = await windowOpened(h);
+    expect(h.ops[0]).toMatchObject({ op: "windowOpen", show: false });
+
+    h.emit({ kind: "windowNavigated", window: id, url: "https://idp.login.iu.edu/idp/login" });
+    await sleep(40);
+    expect(h.ops.some((o) => o.op === "windowAutofill")).toBe(true);
+
+    h.jar = [h.cookie("_normandy_session", "fresh", "127.0.0.1"), h.cookie("_csrf_token", "csrf1", "127.0.0.1")];
+    h.emit({ kind: "windowNavigated", window: id, url: "http://127.0.0.1:9/" });
+
+    expect(await done).toEqual({
+      cookies: [
+        { name: "_normandy_session", value: "fresh" },
+        { name: "_csrf_token", value: "csrf1" },
+      ],
+      csrf: "csrf1",
+    });
+    expect(h.ops.some((o) => o.op === "windowClose" && o.window === id)).toBe(true);
+    expect(isSignInWindowBusy()).toBe(false);
+  });
+
+  it("silent mode aborts with needsInteraction when stuck on a Duo host", async () => {
+    const site = Site.forTest("canvas", "http://127.0.0.1:9");
+    const h = new FakeHost();
+    setHost(h);
+    setLoginTimingForTests(15, 60_000, 60);
+
+    const done = signIn(site, "Refresh Indiana University", "p", { show: false, timeoutMs: 5_000 });
+    const id = await windowOpened(h);
+    h.emit({ kind: "windowNavigated", window: id, url: "https://api-1234abcd.duosecurity.com/frame/v4/auth/prompt" });
+
+    await expect(done).rejects.toThrow(NEEDS_INTERACTION);
+    expect(h.ops.some((o) => o.op === "windowClose" && o.window === id)).toBe(true);
+    expect(isSignInWindowBusy()).toBe(false);
   });
 });

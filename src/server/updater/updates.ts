@@ -2,6 +2,7 @@ import { UPDATE_FEED, type UpdateCheckResult, type UpdateDownloadResult, type Up
 import { canSelfUpdate } from "../diagnostics/build.ts";
 import { host } from "../host.ts";
 import type { Channel } from "../rpc/channel.ts";
+import { telemetry } from "../telemetry/client.ts";
 
 /**
  * In-app updates from the project's GitHub releases. electron-updater runs in
@@ -204,6 +205,14 @@ export async function runCheck(during: "check" | "launch"): Promise<void> {
     } else {
       status = { state: "error", message: words(result.error), during };
     }
+    if (during === "check") {
+      telemetry.capture("usage", "action_completed", { action: "update_checked", target: "app" });
+      telemetry.capture("usage", "integration_event", {
+        kind: "updater",
+        target: "app",
+        outcome: result.kind === "failed" ? "failed" : "succeeded",
+      });
+    }
   } finally {
     busy = false;
   }
@@ -229,13 +238,19 @@ export async function install(onEvent: Channel<InstallEvent>): Promise<void> {
       off();
     }
     // A failed install keeps the update on offer (About shows it again); the failure goes back to the button.
-    if (result.kind === "failed") throw new Error(words(result.error));
+    if (result.kind === "failed") {
+      telemetry.capture("usage", "integration_event", { kind: "updater", target: "app", outcome: "failed" });
+      throw new Error(words(result.error));
+    }
+    telemetry.capture("usage", "action_completed", { action: "update_downloaded", target: "app" });
     onEvent.send({ kind: "installing" });
     onEvent.send({ kind: "restarting" });
     await pause(RESTART_PAUSE_MS);
+    telemetry.capture("usage", "action_completed", { action: "update_installed", target: "app" });
     try {
       await host().call({ op: "updateInstall" });
     } catch (e) {
+      telemetry.capture("usage", "integration_event", { kind: "updater", target: "app", outcome: "failed" });
       throw new Error(`The update couldn’t be installed: it stopped unexpectedly (${e instanceof Error ? e.message : String(e)}). You can try again.`);
     }
     // The app quits from here, so on success this never resolves for the renderer.

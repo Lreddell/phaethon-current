@@ -2,6 +2,7 @@ import { commands, Refusal } from "../rpc/registry.ts";
 import { isValidSpaceId } from "../core/vault.ts";
 import { onStart, onStop } from "../lifecycle.ts";
 import { log } from "../log.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { completeText } from "../providers/complete.ts";
 import { listSpaces } from "../spaces/meta.ts";
 import { describePerson, findByEmail } from "../people/people.ts";
@@ -194,6 +195,7 @@ commands({
       });
       throw new Refusal(err.message);
     }
+    telemetry.capture("usage", "action_completed", { action: "mail_connected" });
     return r;
   },
 
@@ -221,7 +223,9 @@ commands({
     const scoped = space_(space);
     const draft = readDraft(scoped, id);
     if (!Number.isSafeInteger(revision)) throw new Refusal("Review the current draft before sending.");
-    return sendDraft(scoped, id, now ? 0 : draft.intent === "send" ? readMailSettings().sendDelaySeconds : MANUAL_DELAY_SECONDS, revision);
+    const result = sendDraft(scoped, id, now ? 0 : draft.intent === "send" ? readMailSettings().sendDelaySeconds : MANUAL_DELAY_SECONDS, revision);
+    telemetry.capture("usage", "action_completed", { action: "mail_sent" });
+    return result;
   },
   mail_draft_stop: ({ space, id }: { space: string; id: string }) => stopSend(space_(space), id),
   mail_draft_discard: ({ space, id }: { space: string; id: string }) => discardDraft(space_(space), id),

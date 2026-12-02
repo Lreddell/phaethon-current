@@ -409,3 +409,149 @@ test("forbidden staff revalidation clears privileged cached data", async ({ page
   await expect(page.getByText("private-staff@example.test", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => Object.values(localStorage).some((value) => String(value).includes("private-staff@example.test")))).toBe(false);
 });
+
+test("rich analytics overview, funnel, provider diagnostics, error drilldown, and session journey", async ({ page }, testInfo) => {
+  const sessionId = "11111111-1111-4111-8111-111111111111";
+  const events = [
+    {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+      category: "diagnostics",
+      event: "turn_completed",
+      receivedAt: "2026-11-19T12:05:00.000Z",
+      sentAt: "2026-11-19T12:05:00.000Z",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      outcome: "failed",
+      provider: "reallms",
+      model: "glm-5.3-flash",
+      errorCode: "rateLimit",
+      school: "iu",
+      durationMs: 920,
+      sessionId,
+    },
+    {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+      category: "usage",
+      event: "onboarding_step",
+      receivedAt: "2026-11-19T12:01:00.000Z",
+      sentAt: "2026-11-19T12:01:00.000Z",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      stepName: "classes_iu",
+      stepStatus: "completed",
+      target: "canvas",
+      school: "iu",
+      sessionId,
+    },
+  ];
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/session") return route.fulfill({ json: { email: "owner@example.test", role: "owner" } });
+    if (url.pathname === "/api/overview") {
+      return route.fulfill({
+        json: {
+          totals: { usage: 420, diagnostics: 180, reports: 4, traces: 12 },
+          days: [
+            { day: "2026-11-17", count: 140 },
+            { day: "2026-11-18", count: 210 },
+            { day: "2026-11-19", count: 266 },
+          ],
+          dailyActive: [
+            { day: "2026-11-17", cohorts: 32, sessions: 45, turns: 50 },
+            { day: "2026-11-18", cohorts: 44, sessions: 62, turns: 64 },
+            { day: "2026-11-19", cohorts: 58, sessions: 81, turns: 66 },
+          ],
+          events: [{ event: "turn_completed", count: 180 }, { event: "onboarding_step", count: 110 }],
+          outcomes: [{ outcome: "completed", count: 168 }, { outcome: "failed", count: 12 }],
+          engagement: { activeCohorts: 94, activeSessions: 188, iuCohorts: 61, totalTurns: 190, completedTurns: 168, fallbackTurns: 9, failedTurns: 12, errorEvents: 5 },
+          onboardingFunnel: [
+            { step: "welcome", viewed: 100, completed: 92, skipped: 0, iuCompleted: 0 },
+            { step: "classes_iu", viewed: 66, completed: 58, skipped: 5, iuCompleted: 58 },
+          ],
+          providers: [
+            { provider: "reallms", turns: 115, completed: 102, failed: 8, fallbacks: 3, avgDurationMs: 740 },
+            { provider: "codex-cli", turns: 75, completed: 66, failed: 4, fallbacks: 6, avgDurationMs: 1450 },
+          ],
+          models: [{ provider: "reallms", model: "glm-5.3-flash", turns: 85, failed: 5, avgDurationMs: 680 }],
+          errors: [{ errorCode: "rateLimit", source: "reallms", count: 8 }],
+          views: [{ view: "chat", count: 190 }, { view: "study", count: 95 }],
+          actions: [{ action: "quiz_generated", count: 44 }, { action: "iu_credentials_saved", count: 38 }],
+          integrations: [{ kind: "lms_auto_sync", target: "canvas", outcome: "needs_duo", count: 14, avgDurationMs: 520 }],
+          versions: [{ appVersion: "0.4.5", count: 590, cohorts: 89 }],
+          platforms: [{ platform: "darwin", count: 510, cohorts: 79 }],
+          schools: [{ school: "iu", count: 410, cohorts: 61 }, { school: "other", count: 206, cohorts: 33 }],
+          site: {
+            pageViews: 480,
+            uniqueSessions: 410,
+            downloadClicks: 112,
+            iuPageViews: 260,
+            iuDownloadClicks: 78,
+            byPath: [{ path: "/iu", views: 260, clicks: 78, sessions: 230 }, { path: "/", views: 220, clicks: 34, sessions: 180 }],
+            byTarget: [{ target: "iu-hero-mac-arm64", platform: "mac", count: 54 }],
+            referrers: [{ host: "reddit.com", count: 84 }],
+          },
+        },
+      });
+    }
+    if (url.pathname === "/api/events") {
+      const errFilter = url.searchParams.get("errorCode");
+      const sidFilter = url.searchParams.get("sessionId");
+      const filtered = events.filter((e) => (!errFilter || e.errorCode === errFilter) && (!sidFilter || e.sessionId === sidFilter));
+      return route.fulfill({ json: { items: filtered, nextCursor: null } });
+    }
+    if (url.pathname === `/api/events/${events[0]!.id}`) {
+      return route.fulfill({
+        json: {
+          envelope: { id: events[0]!.id },
+          payload: {
+            category: "diagnostics",
+            event: "turn_completed",
+            sessionId,
+            data: { backend: "phaethon", provider: "reallms", model: "glm-5.3-flash", outcome: "failed", errorCode: "rateLimit", durationMs: 920, steps: 0, school: "iu" },
+          },
+          receivedAt: events[0]!.receivedAt,
+          verification: "self-signed",
+        },
+      });
+    }
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto("/");
+  await expect(page.getByText("61 IU students", { exact: true })).toBeVisible();
+  await expect(page.getByText("Onboarding & IU conversion funnel", { exact: true })).toBeVisible();
+  await expect(page.getByText("glm-5.3-flash", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Needs Duo", { exact: true })).toBeVisible();
+  await expect(page.getByText("reddit.com", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("overview-rich.png"), animations: "disabled" });
+
+  // Scroll overview content to inspect lower cards (providers, models, errors, integrations, site, distributions).
+  await page.locator("#console-content").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await page.screenshot({ path: testInfo.outputPath("overview-rich-bottom.png"), animations: "disabled" });
+
+  // Clicking an error drills into filtered Events, then clearing restores full list, then opening detail filters by session.
+  await page.getByRole("button", { name: "rateLimit", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Error: rateLimit ×", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Reply attempt finished", exact: true }).click();
+  const detail = page.getByRole("region", { name: "Event detail" });
+  await expect(detail).toContainText("glm-5.3-flash");
+  await expect(detail).toContainText("920 ms");
+  await page.screenshot({ path: testInfo.outputPath("event-detail-rich.png"), fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "View session", exact: true }).click();
+  await expect(page.getByRole("button", { name: `Session: ${sessionId.slice(0, 8)} ×`, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Onboarding step", exact: true })).toBeVisible();
+
+  // Navigating back to Overview and opening a recent event while an Events filter existed keeps Event detail visible.
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await expect(page.getByText("61 IU students", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Reply attempt finished", exact: true }).first().click();
+  await expect(page.getByRole("region", { name: "Event detail" })).toBeVisible();
+
+  // Mobile dark responsive check (zero horizontal overflow).
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.getByText("61 IU students", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("overview-rich-mobile-dark.png"), fullPage: true, animations: "disabled" });
+});

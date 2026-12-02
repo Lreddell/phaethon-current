@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { HostCookie, HostEventBody, HostOp } from "#shared/host.ts";
 import { tempHome } from "../../../tests/harness.ts";
+import { saveIuCredentials } from "../core/iu-credentials.ts";
 import { ensureVault } from "../core/vault.ts";
 import { keychainGet, providerAccount, resetMemoryKeychain } from "../core/secrets.ts";
+import { host, setHost, type Host } from "../host.ts";
 import { updateSettings, readSettings } from "../settings/settings.ts";
 import { Anthropic, betasFor, checkKey, claudeTraits, echoSafe, modelsOrFallback, requestBody, ANTHROPIC_BETAS } from "./anthropic.ts";
 import { OpenAiCompatible, ThinkFilter, checkKey as compatCheckKey, listModels, status, toMessages, takesReasoningEffort } from "./openai.ts";
@@ -23,6 +26,7 @@ import {
   savedRef,
   unbindCustomKey,
 } from "./presets.ts";
+import { setReallmsLoginTimingForTests, signInReallms } from "./reallms-login.ts";
 import { ProviderError, type Delta, type ModelRequest } from "./types.ts";
 import { fromMetadata, modelSees, remember, resetVisionMemory, sees } from "./vision.ts";
 import { anthropicReply, deadUrl, fakeServer, openaiReply } from "./testing.ts";
@@ -489,7 +493,7 @@ describe("IU REALLMS", () => {
     expect(srv.seen[0].headers.authorization).toBe(`Bearer ${token}`);
     const bad = await compatCheckKey(reallms, srv.url, token);
     expect(bad).toMatchObject({ ok: false, problem: "rejected" });
-    expect(bad.message).toMatch(/REALLMS didn’t accept this token. It may have expired \(they last 7 days\)/);
+    expect(bad.message).toMatch(/IU REALLMS didn’t accept this sign-in\. It may have expired \(sessions last 7 days\)/);
     expect(srv.seen).toHaveLength(2);
     // A malformed or expired token is refused before anything is sent.
     expect((await compatCheckKey(reallms, srv.url, "not-a-token-at-all")).problem).toBe("format");
@@ -516,8 +520,11 @@ describe("IU REALLMS", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           data: [
+            { id: "glm-5.3-flash", name: "GLM 5.3 Flash", provider: "openai" },
             { id: "gemma-4-31B-it", name: "Gemma4 31B IT", object: "model", info: { meta: {} }, openai: {}, urlIdx: 0, actions: [], filters: [], tags: [], access_grants: [] },
             { id: "qwen3.8-27b", name: "Qwen3.8 27b", provider: "openai" },
+            { id: "gpt-oss-120b", name: "GPT OSS 120B", provider: "openai" },
+            { id: "nomic-embed-text", name: "Nomic Embed Text", provider: "openai" },
           ],
         }),
       },
@@ -532,7 +539,16 @@ describe("IU REALLMS", () => {
     expect(err).toBeInstanceOf(ProviderError);
     expect(err).toMatchObject({ kind: "auth", message: REALLMS_EXPIRED });
     const models = await listModels(reallms, srv.url, token);
-    expect(models.map((m) => [m.id, m.name])).toEqual([["gemma-4-31B-it", "Gemma4 31B IT"], ["qwen3.8-27b", "Qwen3.8 27b"]]);
+    expect(models.map((m) => [m.id, m.name])).toEqual([
+      ["glm-5.3-flash", "GLM 5.3 Flash"],
+      ["qwen3.8-27b", "Qwen3.8 27b"],
+      ["gemma-4-31B-it", "Gemma4 31B IT"],
+      ["gpt-oss-120b", "GPT OSS 120B"],
+    ]);
+    expect(models.find((m) => m.id === "glm-5.3-flash")?.sees).toBe("yes");
+    expect(models.find((m) => m.id === "qwen3.8-27b")?.sees).toBe("yes");
+    expect(models.find((m) => m.id === "gemma-4-31B-it")?.sees).toBe("yes");
+    expect(models.find((m) => m.id === "gpt-oss-120b")?.sees).toBe("no");
     await srv.close();
   });
 });
@@ -588,5 +604,254 @@ describe("commands", () => {
     await expect(call("provider_status", { provider: "openai" })).rejects.toThrow("Only a server on this computer or your own can be checked.");
     const fallback = await call<{ id: string }[]>("models_list", {});
     expect(fallback.map((m) => m.id)).toContain("claude-opus-5-5");
+  });
+});
+
+class FakeLoginHost implements Host {
+  readonly available = true;
+  ops: HostOp[] = [];
+  localStorage = new Map<string, string | null>();
+  jar: HostCookie[] = [];
+  listeners = new Set<(e: HostEventBody) => void>();
+  open = new Set<number>();
+  next = 1;
+
+  call<T>(op: HostOp): Promise<T> {
+    this.ops.push(op);
+    switch (op.op) {
+      case "windowOpen": {
+        const id = this.next++;
+        this.open.add(id);
+        return Promise.resolve(id as T);
+      }
+      case "windowLocalStorage":
+        if (!this.open.has(op.window)) return Promise.reject(new Error("That sign-in window is closed."));
+        return Promise.resolve((this.localStorage.get(`${op.origin}\0${op.key}`) ?? null) as T);
+      case "windowCookies":
+        if (!this.open.has(op.window)) return Promise.reject(new Error("That sign-in window is closed."));
+        return Promise.resolve(this.jar.map((c) => ({ ...c })) as T);
+      case "windowAutofill":
+        return Promise.resolve({ filled: true, submitted: Boolean(op.submit) } as T);
+      case "windowClose":
+        if (this.open.delete(op.window)) this.emit({ kind: "windowClosed", window: op.window });
+        return Promise.resolve(null as T);
+      default:
+        return Promise.resolve(null as T);
+    }
+  }
+
+  on(listener: (e: HostEventBody) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  emit(e: HostEventBody): void {
+    for (const l of [...this.listeners]) l(e);
+  }
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitForWindow(h: FakeLoginHost): Promise<number> {
+  for (let i = 0; i < 200; i++) {
+    if (h.ops.some((o) => o.op === "windowOpen")) return h.next - 1;
+    await pause(5);
+  }
+  throw new Error("no sign-in window opened");
+}
+
+describe("IU REALLMS sign-in window", () => {
+  const originalHost = host();
+  const prevTest = process.env.PHAETHON_TEST;
+  const prevReallmsBase = process.env.PHAETHON_REALLMS_BASE_URL;
+
+  afterEach(() => {
+    setHost(originalHost);
+    setReallmsLoginTimingForTests(1500, 30 * 60 * 1000);
+    if (prevTest === undefined) delete process.env.PHAETHON_TEST;
+    else process.env.PHAETHON_TEST = prevTest;
+    if (prevReallmsBase === undefined) delete process.env.PHAETHON_REALLMS_BASE_URL;
+    else process.env.PHAETHON_REALLMS_BASE_URL = prevReallmsBase;
+  });
+
+  it("captures a JWT from localStorage, verifies /auths/, saves to keychain, auto-picks the top model, and closes the window", async () => {
+    const exp = inDays(6);
+    const token = jwt(exp);
+    const srv = await fakeServer([
+      (s) =>
+        s.url === "/api/v1/auths/" && s.headers.authorization === `Bearer ${token}`
+          ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "u" }) }
+          : { status: 401, body: "{}" },
+      (s) =>
+        s.url === "/api/v1/models" && s.headers.authorization === `Bearer ${token}`
+          ? {
+              status: 200,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                data: [
+                  { id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
+                  { id: "gpt-oss-120b", name: "GPT OSS 120B" },
+                ],
+              }),
+            }
+          : { status: 401, body: "{}" },
+    ]);
+    process.env.PHAETHON_TEST = "1";
+    process.env.PHAETHON_REALLMS_BASE_URL = `${srv.url}/api/v1`;
+    const h = new FakeLoginHost();
+    setHost(h);
+    setReallmsLoginTimingForTests(20, 60_000);
+
+    try {
+      updateSettings({ school: null, providerModels: {} });
+      const done = call<{ keyExpiresAt: number | null; defaultModel: string | null }>("reallms_sign_in", {});
+      const id = await waitForWindow(h);
+      expect(h.ops[0]).toMatchObject({
+        op: "windowOpen",
+        url: `${srv.url}/`,
+        title: "Sign in to IU REALLMS",
+        width: 960,
+        height: 780,
+        show: true,
+      });
+      h.localStorage.set(`${srv.url}\0token`, token);
+      h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
+
+      const result = await done;
+      expect(result).toEqual({ keyExpiresAt: exp * 1000, defaultModel: "glm-5.3-flash" });
+      expect(keychainGet(providerAccount("reallms"))).toBe(token);
+      expect(readSettings().school).toBe("iu");
+      expect((readSettings().providerModels as Record<string, string>).reallms).toBe("glm-5.3-flash");
+      expect(srv.seen.map((s) => s.url)).toEqual(["/api/v1/auths/", "/api/v1/models"]);
+      expect(h.ops.some((o) => o.op === "windowClose" && o.window === id)).toBe(true);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("falls back to the token cookie when localStorage is empty", async () => {
+    const exp = inDays(5);
+    const token = jwt(exp);
+    const srv = await fakeServer([
+      { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "u" }) },
+    ]);
+    process.env.PHAETHON_TEST = "1";
+    process.env.PHAETHON_REALLMS_BASE_URL = `${srv.url}/api/v1`;
+    const h = new FakeLoginHost();
+    setHost(h);
+    setReallmsLoginTimingForTests(20, 60_000);
+
+    try {
+      const done = signInReallms();
+      const id = await waitForWindow(h);
+      h.jar = [{ name: "token", value: token, domain: "127.0.0.1", path: "/", secure: false, httpOnly: true }];
+      h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
+
+      const result = await done;
+      expect(result).toEqual({ keyExpiresAt: exp * 1000 });
+      expect(keychainGet(providerAccount("reallms"))).toBe(token);
+      expect(h.ops.some((o) => o.op === "windowClose" && o.window === id)).toBe(true);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("ignores expired and rejected JWTs without hammering /auths/ until a valid one appears", async () => {
+    const expired = jwt(inDays(-1));
+    const rejected = jwt(inDays(4));
+    const exp = inDays(6);
+    const valid = jwt(exp);
+    const srv = await fakeServer([
+      (s) =>
+        s.headers.authorization === `Bearer ${valid}`
+          ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "u" }) }
+          : { status: 401, body: "{}" },
+      (s) =>
+        s.headers.authorization === `Bearer ${valid}`
+          ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "u" }) }
+          : { status: 401, body: "{}" },
+    ]);
+    process.env.PHAETHON_TEST = "1";
+    process.env.PHAETHON_REALLMS_BASE_URL = `${srv.url}/api/v1`;
+    const h = new FakeLoginHost();
+    setHost(h);
+    setReallmsLoginTimingForTests(20, 60_000);
+
+    try {
+      const done = signInReallms();
+      const id = await waitForWindow(h);
+      // Expired token: skipped before calling /auths/.
+      h.localStorage.set(`${srv.url}\0token`, expired);
+      h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
+      await pause(60);
+      expect(srv.seen).toHaveLength(0);
+
+      // Rejected token: checked once, then not re-sent on subsequent polls.
+      h.localStorage.set(`${srv.url}\0token`, rejected);
+      await pause(90);
+      expect(srv.seen).toHaveLength(1);
+      expect(srv.seen[0].headers.authorization).toBe(`Bearer ${rejected}`);
+
+      // Valid token arrives: checked once and accepted.
+      h.localStorage.set(`${srv.url}\0token`, valid);
+      const result = await done;
+      expect(result).toEqual({ keyExpiresAt: exp * 1000 });
+      expect(srv.seen).toHaveLength(2);
+      expect(keychainGet(providerAccount("reallms"))).toBe(valid);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("autofills saved IU credentials once when redirected to idp.login.iu.edu", async () => {
+    const exp = inDays(6);
+    const token = jwt(exp);
+    saveIuCredentials({ username: "jstudent", password: "secret-password", autoFill: true });
+    const srv = await fakeServer([
+      { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "u" }) },
+    ]);
+    process.env.PHAETHON_TEST = "1";
+    process.env.PHAETHON_REALLMS_BASE_URL = `${srv.url}/api/v1`;
+    const h = new FakeLoginHost();
+    setHost(h);
+    setReallmsLoginTimingForTests(20, 60_000);
+
+    try {
+      const done = signInReallms();
+      const id = await waitForWindow(h);
+      h.emit({ kind: "windowNavigated", window: id, url: "https://idp.login.iu.edu/idp/profile/SAML2/Redirect/SSO" });
+      await pause(70);
+      // Navigate back to idp.login.iu.edu again: must not autofill a second time.
+      h.emit({ kind: "windowNavigated", window: id, url: "https://idp.login.iu.edu/idp/profile/SAML2/Redirect/SSO?retry=1" });
+      await pause(70);
+
+      const autofills = h.ops.filter((o) => o.op === "windowAutofill");
+      expect(autofills).toHaveLength(1);
+      expect(autofills[0]).toMatchObject({
+        op: "windowAutofill",
+        window: id,
+        username: "jstudent",
+        password: "secret-password",
+        submit: true,
+      });
+
+      h.localStorage.set(`${srv.url}\0token`, token);
+      h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
+      expect(await done).toEqual({ keyExpiresAt: exp * 1000 });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("throws cancelled when the sign-in window is closed", async () => {
+    const h = new FakeLoginHost();
+    setHost(h);
+    setReallmsLoginTimingForTests(20, 60_000);
+
+    const done = signInReallms();
+    const id = await waitForWindow(h);
+    h.open.delete(id);
+    h.emit({ kind: "windowClosed", window: id });
+    await expect(done).rejects.toThrow("cancelled");
   });
 });

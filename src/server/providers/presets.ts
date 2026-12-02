@@ -217,7 +217,7 @@ export function jwtExpiry(token: string): number | undefined {
   }
 }
 
-export const REALLMS_EXPIRED = "Your REALLMS token has expired (they last 7 days). Sign in again at reallms.rescloud.iu.edu and paste the new token in Settings › AI & Models.";
+export const REALLMS_EXPIRED = "Your IU REALLMS sign-in has expired (sessions last 7 days). Sign in again in Settings › AI & Models › IU REALLMS.";
 
 /** Checked before a key is saved or sent; undefined when it's fine. */
 export function keyProblem(pre: Preset, base: string, key: string, now = Date.now()): string | undefined {
@@ -271,7 +271,11 @@ export function keyFor(pre: Preset, base: string, read: (id: string) => string |
   let key = saved ?? undefined;
   if (key !== undefined && pre.id === "custom") key = unbindCustomKey(key, base);
   if (key === undefined) {
-    if (pre.key === "required") throw new Refusal(`Add your ${pre.name} API key in Settings to start.`);
+    if (pre.key === "required") {
+      throw new Refusal(
+        pre.id === "reallms" ? "Sign in to IU REALLMS in Settings › AI & Models to start." : `Add your ${pre.name} API key in Settings to start.`,
+      );
+    }
     return undefined;
   }
   if (pre.id === "custom" && !base.startsWith("https://") && !isLoopback(base)) {
