@@ -210,7 +210,7 @@ export async function agentSend(args: SendArgs, signal?: AbortSignal): Promise<v
   }
   telemetry.capture("usage", "action_completed", { action: "chat_sent" });
   const settings = readSettings();
-  const autoFallback = settings.autoFallback !== false && continueFrom === undefined;
+  const autoFallback = settings.autoFallback && continueFrom === undefined;
   const school = settings.school;
   let snapshot: Message[] | null = null;
   if (autoFallback) {

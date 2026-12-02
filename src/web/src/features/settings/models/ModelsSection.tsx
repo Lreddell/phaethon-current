@@ -1,5 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNav } from "@/app/store";
 import { FieldError, cleanMessage } from "@/components/errors";
 import { Icon } from "@/components/icon";
@@ -7,7 +6,6 @@ import { icons } from "@/components/icons";
 import { ProviderIcon } from "@/components/provider-icon";
 import { SkeletonCard } from "@/components/skeletons";
 import { toast } from "@/components/toast";
-import { Truncate } from "@/components/truncate";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
@@ -16,7 +14,7 @@ import type { LmsConnection } from "@/features/courses/lib/types";
 import { invalidate } from "@/lib/query";
 import { isIuProfile } from "@/lib/school";
 import { cn } from "@/lib/utils";
-import { ConfirmDialog, CopyButton, Loader, Row, RowDetail, SettingsGroup, Status, SwitchRow, useLoad } from "../ui";
+import { ConfirmDialog, CopyButton, Loader, Row, SettingsGroup, SwitchRow, useLoad } from "../ui";
 import { AddAccount, InstanceRow } from "../agents/accounts";
 import { CLI_IDS, CLI_INFO, type CliId, type CliStatus, type InstanceView, cancelInstanceSignIn, cliStatuses, listInstances, signInInstance } from "../agents/api";
 import { canInstall, useCliInstall } from "../agents/install";
@@ -37,6 +35,7 @@ import {
 import { isAdded, providerModel, providerNeed, readableModel } from "../providers/logic";
 import { KeyRow, ModelRow, ReallmsRow, type Server, ServerRow, UrlRow } from "../providers/rows";
 import { MODELS_COPY as C } from "./copy";
+import { ServiceHeader, ServicePanel as Panel, type ServiceStatus } from "../ServiceDisclosure";
 
 /**
  * Settings › AI & Models: every service Phaethon can answer with, on one
@@ -62,7 +61,6 @@ const BRANDS: readonly BrandDef[] = [
 const BRAND_PROVIDERS = new Set<ProviderId>(BRANDS.map((b) => b.providerId));
 
 type ModelsData = { settings: Settings; clis: CliStatus[]; instances: InstanceView[]; connections: LmsConnection[] };
-type Tone = "ready" | "warning" | "neutral" | "error" | "busy";
 
 function notifySettingsChanged(what: SettingsChangedDetail["what"] = "backend") {
   window.dispatchEvent(new CustomEvent<SettingsChangedDetail>(SETTINGS_CHANGED_EVENT, { detail: { what } }));
@@ -86,88 +84,6 @@ function brandState(brand: BrandDef, data: ModelsData) {
   const subReady = cliInstalled && (cur?.loggedIn === true || mine.some((i) => i.installed && i.loggedIn === true) || cliStatus?.loggedIn === true);
   const apiReady = !!provider && (provider.ready || (isAdded(provider) && !providerNeed(provider, settings)));
   return { provider, cliStatus, mine, cur, cliInstalled, subReady, apiReady };
-}
-
-/** One service's line: glyph, name (and a tagline until it's set up), what it's using, its state, and a chevron. */
-function ServiceHeader({
-  icon,
-  name,
-  tagline,
-  secondary,
-  status,
-  setUp,
-  open,
-  panelId,
-  onToggle,
-  extra,
-}: {
-  icon: string;
-  name: string;
-  tagline?: ReactNode;
-  secondary?: string | null;
-  status: { tone: Tone; text: string } | null;
-  setUp: boolean;
-  open: boolean;
-  panelId: string;
-  onToggle: () => void;
-  extra?: ReactNode;
-}) {
-  // The tagline sells a service that isn't set up yet; once it is, the row says what it's using instead.
-  const showTagline = !!tagline && !open && !setUp;
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-controls={panelId}
-      onClick={onToggle}
-      className={cn(
-        "flex w-full min-w-0 items-center gap-3 px-3 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        showTagline ? "min-h-12 py-2" : "h-10",
-      )}
-    >
-      <ProviderIcon id={icon} className="size-4 shrink-0" />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{name}</span>
-        {showTagline ? <span className="truncate text-muted-foreground text-xs">{tagline}</span> : null}
-      </span>
-      {extra}
-      {secondary && !open ? <span className="hidden max-w-48 truncate text-muted-foreground text-xs sm:block">{secondary}</span> : null}
-      {setUp || open ? (
-        status ? (
-          <Status tone={status.tone} className="max-w-56 shrink-0">
-            <Truncate className="min-w-0">{status.text}</Truncate>
-          </Status>
-        ) : null
-      ) : (
-        <span aria-hidden className="shrink-0 rounded-full border px-2 py-0.5 font-medium text-foreground text-xs">
-          {C.status.setUp}
-        </span>
-      )}
-      {!setUp && !open ? <span className="sr-only">, {C.status.notSetUp}</span> : null}
-      <Icon icon={icons.chevronDown} className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-200", !open && "-rotate-90")} />
-    </button>
-  );
-}
-
-/** The opening and closing of a row's panel; instant when the person prefers less motion. */
-function Panel({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
-  const reduce = useReducedMotion();
-  return (
-    <AnimatePresence initial={false}>
-      {open ? (
-        <motion.div
-          id={id}
-          initial={reduce ? false : { height: 0, opacity: 0 }}
-          animate={{ height: "auto", opacity: 1 }}
-          exit={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }}
-          transition={{ duration: reduce ? 0 : 0.18 }}
-          className="overflow-hidden"
-        >
-          <RowDetail>{children}</RowDetail>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>
-  );
 }
 
 /** Remove a key-based service: its key, model and address go back to the defaults. */
@@ -330,7 +246,7 @@ function BrandRow({
   const removal = useRemove(provider, onProviderChanged);
   const panelId = `service-panel-${brand.id}`;
 
-  const status: { tone: Tone; text: string } | null =
+  const status: ServiceStatus | null =
     subReady && apiReady
       ? { tone: "ready", text: C.status.readyBoth }
       : subReady
@@ -346,7 +262,7 @@ function BrandRow({
   return (
     <div ref={rowRef} data-brand={brand.id} data-agent={brand.cliId} data-provider={brand.providerId}>
       <ServiceHeader
-        icon={brand.id}
+        icon={<ProviderIcon id={brand.id} className="size-4" />}
         name={brand.name}
         tagline={C.taglines[brand.id]}
         secondary={secondary}
@@ -426,7 +342,7 @@ function ServiceRow({ p, settings, open, onToggle, onChanged, rowRef }: { p: Pro
   const removal = useRemove(p, onChanged);
   const panelId = `service-panel-${p.id}`;
 
-  const status: { tone: Tone; text: string } = !added
+  const status: ServiceStatus = !added
     ? { tone: "neutral", text: C.status.notSetUp }
     : p.local && server === "checking"
       ? { tone: "busy", text: C.status.checking }
@@ -453,7 +369,7 @@ function ServiceRow({ p, settings, open, onToggle, onChanged, rowRef }: { p: Pro
   return (
     <div ref={rowRef} data-provider={p.id}>
       <ServiceHeader
-        icon={p.id}
+        icon={<ProviderIcon id={p.id} className="size-4" />}
         name={p.name}
         tagline={tagline}
         secondary={added && model ? readableModel(model) : null}
@@ -701,7 +617,7 @@ export function ModelsSection() {
               <SwitchRow
                 label={C.fallback.label}
                 description={C.fallback.description}
-                checked={settings.autoFallback ?? true}
+                checked={settings.autoFallback ?? false}
                 pending={fallbackBusy}
                 onCheckedChange={(checked) => void toggleFallback(data, checked)}
               />

@@ -1,11 +1,16 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SHORTCUT_INPUT_LIMIT } from "../../shared/workflows.ts";
 import { readJson, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
 import { Refusal } from "../rpc/registry.ts";
 import { isTest } from "../env.ts";
+import { host } from "../host.ts";
+import { authorizeIntegration } from "../integrations/policy.ts";
+import { trackWorkflow, workflowActive } from "../integrations/workflow-runs.ts";
 
 /**
  * Shortcuts as a connector: anything the person has built in the Shortcuts
@@ -17,6 +22,7 @@ import { isTest } from "../env.ts";
 
 export const SHORTCUTS_BIN = "/usr/bin/shortcuts";
 const MAX_OUTPUT = 20_000;
+const validName = (name: string) => name.length > 0 && name.length <= 200 && !/^-|[\x00-\x1f\x7f]/.test(name);
 
 export type ShortcutsSettings = { allowed: Record<string, string[]> };
 
@@ -44,7 +50,7 @@ export function setAllowedShortcuts(space: string, names: string[]): ShortcutsSe
 }
 
 export function allowedShortcuts(space: string): string[] {
-  return readShortcutsSettings().allowed[space] ?? [];
+  return shortcutsAvailable() ? (readShortcutsSettings().allowed[space] ?? []).filter(validName) : [];
 }
 
 const MAX_STREAM = 1024 * 1024;
@@ -96,34 +102,65 @@ const fake: Runner = async (args) => {
 
 let runner: Runner | undefined;
 const current = (): Runner => runner ?? (isTest() ? fake : run);
+export function shortcutsAvailable(): boolean {
+  return Boolean(runner) || isTest() || (process.platform === "darwin" && fs.existsSync(SHORTCUTS_BIN));
+}
 export function setShortcutsRunner(r: Runner | undefined): void {
   runner = r;
 }
 
-export async function listShortcuts(): Promise<string[]> {
-  const r = await current()(["list"], 20_000);
-  if (r.code !== 0) throw new Refusal(`Shortcuts couldn’t list your shortcuts: ${r.err.trim() || `exit ${r.code}`}`);
-  return r.out.split("\n").map((s) => s.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+export async function listShortcuts(signal?: AbortSignal): Promise<string[]> {
+  const r = await current()(["list"], 20_000, signal);
+  if (r.code !== 0) throw new Refusal("Phaethon couldn’t list shortcuts. Check the Shortcuts app and its permissions.");
+  return r.out.split("\n").map((s) => s.trim()).filter(validName).sort((a, b) => a.localeCompare(b));
 }
 
-export async function runShortcut(space: string, name: string, input: string, signal?: AbortSignal): Promise<string> {
-  if (!allowedShortcuts(space).includes(name)) throw new Refusal(`“${name}” isn’t a shortcut this space may run. The user can allow it in Settings › Mail & connectors.`);
+export async function runShortcut(space: string, name: string, input: string, signal = new AbortController().signal): Promise<string> {
+  if (!allowedShortcuts(space).includes(name)) throw new Refusal(`“${name}” isn’t a shortcut this space may run. The user can allow it in Settings › Automations.`);
+  if (input.length > SHORTCUT_INPUT_LIMIT || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(input))
+    throw new Refusal(`Use up to ${SHORTCUT_INPUT_LIMIT} characters of plain text so the entire shortcut input can be reviewed.`);
+  const id = `shortcut:${createHash("sha256").update(name).digest("hex")}`;
+  if (workflowActive(id)) throw new Refusal("This shortcut is already running.");
+  const names = await listShortcuts(signal);
+  if (names.filter((item) => item === name).length !== 1) throw new Refusal("Choose a shortcut with a unique name in the Shortcuts app.");
+  if (!host().available) throw new Refusal("Review shortcuts in the Phaethon desktop app.");
+  signal.throwIfAborted();
+  const confirmed = await host().call<boolean>({ op: "confirmShortcut", name, space, input });
+  signal.throwIfAborted();
+  if (confirmed !== true) throw new Refusal("The user declined this shortcut.");
+  if (!allowedShortcuts(space).includes(name)) throw new Refusal("The Space’s approval for this shortcut was removed.");
+  authorizeIntegration("execute", "user", true);
+  const result = await trackWorkflow({ id, name, provider: "apple-shortcuts", space }, signal, async (attempt) => ({
+    output: await performShortcut(name, input, attempt),
+  }), (error) => error instanceof Refusal ? error.message : "The shortcut did not finish. Check it in the Shortcuts app.");
+  if (result.error) throw new Refusal(result.error);
+  return result.output || "(The shortcut ran and returned nothing.)";
+}
+
+async function performShortcut(name: string, input: string, signal: AbortSignal): Promise<string> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-shortcut-"));
   try {
     const inFile = path.join(dir, "input.txt");
     const outFile = path.join(dir, "output.txt");
-    fs.writeFileSync(inFile, input ?? "");
-    if (signal?.aborted) throw new Error("cancelled");
+    fs.writeFileSync(inFile, input, { mode: 0o600 });
+    signal.throwIfAborted();
     const r = await current()(["run", name, "--input-path", inFile, "--output-path", outFile, "--output-type", "public.plain-text"], 120_000, signal);
-    if (r.code !== 0) throw new Refusal(`The shortcut “${name}” failed: ${r.err.trim().slice(0, 400) || `exit ${r.code}`}`);
+    if (r.code !== 0) throw new Refusal(`The shortcut “${name}” failed. Open Shortcuts to check its result.`);
     let out = "";
     try {
-      out = fs.readFileSync(outFile, "utf8");
+      const fd = fs.openSync(outFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fs.fstatSync(fd);
+        if (stat.isFile()) {
+          const bytes = Buffer.alloc(Math.min(stat.size, 4 * (MAX_OUTPUT + 1)));
+          out = bytes.subarray(0, fs.readSync(fd, bytes)).toString("utf8");
+        }
+      } finally { fs.closeSync(fd); }
     } catch {
       out = r.out;
     }
     out = out.trim();
-    return out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}\n[… output cut]` : out || "(The shortcut ran and returned nothing.)";
+    return out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT - 16)}\n[… output cut]` : out;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

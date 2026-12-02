@@ -1,0 +1,29 @@
+[
+  {
+    "package": "@iconify-json/logos@1.2.21",
+    "license": "CC0-1.0",
+    "icons": {
+      "atlassian": "atlassian",
+      "eventbrite": "eventbrite-icon",
+      "figma": "figma",
+      "github": "github-icon",
+      "google-calendar": "google-calendar",
+      "google-drive": "google-drive",
+      "microsoft-teams": "microsoft-teams",
+      "notion": "notion",
+      "slack": "slack-icon",
+      "zoom": "zoom-icon"
+    }
+  },
+  {
+    "package": "@iconify-json/thesvg-color@1.2.33",
+    "license": "MIT",
+    "icons": {
+      "canva": "canva",
+      "google-docs": "google-docs",
+      "google-sheets": "google-sheets",
+      "google-slides": "google-slides",
+      "microsoft-365": "microsoft-office"
+    }
+  }
+]

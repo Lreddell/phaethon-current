@@ -3,15 +3,18 @@ import path from "node:path";
 import { homeDir } from "../env.ts";
 import { onStart } from "../lifecycle.ts";
 import { log } from "../log.ts";
-import { cancel, whileIdle } from "../core/runs.ts";
+import { cancel, isSpaceBusy, whileIdle } from "../core/runs.ts";
 import { isValidSpaceId, spaceDir, spacesRoot } from "../core/vault.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
+import { Channel } from "../rpc/channel.ts";
 import { readSettings } from "../settings/settings.ts";
 import { telemetry } from "../telemetry/client.ts";
 import { CLI, CLI_IDS, cliName, cliOfBackend, isCliId, loginCommand, type CliId } from "./cli.ts";
 import { claudeHome, importConversations, importOnce, offered } from "./import.ts";
 import * as instances from "./instances.ts";
 import { listModels } from "./models.ts";
+import { isConnectorId, providerConnectorAccess, setProviderConnectorAccess } from "./provider-connector-access.ts";
+import { loadProviderCatalog } from "./provider-connector-protocol.ts";
 import { commonBinDirs, findBinary, findOnPath, isExecutable } from "./process.ts";
 import { installCli, installRunKey } from "./install.ts";
 import { claudeSignIn, instanceRunKey, runKey, signIn, signInEmail } from "./signin.ts";
@@ -66,6 +69,34 @@ commands({
   claude_cli_status: () => statusOf(findBinary("claude")),
 
   agent_clis_status: () => clisInfo(),
+
+  provider_connectors_list: async ({ provider, lifetime }: { provider: unknown; lifetime?: Channel }, { signal }) => {
+    if (provider !== "codex" && provider !== "claude") throw new Refusal("Unknown connector provider.");
+    try {
+      if (!(lifetime instanceof Channel)) return await loadProviderCatalog(provider, signal);
+      const cancel = new AbortController();
+      lifetime.onClose(() => cancel.abort());
+      return await loadProviderCatalog(provider, AbortSignal.any([signal, cancel.signal]));
+    } catch (e) {
+      throw new Refusal(e instanceof Error ? e.message : "Couldn’t load connectors.");
+    }
+  },
+
+  provider_connectors_access: ({ space, provider, connection }: { space: string; provider: unknown; connection?: string }) => {
+    if (provider !== "codex" && provider !== "claude") throw new Refusal("Unknown connector provider.");
+    spaceDir(space);
+    const selected = instances.selected(provider).id;
+    if (connection && connection !== selected) throw new Refusal("The coding agent connection changed. Refresh connected apps.");
+    return providerConnectorAccess(space, provider, selected);
+  },
+
+  provider_connectors_set: ({ space, provider, connection, id, enabled }: { space: string; provider: unknown; connection: unknown; id: unknown; enabled: unknown }) => {
+    if ((provider !== "codex" && provider !== "claude") || !isConnectorId(id) || typeof enabled !== "boolean") throw new Refusal("Invalid connector selection.");
+    if (isSpaceBusy(space)) throw new Refusal("Stop the replies in this space before changing connector access.");
+    const selected = instances.selected(provider).id;
+    if (connection !== selected) throw new Refusal("The coding agent connection changed. Refresh connected apps.");
+    return setProviderConnectorAccess(space, provider, selected, id, enabled);
+  },
 
   agent_cli_sign_in: async ({ cli }: { cli: unknown }) => {
     if (cli !== "codex" && cli !== "gemini") throw new Refusal("Phaethon signs in only to Codex and Gemini CLI.");

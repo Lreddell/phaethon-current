@@ -1,4 +1,4 @@
-import { commands, messageOf, Refusal } from "../rpc/registry.ts";
+import { commands, Refusal } from "../rpc/registry.ts";
 import { isValidSpaceId } from "../core/vault.ts";
 import { onStart, onStop } from "../lifecycle.ts";
 import { log } from "../log.ts";
@@ -9,29 +9,49 @@ import { describePerson, findByEmail } from "../people/people.ts";
 import { profilesForPrompt } from "../memory/profile.ts";
 import { describeItem, itemsFor } from "../memory/items.ts";
 import { selectRelevant } from "../memory/relevance.ts";
-import { allowedShortcuts, listShortcuts, readShortcutsSettings, setAllowedShortcuts } from "../shortcuts/shortcuts.ts";
 import { SEND_DELAYS, connector, offeredApps, readMailSettings, refreshAccounts, updateMailSettings, type MailSettings } from "./access.ts";
 import { MANUAL_DELAY_SECONDS, discardDraft, disarmAll, listDrafts, openDraft, readDraft, recoverOutbox, sendDraft, setReview, stopSend, updateDraft, type Draft, type DraftFields } from "./outbox.ts";
 import type { MailApp } from "./types.ts";
 import { accountsFor } from "./access.ts";
 import { draftForBlock } from "./block.ts";
 import { appIcon } from "./app-icons.ts";
+import { cancelGraphSignIn, connectGraph, disconnectGraph, graphAccounts } from "./graph-auth.ts";
+import { gmailAuth } from "./google-auth.ts";
+import { standardsAuth, standardsPromptAvailable } from "./standards-auth.ts";
+import { standardsMailAccounts } from "./standards.ts";
+import { shortcutsAvailable } from "../shortcuts/shortcuts.ts";
+import { host } from "../host.ts";
+import { IntegrationFailure, type Health } from "../integrations/registry.ts";
+import { authorizeIntegration } from "../integrations/policy.ts";
 
 /** Settings › Mail & connectors, and the draft card's buttons. */
 
 async function appsView() {
   const s = readMailSettings();
-  const out = [];
-  for (const app of offeredApps()) {
-    let available = { ok: false, reason: "Unknown" } as { ok: boolean; reason?: string };
+  const apps = offeredApps().filter((app) => {
+    if (app === "apple-mail" || app === "outlook") return process.platform === "darwin";
+    if (app === "outlook-win") return process.platform === "win32";
+    return true;
+  });
+  return Promise.all(apps.map(async (app) => {
+    const provider = connector(app);
+    let health: Health;
     try {
-      available = await connector(app).available();
+      if (app === "graph" && !s.connectors.graph) health = { state: "not-connected", reason: "Connect an Outlook or Microsoft 365 account through Microsoft Graph." };
+      else if (provider.health) health = await provider.health();
+      else {
+        const available = await provider.available();
+        health = available.ok
+          ? { state: s.connectors[app] && s.known.some((a) => a.app === app) ? "ready" : "setup" }
+          : { state: process.platform === "darwin" ? "not-installed" : "unsupported", reason: available.reason };
+      }
     } catch (e) {
-      available = { ok: false, reason: messageOf(e) };
+      health = e instanceof IntegrationFailure ? { state: e.state, reason: e.message } : { state: "offline", reason: "Couldn’t check this mail provider." };
     }
-    out.push({ app, label: connector(app).label, enabled: s.connectors[app] === true, ...available });
-  }
-  return out;
+    return { app, label: provider.label, enabled: s.connectors[app] === true, state: health.state,
+      ok: health.state === "ready" || (health.state === "setup" && app !== "outlook-win"), reason: health.reason,
+      data: app === "graph" || app === "google-mail" || app === "imap-smtp" ? "cloud" : "local" };
+  }));
 }
 
 function spaceIds(): string[] {
@@ -83,8 +103,77 @@ const space_ = (s: unknown) => {
   return s;
 };
 
+function syncStandardsMail(disconnected?: string) {
+  const accounts = standardsMailAccounts();
+  updateMailSettings((s) => {
+    if (disconnected) delete s.access[disconnected];
+    s.connectors["imap-smtp"] = accounts.length > 0;
+    s.known = [...s.known.filter((a) => a.app !== "imap-smtp"), ...accounts];
+  });
+}
+
 commands({
-  mail_settings_get: async () => ({ settings: readMailSettings(), apps: await appsView(), delays: SEND_DELAYS, spaces: spaceIds() }),
+  mail_settings_get: async () => ({ settings: readMailSettings(), apps: await appsView(), delays: SEND_DELAYS, spaces: spaceIds(), shortcuts: shortcutsAvailable() }),
+
+  mail_graph_status: () => ({ desktop: host().available, accounts: graphAccounts() }),
+  mail_graph_connect: async (input: { clientId?: unknown; key?: unknown; scope?: unknown }, ctx) => {
+    if (!offeredApps().includes("graph")) throw new Refusal("Microsoft Graph isn’t available in this session.");
+    const account = await connectGraph(input ?? {}, ctx.signal);
+    const accounts = await connector("graph").accounts();
+    updateMailSettings((s) => {
+      s.connectors.graph = true;
+      s.known = [...s.known.filter((a) => a.app !== "graph"), ...accounts];
+    });
+    return account;
+  },
+  mail_graph_cancel: () => { cancelGraphSignIn(); },
+  mail_graph_disconnect: async ({ key }: { key: string }) => {
+    await disconnectGraph(key);
+    updateMailSettings((s) => {
+      delete s.access[key];
+      s.known = s.known.filter((a) => a.key !== key);
+      if (!s.known.some((a) => a.app === "graph")) s.connectors.graph = false;
+    });
+  },
+
+  mail_gmail_status: () => ({ desktop: host().available, accounts: gmailAuth.accounts() }),
+  mail_gmail_connect: async (input: { key?: unknown; scope?: unknown; replaceClient?: unknown }, ctx) => {
+    if (!offeredApps().includes("google-mail")) throw new Refusal("Gmail isn’t available in this session.");
+    const account = await gmailAuth.connect({ key: input.key, scope: input.scope, replaceClient: input.replaceClient }, ctx.signal);
+    const accounts = await connector("google-mail").accounts();
+    updateMailSettings((s) => {
+      s.connectors["google-mail"] = true;
+      s.known = [...s.known.filter((a) => a.app !== "google-mail"), ...accounts];
+    });
+    return account;
+  },
+  mail_gmail_cancel: () => gmailAuth.cancel(),
+  mail_gmail_disconnect: async ({ key }: { key: string }) => {
+    await gmailAuth.disconnect(key);
+    updateMailSettings((s) => {
+      delete s.access[key];
+      s.known = s.known.filter((a) => a.key !== key);
+      if (!s.known.some((a) => a.app === "google-mail")) s.connectors["google-mail"] = false;
+    });
+  },
+
+  mail_standards_status: async () => ({ desktop: await standardsPromptAvailable(), accounts: standardsAuth.accounts() }),
+  mail_standards_connect: async (input: { key?: unknown; email?: unknown; server?: unknown; smtp?: unknown; port?: unknown }, ctx) => {
+    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    const account = await standardsAuth.connect(input ?? {}, ctx.signal);
+    syncStandardsMail();
+    return account;
+  },
+  mail_standards_disable_smtp: ({ key }: { key: string }) => {
+    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    standardsAuth.disableSmtp(key);
+    syncStandardsMail();
+  },
+  mail_standards_disconnect: ({ key }: { key: string }) => {
+    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    standardsAuth.disconnect(key);
+    syncStandardsMail(key);
+  },
 
   mail_settings_set: ({ patch }: { patch: Partial<Pick<MailSettings, "allowSend" | "sendDelaySeconds" | "indexForPeople" | "addPeopleFromMail">> }) =>
     updateMailSettings((s) => {
@@ -135,10 +224,13 @@ commands({
   mail_draft_get: ({ space, id }: { space: string; id: string }) => readDraft(space_(space), id),
   mail_draft_update: ({ space, id, patch }: { space: string; id: string; patch: Partial<DraftFields> }) => updateDraft(space_(space), id, patch ?? {}),
   /** `now` sends at once; otherwise a short undo window. */
-  mail_draft_send: ({ space, id, now }: { space: string; id: string; now?: boolean }) => {
-    const res = sendDraft(space_(space), id, now ? 0 : MANUAL_DELAY_SECONDS);
+  mail_draft_send: ({ space, id, now, revision }: { space: string; id: string; now?: boolean; revision?: number }) => {
+    const scoped = space_(space);
+    const draft = readDraft(scoped, id);
+    if (!Number.isSafeInteger(revision)) throw new Refusal("Review the current draft before sending.");
+    const result = sendDraft(scoped, id, now ? 0 : draft.intent === "send" ? readMailSettings().sendDelaySeconds : MANUAL_DELAY_SECONDS, revision);
     telemetry.capture("usage", "action_completed", { action: "mail_sent" });
-    return res;
+    return result;
   },
   mail_draft_stop: ({ space, id }: { space: string; id: string }) => stopSend(space_(space), id),
   mail_draft_discard: ({ space, id }: { space: string; id: string }) => discardDraft(space_(space), id),
@@ -176,18 +268,6 @@ commands({
     return updateDraft(space, id, { body });
   },
 
-  shortcuts_get: async ({ space }: { space?: string }) => {
-    let names: string[] = [];
-    let error: string | undefined;
-    try {
-      names = await listShortcuts();
-    } catch (e) {
-      error = messageOf(e);
-    }
-    return { names, error, allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed };
-  },
-
-  shortcuts_allowed_set: ({ space, names }: { space: string; names: string[] }) => setAllowedShortcuts(space_(space), Array.isArray(names) ? names : []),
 });
 
 onStart("recover the outbox", () => {
@@ -196,3 +276,4 @@ onStart("recover the outbox", () => {
 });
 
 onStop("stop pending sends", () => disarmAll());
+onStop("cancel Microsoft sign-in", () => cancelGraphSignIn());

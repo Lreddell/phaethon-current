@@ -1,4 +1,4 @@
-import { useRef, type ReactElement } from "react";
+import { useRef, type ReactElement, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { SpaceAvatar } from "@/components/space-avatar";
@@ -6,7 +6,7 @@ import { Truncate } from "@/components/truncate";
 import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger } from "@/components/ui/combobox";
 import { cn } from "@/lib/utils";
 
-export type PickerItem = { id: string; label: string; hue?: number; title?: string };
+export type PickerItem = { id: string; label: string; hue?: number; title?: string; icon?: ReactNode; detail?: string };
 
 /**
  * A searchable multi-select over spaces (for a course) or courses (for a
@@ -58,8 +58,10 @@ export function AccessPicker({
             const part = !on && some.includes(item.id);
             return (
               <ComboboxItem key={item.id} value={item} selectedFill={false} title={item.title}>
+                {item.icon}
                 {item.hue != null ? <SpaceAvatar hue={item.hue} /> : null}
                 <Truncate className="min-w-0 flex-1">{item.label}</Truncate>
+                {item.detail ? <span className="shrink-0 text-muted-foreground text-xs">{item.detail}</span> : null}
                 {part ? <span className="shrink-0 text-muted-foreground text-xs">Some parts</span> : null}
                 <Icon icon={icons.check} className={cn("size-4 shrink-0 text-foreground", !on && "invisible")} />
               </ComboboxItem>

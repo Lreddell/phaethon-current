@@ -449,6 +449,12 @@ SOFTWARE.
    END OF TERMS AND CONDITIONS
 ```
 
+## Local voice input
+
+The desktop packages include platform-specific whisper.node bindings
+(`@fugood/node-whisper-*`, MIT), which use whisper.cpp (MIT).
+The packages include their license files.
+
 ## Brand marks
 
 `src/web/src/assets/providers/` holds provider and coding-agent marks vendored
@@ -462,4 +468,6 @@ from theSVG (https://github.com/glincker/thesvg, MIT); see the `LICENSES.txt`
 beside them. The Mail, Shortcuts and Outlook app icons are read from the apps
 installed on the person's own Mac at run time and are never bundled. Every mark
 remains the trademark of its owner and is shown only to identify that
-provider, course site, mail account or app.
+provider, course site, mail account or app. The connected app marks under
+`src/web/src/assets/connectors/` are from SVG Logos (CC0 1.0) and theSVG
+(MIT). Their package versions and licenses are listed beside the artwork.
