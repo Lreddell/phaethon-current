@@ -204,8 +204,12 @@ function MailApps({ state }: { state: Loaded<MailView> }) {
   const [advanced, setAdvanced] = useState(false);
   const [current, setCurrent] = useState<DirectApp | null>(null);
   const advancedId = useId();
+  const apps = state.data?.apps ?? [];
+  const note = apps.some((app) => !isDirectApp(app.app) && app.ok) && !apps.some((app) => app.enabled)
+    ? "Turn on a mail app to see its accounts."
+    : "Use a mail account for approved drafts and People.";
   return (
-    <SettingsGroup label="Mail apps" note="Use a mail account for approved drafts and People. For a chat-only connection, use Connected apps."
+    <SettingsGroup label="Mail apps" note={note}
       action={<Button size="xs" variant="ghost" aria-label="Refresh mail apps" onClick={() => void state.reload()}><Icon icon={icons.sync} />Refresh</Button>}>
       <Loader state={state} errorTitle="Couldn’t read the mail settings" skeleton={<SkeletonRows count={2} className="px-3 py-2" />}>
         {(view) => {
