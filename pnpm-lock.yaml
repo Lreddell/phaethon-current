@@ -183,11 +183,11 @@ importers:
         specifier: 1.2.0-rc.3
         version: 1.2.0-rc.3
       '@fugood/node-whisper-linux-arm64':
-        specifier: 1.2.0-rc.3
-        version: 1.2.0-rc.3
+        specifier: 1.1.3
+        version: 1.1.3
       '@fugood/node-whisper-linux-x64':
-        specifier: 1.2.0-rc.3
-        version: 1.2.0-rc.3
+        specifier: 1.1.3
+        version: 1.1.3
       '@fugood/node-whisper-win32-arm64':
         specifier: 1.2.0-rc.3
         version: 1.2.0-rc.3
@@ -779,13 +779,13 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  '@fugood/node-whisper-linux-arm64@1.2.0-rc.3':
-    resolution: {integrity: sha512-mUQo1y7tSoP/tO22FvEJF/vHURnfhV41zw4MORRuYF+KRFWfPRRFRVR3i9KHGLnJlFNyZTqZ1PtyzaSWzf0Kfg==}
+  '@fugood/node-whisper-linux-arm64@1.1.3':
+    resolution: {integrity: sha512-Rxfaa/QMFjCEghaSdimRBURXoJhpfvODwDZHNAaIHkukSwwZcdEhMm4I/L2A6fdrQilvpBBTuJIPZSWNIJ+dbQ==}
     cpu: [arm64]
     os: [linux]
 
-  '@fugood/node-whisper-linux-x64@1.2.0-rc.3':
-    resolution: {integrity: sha512-3p7fQwYgcM3gbAeFPQZW7BB4U2G2mQfL1nrFZ1YnwDiXlc2Re1wUFIaVqEFseKFd0f24xO603NmKStNZlGfQgw==}
+  '@fugood/node-whisper-linux-x64@1.1.3':
+    resolution: {integrity: sha512-hm//o20nioHQ+7s/idIvnYStz+QdN3n9/psbNJdUf7PciV2orpf6OuWwfDBcme22IwgDOSrCYsWDdO0/08pf5w==}
     cpu: [x64]
     os: [linux]
 
@@ -4823,10 +4823,10 @@ snapshots:
   '@fugood/node-whisper-darwin-x64@1.2.0-rc.3':
     optional: true
 
-  '@fugood/node-whisper-linux-arm64@1.2.0-rc.3':
+  '@fugood/node-whisper-linux-arm64@1.1.3':
     optional: true
 
-  '@fugood/node-whisper-linux-x64@1.2.0-rc.3':
+  '@fugood/node-whisper-linux-x64@1.1.3':
     optional: true
 
   '@fugood/node-whisper-win32-arm64@1.2.0-rc.3':
