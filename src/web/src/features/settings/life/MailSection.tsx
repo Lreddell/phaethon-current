@@ -283,12 +283,8 @@ function ConnectorRow({ app, onChanged }: { app: MailAppView; onChanged: () => P
   );
 }
 
-function AccountsGroup({ view, state, spaces }: { view: MailView; state: Loaded<MailView>; spaces: SpaceLite[] }) {
+function AccountsGroup({ view, accounts, state, spaces }: { view: MailView; accounts: MailSettings["known"]; state: Loaded<MailView>; spaces: SpaceLite[] }) {
   const [refreshing, setRefreshing] = useState(false);
-  const s = view.settings;
-  const enabled = new Set(view.apps.filter((app) => app.enabled).map((app) => app.app));
-  const accounts = s.known.filter((account) => enabled.has(account.app));
-  const anyOn = enabled.size > 0;
   const refresh = async () => {
     setRefreshing(true);
     try {
@@ -323,21 +319,17 @@ function AccountsGroup({ view, state, spaces }: { view: MailView; state: Loaded<
     <SettingsGroup
       label="Accounts"
       action={
-        anyOn ? (
-          <Button size="xs" variant="ghost" onClick={() => void refresh()} pending={refreshing}>
-            <Icon icon={icons.sync} />
-            Refresh
-          </Button>
-        ) : null
+        <Button size="xs" variant="ghost" onClick={() => void refresh()} pending={refreshing}>
+          <Icon icon={icons.sync} />
+          Refresh
+        </Button>
       }
     >
-      {!anyOn ? (
-        <EmptyRow>Turn on a mail app to see its accounts.</EmptyRow>
-      ) : accounts.length === 0 ? (
-        <EmptyRow>No accounts found in your mail apps.</EmptyRow>
+      {accounts.length === 0 ? (
+        <EmptyRow>Open your mail app and sign in, then refresh.</EmptyRow>
       ) : (
         accounts.map((a) => {
-          const reach = s.access[a.key] ?? [];
+          const reach = view.settings.access[a.key] ?? [];
           return (
             <div key={a.key} className="flex min-h-12 items-center gap-3 py-1.5 ps-3 pe-2">
               <MailMark provider={a.provider} decorative={false} />
@@ -379,15 +371,17 @@ export function MailSection() {
   const spaces = useSpaceList();
   const state = useLoad(mailSettings, [], "mail:settings");
   const { pending, save } = useMailSetting(state);
+  const enabled = new Set(state.data?.apps.filter((app) => app.enabled).map((app) => app.app));
+  const accounts = state.data?.settings.known.filter((account) => enabled.has(account.app)) ?? [];
   return (
     <>
       <ProviderConnectors spaces={spaces} />
       <MailApps state={state} />
 
-      {state.data ? (
-        <>
-          <AccountsGroup view={state.data} state={state} spaces={spaces} />
+      {state.data && enabled.size > 0 ? <AccountsGroup view={state.data} accounts={accounts} state={state} spaces={spaces} /> : null}
 
+      {state.data && accounts.length > 0 ? (
+        <>
           <SettingsGroup label="Sending">
             <SwitchRow
               label="Allow sending after approval"
