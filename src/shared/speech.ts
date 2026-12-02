@@ -12,6 +12,7 @@ export const isSpeechLanguage = (value: unknown): value is SpeechLanguage => SPE
 
 export type SpeechStatus = {
   desktop: boolean;
+  canPrepare: boolean;
   engine: string | null;
   model: string;
   modelBytes: number;
