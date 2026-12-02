@@ -1,0 +1,47 @@
+import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
+import type { SpeechLanguage } from "../../shared/speech.ts";
+import { Refusal } from "../rpc/registry.ts";
+import { speechModel } from "./model.ts";
+
+type Whisper = {
+  WhisperContext: new (options: { filePath: string; useGpu: boolean; maxModelBytes: number }) => {
+    transcribeData(audio: Uint8Array, options: { language: SpeechLanguage; maxThreads: number }): {
+      stop: () => Promise<void>;
+      promise: Promise<{ result: string; isAborted: boolean }>;
+    };
+    release: () => Promise<void>;
+  };
+};
+
+const require = createRequire(import.meta.url);
+const packageName = `@fugood/node-whisper-${process.platform}-${process.arch}`;
+
+export function bundledSpeechAvailable(): boolean {
+  try { return typeof (require(packageName) as Whisper).WhisperContext === "function"; }
+  catch { return false; }
+}
+
+export async function transcribeBundled(model: string, wav: Buffer, language: SpeechLanguage, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  const { WhisperContext } = require(packageName) as Whisper;
+  const context = new WhisperContext({ filePath: model, useGpu: false, maxModelBytes: speechModel.bytes });
+  try {
+    const job = context.transcribeData(wav.subarray(44), { language, maxThreads: Math.min(4, availableParallelism()) });
+    const cancel = () => { void job.stop().catch(() => {}); };
+    signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) cancel();
+    try {
+      const result = await job.promise;
+      signal.throwIfAborted();
+      if (result.isAborted) throw new Refusal("Voice input was cancelled.");
+      const text = result.result.trim();
+      if (text.length > 100_000) throw new Refusal("The transcription was too long to insert.");
+      return text;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  } finally {
+    await context.release();
+  }
+}

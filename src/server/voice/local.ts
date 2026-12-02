@@ -12,10 +12,11 @@ import { nativeEnvironment, runNative } from "../integrations/native-process.ts"
 import { Providers } from "../integrations/registry.ts";
 import { commands, Refusal, type Channel } from "../rpc/registry.ts";
 import { installSpeechModel, speechModel, speechModelPath } from "./model.ts";
+import { bundledSpeechAvailable, transcribeBundled } from "./bundled.ts";
 
 type Engine = { path: string; stamp: string };
 type Settings = { version: 1; engine?: Engine; language: SpeechLanguage };
-type Capture = { id: string; abort: AbortController; stage: "capture" | "transcribing"; timer?: NodeJS.Timeout };
+type Capture = { id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
 
 function settingsFile(): string { return path.join(appDataDir(), "speech", "settings.json"); }
 function settings(): Settings {
@@ -106,11 +107,11 @@ async function status(): Promise<SpeechStatus> {
   const { engine, language } = settings();
   const modelInstalled = await verifyModel(speechModelPath(), AbortSignal.timeout(7000)).then(() => true, () => false);
   const desktop = host().available;
+  const canPrepare = desktop && (engineIsCurrent(engine) || bundledSpeechAvailable());
   const reason = !desktop ? "Local microphone capture is available in the Phaethon desktop app."
-    : !engine ? "Choose a whisper.cpp executable in Settings › General."
-    : !engineIsCurrent(engine) ? "The speech engine changed or moved. Review and choose it again."
-    : !modelInstalled ? "Download the speech model in Settings › General." : undefined;
-  return { desktop, engine: engine?.path ?? null, model: speechModel.name, modelBytes: speechModel.bytes, modelInstalled, language, ready: !reason, reason };
+    : !canPrepare ? "Local voice input is unavailable in this build."
+    : !modelInstalled ? "Voice input prepares automatically the first time you record." : undefined;
+  return { desktop, canPrepare, engine: engine?.path ?? null, model: speechModel.name, modelBytes: speechModel.bytes, modelInstalled, language, ready: !reason, reason };
 }
 
 async function finish(current: Capture): Promise<void> {
@@ -170,22 +171,28 @@ commands({
     authorizeIntegration("delete", "user", host().available && !download && !capture);
     await fsp.rm(speechModelPath(), { force: true });
     verifiedModel = undefined;
-    save({ version: 1, language: settings().language });
     return status();
   },
-  speech_prepare: async (_, ctx) => {
+  speech_prepare: async (input: { id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
     authorizeIntegration("execute", "user", host().available && !capture && !download);
-    const view = await status();
-    if (!view.ready) throw new Refusal(view.reason ?? "Local speech is unavailable.");
-    authorizeIntegration("execute", "user", !capture && !download);
-    const current: Capture = { id: randomUUID(), abort: new AbortController(), stage: "capture" };
+    const id = typeof input.id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.id) ? input.id : randomUUID();
+    const current: Capture = { id, abort: new AbortController(), stage: "preparing" };
     capture = current;
-    current.timer = setTimeout(() => void finish(current), 110_000);
-    current.timer.unref?.();
+    const signal = AbortSignal.any([ctx.signal, current.abort.signal, AbortSignal.timeout(300_000)]);
     try {
-      ctx.signal.throwIfAborted();
+      if (!engineIsCurrent(settings().engine) && !bundledSpeechAvailable()) throw new Refusal("Local voice input is unavailable in this build.");
+      try { await verifyModel(speechModelPath(), signal); }
+      catch {
+        signal.throwIfAborted();
+        await installSpeechModel(signal, (bytes) => input.onProgress?.send(bytes));
+        await verifyModel(speechModelPath(), signal);
+      }
+      signal.throwIfAborted();
       await host().call({ op: "microphoneGrant", id: current.id });
-      ctx.signal.throwIfAborted();
+      signal.throwIfAborted();
+      current.stage = "capture";
+      current.timer = setTimeout(() => void finish(current), 110_000);
+      current.timer.unref?.();
       return { id: current.id };
     } catch (error) {
       await finish(current);
@@ -207,10 +214,12 @@ commands({
       await host().call({ op: "microphoneRelease", id });
       const bytes = decodeSpeechWav(wav);
       const { engine, language } = settings();
-      if (!engineIsCurrent(engine)) throw new Refusal("The speech engine changed or moved. Choose it again in Settings › General.");
       const model = speechModelPath();
       await verifyModel(model, signal);
-      return { text: await provider().transcribe(engine, model, bytes, language, signal) };
+      const text = engineIsCurrent(engine)
+        ? await provider().transcribe(engine, model, bytes, language, signal)
+        : await transcribeBundled(model, bytes, language, signal);
+      return { text };
     } catch (error) {
       if (error instanceof Refusal) throw error;
       throw new Refusal(signal.aborted ? "The transcription was cancelled or timed out." : "Whisper couldn’t transcribe the recording. Check the speech engine and model.");
