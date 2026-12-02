@@ -33,6 +33,7 @@ import {
   type MailView,
 } from "@/features/life/api";
 import { cn } from "@/lib/utils";
+import { ServiceHeader, ServicePanel } from "../ServiceDisclosure";
 import { EmptyRow, Field, Loader, Row, RowDetail, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
 import { SmallSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
 import { ProviderConnectors } from "./ProviderConnectors";
@@ -224,14 +225,12 @@ function MailApps({ state }: { state: Loaded<MailView> }) {
                   {advanced ? <RowDetail id={advancedId}>
                     {direct.map((app) => {
                       const { name, detail, Component } = directMail[app.app];
+                      const id = `${advancedId}-${app.app}`;
                       return <div key={app.app}>
-                        <Row label={<span className="flex items-center gap-2.5"><AppMark app={app.app} />{name}</span>}
-                          description={<span className="ms-8.5">{detail}</span>}>
-                          <Button size="xs" variant="ghost" aria-label={`Manage ${name}`} aria-expanded={current === app.app} onClick={() => setCurrent(current === app.app ? null : app.app)}>
-                            {current === app.app ? "Done" : app.enabled ? "Manage" : "Set up"}
-                          </Button>
-                        </Row>
-                        {current === app.app ? <RowDetail><Component onChanged={state.reload} /></RowDetail> : null}
+                        <ServiceHeader icon={<AppMark app={app.app} className="size-4" />} name={name} tagline={detail} label={`Manage ${name}`}
+                          status={app.enabled ? { tone: "ready", text: "Connected" } : { tone: "neutral", text: "Not connected" }}
+                          setUp={app.enabled} open={current === app.app} panelId={id} onToggle={() => setCurrent(current === app.app ? null : app.app)} />
+                        <ServicePanel id={id} open={current === app.app}><Component onChanged={state.reload} /></ServicePanel>
                       </div>;
                     })}
                   </RowDetail> : null}

@@ -1,16 +1,29 @@
-import { useState } from "react";
-import type { WorkflowRegistration, WorkflowRunResult, WorkflowSelection, WorkflowView } from "#shared/workflows";
+import { useId, useState } from "react";
+import type { WorkflowRegistration, WorkflowRun, WorkflowRunResult, WorkflowSelection, WorkflowView } from "#shared/workflows";
 import { cleanMessage, FieldError } from "@/components/errors";
+import { Icon } from "@/components/icon";
+import { icons } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { Textarea } from "@/components/ui/textarea";
 import { invoke } from "@/lib/core";
-import { ConfirmDialog, EmptyRow, Loader, Row, SettingsGroup, useLoad } from "../ui";
+import { ServiceHeader, ServicePanel, type ServiceStatus } from "../ServiceDisclosure";
+import { ConfirmDialog, EmptyRow, Loader, Row, SettingsGroup, Status, useLoad } from "../ui";
 import { ShortcutsGroup } from "./ShortcutsGroup";
 import type { SpaceLite } from "./shared";
 
 const loadWorkflows = () => invoke<WorkflowView>("workflows_get");
+const runStatus: Record<WorkflowRun["status"], ServiceStatus> = {
+  running: { tone: "busy", text: "Running" },
+  completed: { tone: "ready", text: "Completed" },
+  cancelled: { tone: "neutral", text: "Cancelled" },
+  "timed-out": { tone: "warning", text: "Timed out" },
+  failed: { tone: "error", text: "Failed" },
+  interrupted: { tone: "warning", text: "Interrupted" },
+  "launch-requested": { tone: "neutral", text: "Opened in app" },
+};
 
 export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
   const state = useLoad(loadWorkflows, [], "workflows:list");
@@ -18,6 +31,9 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
   const [review, setReview] = useState<WorkflowRegistration | null>(null);
   const [remove, setRemove] = useState<WorkflowRegistration | null>(null);
   const [input, setInput] = useState("{}");
+  const [showInput, setShowInput] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const scriptsPanel = useId();
   const [pending, setPending] = useState(false);
   const [output, setOutput] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,19 +68,29 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
 
   return (
     <>
-      {state.data?.platform !== null ? <SettingsGroup label="Registered scripts" action={state.data?.canRegister ? <Button size="xs" variant="ghost" disabled={pending} onClick={() => void pick()}>Choose script</Button> : null}>
+      {state.data?.platform !== null ? <SettingsGroup label="Workflows">
         <Loader state={state} errorTitle="Couldn’t load registered scripts">
           {(view) => (
             <>
-              {view.reason ? <EmptyRow>{view.reason}</EmptyRow> : null}
-              {view.canRegister && !view.workflows.length ? <EmptyRow>Choose a {view.platform === "powershell" ? "PowerShell (.ps1)" : "shell (.sh)"} script to register it.</EmptyRow> : null}
-              {view.workflows.map((workflow) => (
-                <Row key={workflow.id} label={workflow.name} description={<span className="break-all">{workflow.path}</span>}>
-                  <Button size="xs" variant="outline" disabled={pending || !view.canRegister} onClick={() => { setReview(workflow); setInput("{}"); setOutput(null); setError(null); }}>Review and run</Button>
-                  <Button size="xs" variant="ghost-muted" disabled={pending} onClick={() => setRemove(workflow)}>Remove</Button>
-                </Row>
-              ))}
-              {!review && !candidate && error ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
+              <ServiceHeader icon={<Icon icon={icons.automation} className="size-4 shrink-0 text-muted-foreground" />} name="Registered scripts" tagline="Run a script from this computer"
+                status={view.workflows.length ? { tone: "ready", text: String(view.workflows.length) + " registered" } : null} setUp={view.workflows.length > 0}
+                open={expanded} panelId={scriptsPanel} onToggle={() => setExpanded(!expanded)} setupLabel="View" />
+              <ServicePanel id={scriptsPanel} open={expanded}>
+                {view.reason ? <EmptyRow>{view.reason}</EmptyRow> : null}
+                {view.canRegister ? <Row label="Add a script" description={view.platform === "powershell" ? "Choose a PowerShell file you trust." : "Choose a shell script you trust."}>
+                  <Button size="xs" variant="outline" disabled={pending} onClick={() => void pick()}>Choose script</Button>
+                </Row> : null}
+                {view.workflows.map((workflow) => (
+                  <Row key={workflow.id} label={workflow.name}>
+                    <Button size="xs" variant="outline" disabled={pending || !view.canRegister} onClick={() => { setReview(workflow); setInput("{}"); setShowInput(false); setOutput(null); setError(null); }}>Review and run</Button>
+                    <Menu>
+                      <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={`Actions for ${workflow.name}`} disabled={pending} />}><Icon icon={icons.more} /></MenuTrigger>
+                      <MenuPopup align="end"><MenuItem onClick={() => setRemove(workflow)}>Remove script</MenuItem></MenuPopup>
+                    </Menu>
+                  </Row>
+                ))}
+                {!review && !candidate && error ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
+              </ServicePanel>
             </>
           )}
         </Loader>
@@ -74,7 +100,7 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
         <SettingsGroup label="Recent workflow activity" action={<Button size="xs" variant="outline" onClick={() => void state.reload()}>Refresh</Button>}>
           {state.data.runs.slice(0, 10).map((run) => (
             <Row key={run.id} label={run.name} description={`${new Date(run.started).toLocaleString()}${run.space ? ` · ${spaces.find((space) => space.id === run.space)?.name ?? run.space}` : ""}`}>
-              <span className="text-xs text-muted-foreground">{run.status.replace("-", " ")}</span>
+              <Status tone={runStatus[run.status]?.tone ?? "neutral"}>{runStatus[run.status]?.text ?? run.status}</Status>
             </Row>
           ))}
         </SettingsGroup>
@@ -98,8 +124,13 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
           <DialogHeader><DialogTitle>Run {review?.name}</DialogTitle></DialogHeader>
           <DialogPanel className="space-y-3">
             <p className="break-all text-sm text-muted-foreground">{review?.path}</p>
-            <Label htmlFor="workflow-input">Inputs (JSON object)</Label>
-            <Textarea id="workflow-input" value={input} rows={4} maxLength={32_768} disabled={pending} onChange={(e) => { setInput(e.target.value); setOutput(null); }} />
+            <Button size="xs" variant="ghost" aria-expanded={showInput} disabled={pending} onClick={() => setShowInput(!showInput)}>
+              {showInput ? "Hide inputs" : "Show optional inputs"}
+            </Button>
+            {showInput ? <>
+              <Label htmlFor="workflow-input">Script inputs (JSON)</Label>
+              <Textarea id="workflow-input" value={input} rows={4} maxLength={32_768} disabled={pending} onChange={(e) => { setInput(e.target.value); setOutput(null); }} />
+            </> : null}
             <FieldError>{error}</FieldError>
             {output !== null ? <pre aria-live="polite" className="max-h-56 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">{output}</pre> : null}
           </DialogPanel>

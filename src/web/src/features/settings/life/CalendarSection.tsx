@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { CalendarAccount, CalendarBusy, CalendarEvent, CalendarInfo, CalendarMutation, CalendarNewEvent, CalendarProviderId, CalendarText } from "#shared/calendar";
 import { cleanMessage, FieldError } from "@/components/errors";
-import { AppMark } from "@/components/mail-mark";
-import { ProviderIcon } from "@/components/provider-icon";
+import { ConnectorMark } from "@/components/connector-mark";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -10,8 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { invoke } from "@/lib/core";
 import { useQuery } from "@/lib/query";
-import { ConfirmDialog, EmptyRow, Field, Loader, Row, RowDetail, SettingsGroup, useLoad } from "../ui";
-import { SmallSelect } from "./shared";
+import { ServiceHeader, ServicePanel } from "../ServiceDisclosure";
+import { ConfirmDialog, EmptyRow, Field, Loader, Row, SettingsGroup, useLoad } from "../ui";
+import { ProviderConnectors } from "./ProviderConnectors";
+import { SmallSelect, useSpaceList } from "./shared";
 
 type CalendarStatus = { desktop: boolean; accounts: CalendarAccount[] };
 type Review = { id: string; change: CalendarMutation; account: string; calendar: string; previous?: CalendarEvent };
@@ -20,9 +21,13 @@ const startDay = (days = 0) => new Date(Date.now() + days * 86_400_000).toISOStr
 const display = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 const dayStart = (input: string) => `${input}T00:00:00Z`;
 
-function CalendarConnection({ provider, view, reload }: { provider: CalendarProviderId; view: CalendarStatus; reload: () => Promise<void> }) {
+function CalendarConnection({ provider, view, reload, open, onToggle }: {
+  provider: CalendarProviderId; view: CalendarStatus; reload: () => Promise<void>; open: boolean; onToggle: () => void;
+}) {
   const microsoft = provider === "microsoft";
+  const panel = useId();
   const [setup, setSetup] = useState(false);
+  const accounts = view.accounts.filter((account) => account.provider === provider);
   const [clientId, setClientId] = useState("");
   const [pending, setPending] = useState<"sign-in" | "other" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,24 +35,20 @@ function CalendarConnection({ provider, view, reload }: { provider: CalendarProv
   const change = async (kind: NonNullable<typeof pending>, task: () => Promise<unknown>) => {
     setError(null);
     setPending(kind);
-    try { await task(); await reload(); }
+    try { await task(); setSetup(false); await reload(); }
     catch (reason) { setError(cleanMessage(reason)); }
     finally { setPending(null); }
   };
   const command = (action: "connect" | "cancel" | "disconnect", args?: Record<string, unknown>) => invoke(`calendar_${provider}_${action}`, args);
   const connect = (args: Record<string, unknown>) => change("sign-in", () => command("connect", args));
   return (
-    <>
-      <SettingsGroup label={microsoft ? "Microsoft Calendar" : "Google Calendar"}>
-        <Row label={<span className="flex items-center gap-2.5">
-          {microsoft ? <AppMark app="graph" /> : <ProviderIcon id="google" className="size-6" />}
-          <span>{microsoft ? "Outlook and Microsoft 365" : "Google Calendar account"}</span>
-        </span>}>
-          {view.desktop ? <Button size="xs" variant="ghost" disabled={pending !== null} aria-expanded={setup} onClick={() => setSetup(!setup)}>
-            {setup ? "Done" : "Set up account"}
-          </Button> : null}
-        </Row>
-        {view.accounts.filter((account) => account.provider === provider).map((account) => (
+    <div>
+      <ServiceHeader icon={<ConnectorMark name={microsoft ? "Outlook" : "Google Calendar"} />} name={microsoft ? "Microsoft Calendar" : "Google Calendar"}
+        tagline={microsoft ? "Outlook and Microsoft 365" : "Connect a Google calendar directly"} setupLabel="View"
+        status={accounts.length ? { tone: "ready", text: accounts.length === 1 ? "Connected" : accounts.length + " accounts" } : { tone: "neutral", text: "Not connected" }}
+        setUp={accounts.length > 0} secondary={accounts.length === 1 ? accounts[0]?.email : null} open={open} panelId={panel} onToggle={onToggle} />
+      <ServicePanel id={panel} open={open}>
+        {accounts.map((account) => (
           <Row key={account.key} label={account.name} description={`${account.email} · ${account.canWrite ? "Read and edit" : "Read only"}`}>
             <Button size="xs" variant="outline" disabled={pending !== null} onClick={() => void connect({ key: account.key })}>Reconnect</Button>
             {!account.canWrite ? <Button size="xs" variant="outline" disabled={pending !== null} onClick={() => void connect(microsoft ? { key: account.key, scope: "Calendars.ReadWrite" } : { key: account.key, editing: true })}>Enable editing</Button> : null}
@@ -55,8 +56,11 @@ function CalendarConnection({ provider, view, reload }: { provider: CalendarProv
             <Button size="xs" variant="ghost-muted" disabled={pending !== null} onClick={() => setDisconnect(account)}>Disconnect</Button>
           </Row>
         ))}
-        {!view.desktop && !view.accounts.some((account) => account.provider === provider) ? <EmptyRow>Connect an account in the desktop app.</EmptyRow> : null}
-        {setup ? <RowDetail>{microsoft ? (
+        {!view.desktop && !accounts.length ? <EmptyRow>Use the desktop app to connect a calendar directly.</EmptyRow> : null}
+        {view.desktop ? <Row label="Organization or developer setup" description="Use this if you were given a calendar app registration.">
+          <Button size="xs" variant="ghost" disabled={pending !== null} aria-expanded={setup} onClick={() => setSetup(!setup)}>{setup ? "Hide setup" : "Advanced setup"}</Button>
+        </Row> : null}
+        {setup ? microsoft ? (
           <Field label="Microsoft Entra application ID" hint="Use an Entra desktop registration with delegated calendar permissions and http://localhost/oauth/callback as a redirect URI.">
             <div className="flex gap-2">
               <Input size="sm" aria-label="Microsoft Calendar application ID" value={clientId} onChange={(e) => setClientId(e.target.value)} disabled={pending !== null} />
@@ -67,15 +71,15 @@ function CalendarConnection({ provider, view, reload }: { provider: CalendarProv
           <Row label="Connect a Google account" description="Use a Desktop app OAuth client file from a Google Cloud project with the Calendar API enabled.">
             <Button size="xs" variant="outline" disabled={pending !== null} onClick={() => void connect({})}>Choose client file</Button>
           </Row>
-        )}</RowDetail> : null}
+        ) : null}
         {pending === "sign-in" ? <Row label="Finish sign-in in your browser"><Button size="xs" variant="outline" onClick={() => void command("cancel")}>Cancel sign-in</Button></Row> : null}
         {error ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
-      </SettingsGroup>
+      </ServicePanel>
       <ConfirmDialog open={disconnect !== null} onOpenChange={(open) => { if (!open) setDisconnect(null); }} title={`Disconnect ${disconnect?.name ?? "calendar account"}?`} confirm="Disconnect"
         onConfirm={() => { if (disconnect) void change("other", () => command("disconnect", { key: disconnect.key })); setDisconnect(null); }}>
         <p>This removes the local calendar connection.</p>
       </ConfirmDialog>
-    </>
+    </div>
   );
 }
 
@@ -232,13 +236,22 @@ function CalendarBrowser({ accounts }: { accounts: CalendarAccount[] }) {
 
 export function CalendarSection() {
   const status = useLoad(loadStatus, [], "calendar:status");
+  const spaces = useSpaceList();
+  const [open, setOpen] = useState<CalendarProviderId | null>(null);
   return (
-    <Loader state={status} errorTitle="Couldn’t load calendar connections">
-      {(view) => <>
-        <CalendarConnection provider="microsoft" view={view} reload={status.reload} />
-        <CalendarConnection provider="google" view={view} reload={status.reload} />
-        {view.accounts.length ? <CalendarBrowser accounts={view.accounts} /> : null}
-      </>}
-    </Loader>
+    <>
+      <ProviderConnectors spaces={spaces} calendarOnly />
+      <Loader state={status} errorTitle="Couldn’t load calendar connections">
+        {(view) => <>
+          {view.accounts.length ? <CalendarBrowser accounts={view.accounts} /> : null}
+          <SettingsGroup label="Direct calendar accounts" note="Connect a calendar directly to browse and make reviewed changes here.">
+            {(["microsoft", "google"] as const).map((provider) => (
+              <CalendarConnection key={provider} provider={provider} view={view} reload={status.reload}
+                open={open === provider} onToggle={() => setOpen(open === provider ? null : provider)} />
+            ))}
+          </SettingsGroup>
+        </>}
+      </Loader>
+    </>
   );
 }
