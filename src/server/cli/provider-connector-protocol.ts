@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { binary, cliCommand, requireHome, selected } from "./instances.ts";
-import { JsonRpcPeer, RpcError } from "./jsonrpc.ts";
+import { JsonRpcPeer } from "./jsonrpc.ts";
 import { wallBreakingArg } from "./walls.ts";
 import { readLines, spawnInGroup, stopGroup } from "./process.ts";
 import { PROVIDER_CONNECTOR_LINKS, type ConnectorProvider, type ProviderConnectorCatalog } from "#shared/provider-connectors.ts";
@@ -37,26 +37,40 @@ function chatGptSetupUrl(value: unknown): string | undefined {
   return undefined;
 }
 
-export async function codexCatalog(request: ConnectorRpc, signal = new AbortController().signal): Promise<ProviderConnectorCatalog> {
-  let installed: Record<string, unknown>[] | undefined;
-  try {
-    const runtime = connectorRecord(await request("app/installed", { forceRefresh: true }));
-    if (Array.isArray(runtime.apps)) installed = connectorRows(runtime.apps);
-  } catch (error) {
-    if (!(error instanceof RpcError) || (error.code !== -32601 && error.code !== -32600)) throw error;
-  }
+const CODEX_APPS_TIMEOUT = 120_000;
+const CODEX_DIRECTORY_ERROR = "Couldn’t finish loading the ChatGPT app directory. Choose Refresh to try again.";
+type Connector = ProviderConnectorCatalog["connectors"][number];
+const sortConnectors = (apps: Iterable<Connector>) =>
+  [...apps].sort((a, b) => Number(b.available) - Number(a.available) || a.name.localeCompare(b.name));
 
-  const apps = new Map<string, ProviderConnectorCatalog["connectors"][number]>();
+export async function codexCatalog(
+  request: ConnectorRpc,
+  signal = new AbortController().signal,
+  onInstalled?: (catalog: ProviderConnectorCatalog) => void,
+): Promise<ProviderConnectorCatalog> {
+  let installed: Connector[] | undefined;
+  try {
+    const installedDeadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+    const runtime = connectorRecord(await connectorDeadline(request("app/installed", { forceRefresh: true }), installedDeadline));
+    if (Array.isArray(runtime.apps)) {
+      installed = connectorRows(runtime.apps).flatMap((app) => app.callable === true && isCodexConnectorId(app.id)
+        ? [{ id: app.id, name: connectorLabel(app.runtimeName, app.id), available: true }] : []);
+    }
+  } catch {
+    // Older Codex versions lack app/installed. app/list can supply both sets.
+    signal.throwIfAborted();
+  }
+  if (installed) onInstalled?.({ connectors: sortConnectors(installed) });
+
+  const apps = new Map<string, Connector>();
   const cursors = new Set<string>();
   let cursor: string | null = null;
   let note: string | undefined;
-  // The full directory waits for a separate service. When Codex has already
-  // supplied the connected apps, bound the optional directory lookup.
-  const directorySignal = installed ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : signal;
   try {
     do {
-      const pending = request("app/list", { cursor, limit: 100, forceRefetch: false });
-      const page = connectorRecord(await connectorDeadline(pending, directorySignal));
+      signal.throwIfAborted();
+      // Codex defaults to the full catalog. Follow cursors for clients that page it.
+      const page = connectorRecord(await request("app/list", { cursor, forceRefetch: false }));
       if (!Array.isArray(page.data)) throw new Error("Codex didn’t return an apps list.");
       for (const app of connectorRows(page.data)) {
         if (!isCodexConnectorId(app.id)) continue;
@@ -64,20 +78,20 @@ export async function codexCatalog(request: ConnectorRpc, signal = new AbortCont
         const setupUrl = chatGptSetupUrl(app.installUrl);
         apps.set(app.id, { id: app.id, name: connectorLabel(app.name, app.id), available, ...(setupUrl ? { setupUrl } : {}) });
       }
-      cursor = typeof page.nextCursor === "string" && !cursors.has(page.nextCursor) && cursors.size < 20 ? page.nextCursor : null;
-      if (cursor !== null) cursors.add(cursor);
+      cursor = typeof page.nextCursor === "string" ? page.nextCursor : null;
+      if (cursor !== null) {
+        if (cursors.has(cursor)) throw new Error("Codex repeated a directory cursor.");
+        cursors.add(cursor);
+      }
     } while (cursor !== null);
-  } catch (error) {
-    signal.throwIfAborted();
-    if (!installed && !apps.size) throw error;
-    note = "The ChatGPT app directory didn’t finish loading. Open ChatGPT apps to browse the full directory.";
+  } catch {
+    if (!installed && !apps.size) throw new Error(CODEX_DIRECTORY_ERROR);
+    note = CODEX_DIRECTORY_ERROR;
   }
   for (const app of installed ?? []) {
-    if (app.callable !== true || !isCodexConnectorId(app.id) || apps.has(app.id)) continue;
-    apps.set(app.id, { id: app.id, name: connectorLabel(app.runtimeName, app.id), available: true });
+    if (!apps.has(app.id)) apps.set(app.id, app);
   }
-  const connectors = [...apps.values()].sort((a, b) => Number(b.available) - Number(a.available) || a.name.localeCompare(b.name));
-  return { connectors, ...(note ? { note } : {}) };
+  return { connectors: sortConnectors(apps.values()), ...(note ? { note } : {}) };
 }
 
 export const CLAUDE_CONNECTOR_ARGS = ["--restricted", "--setting-sources", "", "--no-chrome", "--disable-slash-commands"];
@@ -165,7 +179,7 @@ export async function withProviderConnectors<T>(
         "--permission-prompts", "none", "--no-session-persistence", ...CLAUDE_CONNECTOR_ARGS];
   if (provider === "claude" && allowedClaudeTool) argv.push("--allowedTools", allowedClaudeTool);
   const child = await spawnInGroup(cmd.file, [...cmd.args, ...argv], { cwd: cmd.cwd, env: { ...cmd.env, ...(provider === "claude" ? CLAUDE_CONNECTOR_ENV : {}) } });
-  const peer = provider === "codex" ? new JsonRpcPeer(child.stdin!, child.stdout, { maxLine: 8 * 1024 * 1024 }) : claudePeer(child.stdin!, child.stdout);
+  const peer = provider === "codex" ? new JsonRpcPeer(child.stdin!, child.stdout) : claudePeer(child.stdin!, child.stdout);
   const request: ConnectorRpc = (method, params) => connectorDeadline(peer.request(method, params), signal);
   try {
     const result = await request("initialize", provider === "codex"
@@ -182,10 +196,13 @@ export async function withProviderConnectors<T>(
   }
 }
 
-export function loadProviderCatalog(provider: ConnectorProvider, signal: AbortSignal): Promise<ProviderConnectorCatalog> {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+export function loadProviderCatalog(
+  provider: ConnectorProvider, signal: AbortSignal, onInstalled?: (catalog: ProviderConnectorCatalog) => void,
+): Promise<ProviderConnectorCatalog> {
+  // Codex allows up to 90 seconds for app/list, after startup and account lookup.
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(provider === "codex" ? CODEX_APPS_TIMEOUT : 25_000)]);
   return withProviderConnectors(provider, deadline, async (request, initialized) => {
-    if (provider === "codex") return codexCatalog(request, deadline);
+    if (provider === "codex") return codexCatalog(request, deadline, onInstalled);
     if (!Array.isArray(initialized.capabilities) || !initialized.capabilities.includes(CLAUDE_CONNECTOR_PERMISSION_CHECK)) {
       return { connectors: [], note: CLAUDE_CONNECTOR_UPDATE };
     }

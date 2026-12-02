@@ -6,6 +6,8 @@ import { log } from "../log.ts";
 import { cancel, isSpaceBusy, whileIdle } from "../core/runs.ts";
 import { isValidSpaceId, spaceDir, spacesRoot } from "../core/vault.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
+import { Channel } from "../rpc/channel.ts";
+import type { ProviderConnectorCatalog } from "#shared/provider-connectors.ts";
 import { readSettings } from "../settings/settings.ts";
 import { telemetry } from "../telemetry/client.ts";
 import { CLI, CLI_IDS, cliName, cliOfBackend, isCliId, loginCommand, type CliId } from "./cli.ts";
@@ -69,10 +71,13 @@ commands({
 
   agent_clis_status: () => clisInfo(),
 
-  provider_connectors_list: async ({ provider }: { provider: unknown }, { signal }) => {
+  provider_connectors_list: async ({ provider, progress }: { provider: unknown; progress?: Channel<ProviderConnectorCatalog> }, { signal }) => {
     if (provider !== "codex" && provider !== "claude") throw new Refusal("Unknown connector provider.");
     try {
-      return await loadProviderCatalog(provider, signal);
+      if (!(progress instanceof Channel)) return await loadProviderCatalog(provider, signal);
+      const cancel = new AbortController();
+      progress.onClose(() => cancel.abort());
+      return await loadProviderCatalog(provider, AbortSignal.any([signal, cancel.signal]), (catalog) => progress.send(catalog));
     } catch (e) {
       throw new Refusal(e instanceof Error ? e.message : "Couldn’t load connectors.");
     }
