@@ -189,8 +189,8 @@ test("provider connector setup links and space access are available in Settings"
   await calendar.check();
   await expect(calendar).toBeEnabled();
   await expect(calendar).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "Fixture Slack" })).toBeDisabled();
-  await expect(page.getByRole("link", { name: "Set up Fixture Slack" })).toHaveAttribute("href", "https://chatgpt.com/apps/fixture-slack");
+  await expect(page.getByRole("checkbox", { name: "Fixture Slack" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open ChatGPT apps" })).toHaveAttribute("href", "https://chatgpt.com/apps");
   await page.getByRole("combobox", { name: "Space for provider connectors" }).click();
   await page.getByRole("option", { name: "Work", exact: true }).click();
   await expect(calendar).toBeEnabled();

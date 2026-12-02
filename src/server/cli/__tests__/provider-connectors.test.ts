@@ -6,6 +6,7 @@ import { claudeConnectorTools } from "../claude-connectors.ts";
 import { providerConnectorAccess, setProviderConnectorAccess } from "../provider-connector-access.ts";
 import { claudeServers, codexCatalog, loadProviderCatalog } from "../provider-connector-protocol.ts";
 import { fakeBin, request, send, setup } from "./helpers.ts";
+import { RpcError } from "../jsonrpc.ts";
 
 const testHome = tempHome("phaethon-provider-connectors-");
 const signal = new AbortController().signal;
@@ -19,11 +20,11 @@ beforeAll(() => {
 afterAll(() => testHome.cleanup());
 
 describe("provider connectors", () => {
-  it("shows provider apps, follows pages, and only accepts ChatGPT setup links", async () => {
+  it("follows legacy provider pages and returns only connected apps", async () => {
     const seen: unknown[] = [];
     const catalog = await codexCatalog(async (method, params) => {
       seen.push([method, params]);
-      if (method === "app/installed") return { apps: [{ id: "nondirectory", runtimeName: "Other", callable: true }] };
+      if (method === "app/installed") throw new RpcError(-32601, "Method not found");
       if ((params as { cursor: unknown }).cursor === null) return {
         data: [{ id: "calendar", name: "Calendar", isAccessible: true, installUrl: "https://chatgpt.com/apps/calendar" }],
         nextCursor: "next",
@@ -32,9 +33,7 @@ describe("provider connectors", () => {
     });
     expect(seen).toHaveLength(3);
     expect(catalog.connectors).toEqual([
-      { id: "calendar", name: "Calendar", available: true, setupUrl: "https://chatgpt.com/apps/calendar" },
-      { id: "nondirectory", name: "Other", available: true },
-      { id: "slack", name: "Slack", available: false },
+      { id: "calendar", name: "Calendar", available: true },
     ]);
   });
 
@@ -80,7 +79,7 @@ describe("provider connectors", () => {
   it("discovers Claude account connectors and invokes a selected read through Claude Code", async () => {
     const catalog = await loadProviderCatalog("claude", signal);
     expect(catalog.connectors).toEqual([
-      { id: "fixture-canvas", name: "Canvas", available: true, setupUrl: "https://claude.ai/customize/connectors" },
+      { id: "fixture-canvas", name: "Canvas", available: true },
     ]);
     const bridge = claudeConnectorTools(["fixture-canvas"], signal, null)!;
     const tools = await bridge.call("list_claude_connectors", {});

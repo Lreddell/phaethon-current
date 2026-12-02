@@ -10,7 +10,6 @@ export type ProviderConnector = {
   id: string;
   name: string;
   available: boolean;
-  setupUrl?: string;
 };
-export type ProviderConnectorCatalog = { connectors: ProviderConnector[]; note?: string };
+export type ProviderConnectorCatalog = { connectors: ProviderConnector[]; note?: string; connection?: string };
 export type ProviderConnectorAccess = string[];

@@ -7,7 +7,6 @@ import { cancel, isSpaceBusy, whileIdle } from "../core/runs.ts";
 import { isValidSpaceId, spaceDir, spacesRoot } from "../core/vault.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { Channel } from "../rpc/channel.ts";
-import type { ProviderConnectorCatalog } from "#shared/provider-connectors.ts";
 import { readSettings } from "../settings/settings.ts";
 import { telemetry } from "../telemetry/client.ts";
 import { CLI, CLI_IDS, cliName, cliOfBackend, isCliId, loginCommand, type CliId } from "./cli.ts";
@@ -71,28 +70,32 @@ commands({
 
   agent_clis_status: () => clisInfo(),
 
-  provider_connectors_list: async ({ provider, progress }: { provider: unknown; progress?: Channel<ProviderConnectorCatalog> }, { signal }) => {
+  provider_connectors_list: async ({ provider, lifetime }: { provider: unknown; lifetime?: Channel }, { signal }) => {
     if (provider !== "codex" && provider !== "claude") throw new Refusal("Unknown connector provider.");
     try {
-      if (!(progress instanceof Channel)) return await loadProviderCatalog(provider, signal);
+      if (!(lifetime instanceof Channel)) return await loadProviderCatalog(provider, signal);
       const cancel = new AbortController();
-      progress.onClose(() => cancel.abort());
-      return await loadProviderCatalog(provider, AbortSignal.any([signal, cancel.signal]), (catalog) => progress.send(catalog));
+      lifetime.onClose(() => cancel.abort());
+      return await loadProviderCatalog(provider, AbortSignal.any([signal, cancel.signal]));
     } catch (e) {
       throw new Refusal(e instanceof Error ? e.message : "Couldn’t load connectors.");
     }
   },
 
-  provider_connectors_access: ({ space, provider }: { space: string; provider: unknown }) => {
+  provider_connectors_access: ({ space, provider, connection }: { space: string; provider: unknown; connection?: string }) => {
     if (provider !== "codex" && provider !== "claude") throw new Refusal("Unknown connector provider.");
     spaceDir(space);
-    return providerConnectorAccess(space, provider, instances.selected(provider).id);
+    const selected = instances.selected(provider).id;
+    if (connection && connection !== selected) throw new Refusal("The coding agent connection changed. Refresh connected apps.");
+    return providerConnectorAccess(space, provider, selected);
   },
 
-  provider_connectors_set: ({ space, provider, id, enabled }: { space: string; provider: unknown; id: unknown; enabled: unknown }) => {
+  provider_connectors_set: ({ space, provider, connection, id, enabled }: { space: string; provider: unknown; connection: unknown; id: unknown; enabled: unknown }) => {
     if ((provider !== "codex" && provider !== "claude") || !isConnectorId(id) || typeof enabled !== "boolean") throw new Refusal("Invalid connector selection.");
     if (isSpaceBusy(space)) throw new Refusal("Stop the replies in this space before changing connector access.");
-    return setProviderConnectorAccess(space, provider, instances.selected(provider).id, id, enabled);
+    const selected = instances.selected(provider).id;
+    if (connection !== selected) throw new Refusal("The coding agent connection changed. Refresh connected apps.");
+    return setProviderConnectorAccess(space, provider, selected, id, enabled);
   },
 
   agent_cli_sign_in: async ({ cli }: { cli: unknown }) => {
