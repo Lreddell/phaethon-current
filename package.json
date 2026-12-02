@@ -112,8 +112,8 @@
   "optionalDependencies": {
     "@fugood/node-whisper-darwin-arm64": "1.2.0-rc.3",
     "@fugood/node-whisper-darwin-x64": "1.2.0-rc.3",
-    "@fugood/node-whisper-linux-arm64": "1.2.0-rc.3",
-    "@fugood/node-whisper-linux-x64": "1.2.0-rc.3",
+    "@fugood/node-whisper-linux-arm64": "1.1.3",
+    "@fugood/node-whisper-linux-x64": "1.1.3",
     "@fugood/node-whisper-win32-arm64": "1.2.0-rc.3",
     "@fugood/node-whisper-win32-x64": "1.2.0-rc.3"
   }
