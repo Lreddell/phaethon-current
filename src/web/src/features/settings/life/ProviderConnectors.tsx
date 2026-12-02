@@ -64,22 +64,25 @@ function ConnectorList({ provider, space }: { provider: ConnectorProvider; space
                   return catalog.error ? null : <EmptyRow>{note ?? "Connect an app on the provider’s site, then refresh."}</EmptyRow>;
                 }
                 return (
-                  <div className="max-h-72 divide-y overflow-y-auto border-t">
-                    {rows.map(({ id, name, available, setupUrl }, index) => {
-                      const selected = ids.includes(id);
-                      const checkId = `provider-connector-${provider}-${index}`;
-                      return (
-                        <Row key={id} label={name} htmlFor={checkId} description={available ? undefined : "Unavailable in this account"}>
-                          {!available && setupUrl ? (
-                            <a href={setupUrl} target="_blank" rel="noopener noreferrer" className="rounded-sm text-primary text-xs hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-                              Set up<span className="sr-only"> {name}</span>
-                            </a>
-                          ) : null}
-                          <Checkbox id={checkId} checked={selected} disabled={busy !== null || (!selected && (!available || Boolean(catalog.error)))} onCheckedChange={(value) => void update(id, value === true)} />
-                        </Row>
-                      );
-                    })}
-                  </div>
+                  <>
+                    {note ? <EmptyRow>{note}</EmptyRow> : null}
+                    <div className="max-h-72 divide-y overflow-y-auto border-t">
+                      {rows.map(({ id, name, available, setupUrl }, index) => {
+                        const selected = ids.includes(id);
+                        const checkId = `provider-connector-${provider}-${index}`;
+                        return (
+                          <Row key={id} label={name} htmlFor={checkId} description={available ? undefined : "Unavailable in this account"}>
+                            {!available && setupUrl ? (
+                              <a href={setupUrl} target="_blank" rel="noopener noreferrer" className="rounded-sm text-primary text-xs hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                                Set up<span className="sr-only"> {name}</span>
+                              </a>
+                            ) : null}
+                            <Checkbox id={checkId} checked={selected} disabled={busy !== null || (!selected && (!available || Boolean(catalog.error)))} onCheckedChange={(value) => void update(id, value === true)} />
+                          </Row>
+                        );
+                      })}
+                    </div>
+                  </>
                 );
               }}
             </Loader>
