@@ -74,7 +74,7 @@ export function Time({ iso, now }: { iso: string; now?: number }) {
 
 export const textLink = "text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground";
 
-export type Route = "home" | "download" | "status";
+export type Route = "home" | "download" | "status" | "iu";
 
 /** Skip link, header, the page, footer. `bleed` lets the page draw under the header (the home hero's art). */
 export function Shell({ route, stars, bleed, children }: { route: Route; stars: number | null; bleed?: boolean; children: ReactNode }) {
@@ -131,6 +131,7 @@ function Nav({ route, stars }: { route: Route; stars: number | null }) {
 function Footer() {
   const links = [
     ["Download", "/download"],
+    ["For IU", "/iu"],
     ["Status", "/status"],
     ["Source", REPO_URL],
     ["Issues", `${REPO_URL}/issues`],

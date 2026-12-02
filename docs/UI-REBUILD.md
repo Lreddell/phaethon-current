@@ -230,7 +230,7 @@ Where art goes: **empty states and onboarding only.** The dot field (`DotMatrix`
 - Size with `size-*` only: `size-4` in chrome, rows, menus, buttons, tabs and work-log rows; `size-3.5` in small buttons and chips; `size-3` inline and for disclosure chevrons in work rows; `size-4.5` for title-bar icon buttons; `size-5` for an action card's or empty state's leading glyph. Default (no class) is 16 px.
 - Stroke comes from CSS: `--icon-stroke` 1.5, `--icon-stroke-small` 1.75 at 12–14 px. Never pass `strokeWidth`.
 - Brand and provider logos stay as they are (`assets/providers/`, `components/provider-icon.tsx`).
-- Smooth edges in the desktop app: Chromium's Skia Graphite rasterizer drew paths with multisampling (about 7 grey levels, so icons and the tab's curves looked stepped), so `src/desktop/main.ts` turns it off (`disable-features=SkiaGraphite`) and Ganesh, still on the GPU, antialiases them like text. Check with a CDP screenshot of the real window: an icon's edge pixels should take 100+ grey levels.
+- Smooth edges in the desktop app: earlier Electron builds disabled `SkiaGraphite` to fall back to Ganesh on GPU, but in Electron 44 / Chromium 152 disabling `SkiaGraphite` on macOS crashes the GPU process and falls back to CPU software compositing (making full-viewport `backdrop-blur` modals drop to ~14 fps). Keep Chromium's default `SkiaGraphite` GPU backend enabled.
 
 | Concept (`icons.*`) | Hugeicons glyph | Replaces |
 |---|---|---|

@@ -73,7 +73,7 @@ test("AI & Models lists every service without a menu, and a row opens in place t
   await expect(page.getByPlaceholder(/gsk_|Paste your key/)).toBeVisible();
 });
 
-test("IU REALLMS takes a sign-in token, shows when it expires, and lists its models", async ({ page }) => {
+test("IU REALLMS uses IU browser sign-in, shows expiry when signed in, and lists its models", async ({ page }) => {
   // A stand-in for reallms.rescloud.iu.edu/api/v1: /auths/ answers 200 only to the right token.
   const http = await import("node:http");
   const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -85,7 +85,17 @@ test("IU REALLMS takes a sign-in token, shows when it expires, and lists its mod
     res.setHeader("content-type", "application/json");
     if (!ok) return res.writeHead(401).end(JSON.stringify({ detail: "Your session has expired or the token is invalid. Please sign in again." }));
     if (req.url === "/api/v1/auths/") return res.end(JSON.stringify({ id: "u", token: good }));
-    if (req.url === "/api/v1/models") return res.end(JSON.stringify({ data: [{ id: "gemma-4-31B-it", name: "Gemma4 31B IT", info: {}, tags: [] }, { id: "glm-5.3-flash", name: "GLM 5.3 Flash" }] }));
+    if (req.url === "/api/v1/models")
+      return res.end(
+        JSON.stringify({
+          data: [
+            { id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
+            { id: "gemma-4-31B-it", name: "Gemma4 31B IT", info: {}, tags: [] },
+            { id: "qwen3.8-27b", name: "Qwen3.8 27b" },
+            { id: "gpt-oss-120b", name: "GPT OSS 120B" },
+          ],
+        }),
+      );
     res.writeHead(404).end("{}");
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -94,28 +104,59 @@ test("IU REALLMS takes a sign-in token, shows when it expires, and lists its mod
     core = await startCore({ env: { PHAETHON_REALLMS_BASE_URL: `http://127.0.0.1:${port}/api/v1` } });
     await core.open(page);
     await openSettings(page);
-    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^AI & Models/ }).click();
-    const row = page.getByTestId("models-cloud").getByRole("button", { name: /^IU REALLMS/ });
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    await nav.getByRole("button", { name: /^AI & Models/ }).click();
+    // Non-IU users don't see IU REALLMS in the main cloud list; it's tucked under School & campus AI.
+    await expect(page.getByTestId("models-cloud").getByRole("button", { name: /^IU REALLMS/ })).toHaveCount(0);
+    await page.getByRole("button", { name: /School & campus AI/ }).click();
+    const row = page.getByTestId("models-campus").getByRole("button", { name: /^IU REALLMS/ });
     await expect(row).toContainText("IU sign-in");
     await row.click();
-    await expect(page.getByRole("link", { name: "Sign in at reallms.rescloud.iu.edu" })).toHaveAttribute("href", "https://reallms.rescloud.iu.edu");
-    await expect(page.getByText(/copy the token from Application › Local Storage/)).toBeVisible();
-    const key = page.getByPlaceholder("Paste your key");
-    // An expired token is refused before anything is sent.
-    await key.fill(token(-2));
-    await page.getByRole("button", { name: "Check and save" }).click();
-    await expect(page.getByText(/Your REALLMS token has expired \(they last 7 days\)/)).toBeVisible();
-    // A live token that the server rejects.
-    await key.fill(token(5));
-    await page.getByRole("button", { name: "Check and save" }).click();
-    await expect(page.getByText(/REALLMS didn’t accept this token/)).toBeVisible();
-    // The real one: saved, with its expiry beside it, and the model list opens.
-    await key.fill(good);
-    await page.getByRole("button", { name: "Check and save" }).click();
-    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+
+    // Uses browser sign-in, not manual DevTools token paste.
+    await expect(page.getByText(/copy the token from Application › Local Storage/)).toHaveCount(0);
+    await expect(page.getByPlaceholder("Paste your key")).toHaveCount(0);
+    await expect(page.getByText("Sign in with IU to see the models.")).toBeVisible();
+    const signInButton = page.getByRole("button", { name: "Sign in with IU" });
+    await expect(signInButton).toBeVisible();
+
+    // In headless standalone mode without the desktop shell, clicking Sign in with IU shows a clear refusal.
+    await signInButton.click();
+    await expect(page.getByRole("alert").filter({ hasText: "That needs the Phaethon desktop app." })).toBeVisible();
+
+    // Seed a valid token via api_key_set to verify IU promotion, expiry pill, and semantically ranked model list.
+    await page.evaluate(async (key) => {
+      const tok = sessionStorage.getItem("phaethon.token") ?? "";
+      const ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(tok)}`);
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => ws.send(JSON.stringify({ t: "req", id: 1, cmd: "api_key_set", args: { provider: "reallms", key } }));
+        ws.onmessage = (ev) => {
+          const frame = JSON.parse(String(ev.data)) as { t: string; id?: number; error?: string };
+          if (frame.id !== 1) return;
+          ws.close();
+          if (frame.t === "ok") resolve();
+          else reject(new Error(frame.error ?? "api_key_set failed"));
+        };
+        ws.onerror = () => reject(new Error("WebSocket error"));
+      });
+    }, good);
+
+    // Reload the page: IU REALLMS is now promoted directly to the Indiana University section.
+    await page.reload();
+    await openSettings(page);
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^AI & Models/ }).click();
+    await page.getByTestId("models-campus").getByRole("button", { name: /^IU REALLMS/ }).click();
+
+    await expect(page.getByText("Signed in", { exact: true })).toBeVisible();
     await expect(page.getByText("Expires in 3 days")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in again" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
     await page.getByRole("button", { name: "Choose a model", exact: true }).click();
-    await expect(page.getByRole("listbox", { name: "IU REALLMS models" }).getByRole("option", { name: /Gemma4 31B IT/ })).toBeVisible();
+    const options = page.getByRole("listbox", { name: "IU REALLMS models" }).getByRole("option");
+    await expect(options.first()).toContainText("GLM 5.3 Flash");
+    await expect(options.nth(1)).toContainText("Qwen 3.8 27B");
+    await expect(options.nth(2)).toContainText("Gemma 4 31B");
+    await expect(options.nth(3)).toContainText("GPT-OSS 120B");
     await page.screenshot({ path: test.info().outputPath("reallms.png") });
   } finally {
     server.close();

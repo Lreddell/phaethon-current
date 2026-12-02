@@ -40,7 +40,20 @@ const MARKS: Record<string, { src: string; mono?: boolean; dark?: string }> = {
   lmstudio: { src: lmstudio },
 };
 
+export function IuEmblem({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 129 150" aria-hidden="true" className={cn("size-4 shrink-0 rounded-[3px]", className)}>
+      <rect fill="#990000" width="129" height="150" rx="18" />
+      <polygon
+        fill="#FFFFFF"
+        points="79.084,36.088 79.084,44.075 84.607,44.075 84.607,88.548 72.922,88.548 72.922,29.975 79.131,29.975 79.131,21.991 49.984,21.991 49.984,29.975 56.197,29.975 56.197,88.548 44.379,88.548 44.379,44.075 49.902,44.075 49.902,36.088 22.485,36.088 22.485,44.075 28.678,44.075 28.678,95.573 38.756,105.855 56.197,105.855 56.197,117.729 50.008,117.729 50.008,128.009 79.113,128.009 79.113,117.729 72.922,117.729 72.922,105.855 90.23,105.855 100.309,95.573 100.309,44.075 106.516,44.075 106.516,36.088"
+      />
+    </svg>
+  );
+}
+
 export function ProviderIcon({ id, className }: { id: string; className?: string }) {
+  if (id === "reallms") return <IuEmblem className={className} />;
   const mark = MARKS[id];
   // Wrapped, so containers that nudge bare svgs (menu rows) line it up with the image marks.
   if (!mark)

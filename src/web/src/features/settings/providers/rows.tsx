@@ -6,6 +6,7 @@ import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { fillActiveIuSignIn, getIuCredentials, type IuCredentialsStatus } from "@/lib/iu-credentials";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog, Field, Row, Status } from "../ui";
 import {
@@ -18,6 +19,7 @@ import {
   setApiKey,
   setProviderModel,
   setProviderUrl,
+  signInReallms,
 } from "./api";
 import { ModelChooser } from "./ModelChooser";
 import { canSaveUnchecked, checkAndSave, type KeyOutcome, keyExpiry, outcomeText, providerModel, providerNeed } from "./logic";
@@ -40,13 +42,131 @@ const host = (url: string) => {
   }
 };
 
-/** For services whose "key" is a sign-in token: where it comes from, and the link's words. */
-const TOKEN_KEYS: Record<string, { link: string; hint: string }> = {
-  reallms: {
-    link: "Sign in at",
-    hint: "After you sign in, open your browser’s developer tools and copy the token from Application › Local Storage. It starts with eyJ and lasts 7 days, then you paste a new one here.",
-  },
-};
+const isCancelled = (e: unknown) => String(e).trim().toLowerCase() === "cancelled";
+
+export function ReallmsRow({ p, onChanged }: { p: ProviderInfo; onChanged: () => Promise<void> }) {
+  const [creds, setCreds] = useState<IuCredentialsStatus | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [filling, setFilling] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const expiry = keyExpiry(p.keyExpiresAt);
+
+  useEffect(() => {
+    let alive = true;
+    getIuCredentials()
+      .then((c) => {
+        if (alive) setCreds(c);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const signIn = async () => {
+    setSigningIn(true);
+    setError(null);
+    try {
+      await signInReallms();
+      await onChanged();
+    } catch (e) {
+      if (!isCancelled(e)) setError(cleanMessage(e));
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const fillSaved = async () => {
+    setFilling(true);
+    setError(null);
+    try {
+      await fillActiveIuSignIn();
+    } catch (e) {
+      setError(cleanMessage(e));
+    } finally {
+      setFilling(false);
+    }
+  };
+
+  const signOut = async () => {
+    setSigningOut(true);
+    setError(null);
+    try {
+      await clearApiKey(p.id);
+      await onChanged();
+    } catch (e) {
+      toast.error("Couldn’t sign out", cleanMessage(e));
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const showUseSaved = signingIn && !!creds?.saved && !creds.autoFill;
+
+  if (p.hasKey) {
+    return (
+      <Row
+        label="IU account"
+        description={
+          <span className="flex items-center gap-2">
+            {expiry?.tone === "error" ? null : <Status tone="ready">Signed in</Status>}
+            {expiry ? <Status tone={expiry.tone}>{expiry.text}</Status> : null}
+          </span>
+        }
+        below={
+          error || (expiry && expiry.tone !== "ready") ? (
+            <div className="flex flex-col gap-1">
+              {expiry && expiry.tone !== "ready" ? (
+                <p className="text-muted-foreground text-xs">Sign in again to keep chats answering.</p>
+              ) : null}
+              {error ? <FieldError>{error}</FieldError> : null}
+            </div>
+          ) : undefined
+        }
+      >
+        {showUseSaved ? (
+          <Button size="xs" variant="outline" disabled={filling} pending={filling} onClick={() => void fillSaved()}>
+            Use saved IU login
+          </Button>
+        ) : null}
+        <Button size="xs" variant="ghost" disabled={signingIn || signingOut} onClick={() => void signIn()}>
+          {signingIn ? <Spinner /> : null}
+          {signingIn ? "Signing in…" : "Sign in again"}
+        </Button>
+        <Button size="xs" variant="ghost-destructive" disabled={signingIn} onClick={() => setConfirm(true)} pending={signingOut}>
+          Sign out
+        </Button>
+        <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Sign out of IU REALLMS?" confirm="Sign out" destructive onConfirm={() => void signOut()}>
+          <p>Phaethon deletes your IU REALLMS session from this computer’s keychain. Conversations that use IU REALLMS stop answering until you sign in again.</p>
+        </ConfirmDialog>
+      </Row>
+    );
+  }
+
+  return (
+    <Row
+      label="IU account"
+      description={
+        creds?.saved && creds.autoFill && creds.username
+          ? `Using saved IU login (${creds.username})`
+          : "Signs in at reallms.rescloud.iu.edu with your IU account."
+      }
+      below={error ? <FieldError>{error}</FieldError> : undefined}
+    >
+      {showUseSaved ? (
+        <Button size="xs" variant="outline" disabled={filling} pending={filling} onClick={() => void fillSaved()}>
+          Use saved IU login
+        </Button>
+      ) : null}
+      <Button size="xs" disabled={signingIn} onClick={() => void signIn()}>
+        {signingIn ? <Spinner /> : null}
+        {signingIn ? "Signing in…" : "Sign in with IU"}
+      </Button>
+    </Row>
+  );
+}
 
 export function KeyRow({ p, autoFocus, onChanged }: { p: ProviderInfo; autoFocus?: boolean; onChanged: () => Promise<void> }) {
   const [replacing, setReplacing] = useState(false);
@@ -56,7 +176,6 @@ export function KeyRow({ p, autoFocus, onChanged }: { p: ProviderInfo; autoFocus
   const [confirm, setConfirm] = useState(false);
   const editing = !p.hasKey || replacing;
   const id = `key-${p.id}`;
-  const token = TOKEN_KEYS[p.id];
   const expiry = keyExpiry(p.keyExpiresAt);
 
   const submit = async (skipCheck = false) => {
@@ -129,7 +248,7 @@ export function KeyRow({ p, autoFocus, onChanged }: { p: ProviderInfo; autoFocus
       aside={
         p.keysUrl ? (
           <a href={p.keysUrl} target="_blank" rel="noreferrer noopener" className="text-primary text-xs hover:underline">
-            {token?.link ?? "Get a key at"} {host(p.keysUrl)}
+            Get a key at {host(p.keysUrl)}
           </a>
         ) : p.key === "optional" ? (
           <span className="text-subtle-foreground text-xs">Only if your server asks for one</span>
@@ -176,7 +295,6 @@ export function KeyRow({ p, autoFocus, onChanged }: { p: ProviderInfo; autoFocus
           Check and save
         </Button>
       </form>
-      {token ? <p className="text-muted-foreground text-xs">{token.hint}</p> : null}
       {busy === "check" ? (
         <p role="status" className="text-muted-foreground text-xs">
           Asking {p.name} whether the key works…
@@ -300,7 +418,15 @@ export function ModelRow({ p, settings, onChanged }: { p: ProviderInfo; settings
   return (
     <Row
       label="Default model"
-      description={blocked ? (need?.field === "key" ? "Add a key to see the models." : "Add the address to see the models.") : "For chats that don’t name a model."}
+      description={
+        blocked
+          ? need?.field === "key"
+            ? p.id === "reallms"
+              ? "Sign in with IU to see the models."
+              : "Add a key to see the models."
+            : "Add the address to see the models."
+          : "For chats that don’t name a model."
+      }
       below={error ? <FieldError>{error}</FieldError> : undefined}
     >
       {busy ? <Spinner size="sm" tone="muted" /> : null}

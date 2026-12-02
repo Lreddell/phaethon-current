@@ -20,6 +20,8 @@ import { addressOf, nameOf, type MailSummary } from "../mail/types.ts";
 import { readSchedules, type Schedule } from "./schedules.ts";
 import { jobBaseline, registerJob, setDynamicJobs, type JobDef, type Ready } from "./scheduler.ts";
 import { notifyLater } from "../background/background.ts";
+import { CANVAS_SYNC_JOB_ID, canvasSyncCron, readLmsSyncSettings, runCanvasAutoSync } from "../lms/auto-sync.ts";
+import { connections as lmsConnections } from "../lms/service.ts";
 
 /**
  * The jobs Phaethon runs by itself, and the person's schedules as jobs.
@@ -344,6 +346,24 @@ export const DIGEST: JobDef = {
   },
 };
 
+// ---- Canvas auto-sync -----------------------------------------------------------
+
+export const CANVAS_SYNC: JobDef = {
+  id: CANVAS_SYNC_JOB_ID,
+  title: "Sync Canvas courses",
+  description: "Refreshes imported Canvas courses in the background. Signs back in automatically when Duo isn’t needed.",
+  cron: () => canvasSyncCron(),
+  defaultOn: false,
+  optional: true,
+  model: false,
+  ready: () => {
+    if (!readLmsSyncSettings().autoSyncCanvas) return { ok: false, reason: "Turned off in Settings › Courses." };
+    const any = lmsConnections().some((c) => c.kind === "canvas" && c.courses.length > 0);
+    return any ? { ok: true } : { ok: false, reason: "No imported Canvas courses to sync yet." };
+  },
+  run: (signal) => runCanvasAutoSync({ signal, notify: true }),
+};
+
 // ---- The person's schedules -------------------------------------------------------
 
 const RUN_LIMIT_MS = 10 * 60_000;
@@ -399,5 +419,6 @@ export function registerBuiltinJobs(): void {
   registerJob(REVIEW);
   registerJob(MAIL_PEOPLE);
   registerJob(DIGEST);
+  registerJob(CANVAS_SYNC);
   setDynamicJobs(scheduleJobs);
 }

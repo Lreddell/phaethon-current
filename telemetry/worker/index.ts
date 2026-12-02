@@ -3,7 +3,7 @@ import { authenticate, login, logout } from "./auth.ts";
 import type { Env } from "./bindings.ts";
 import { eventDetail, exportEvents, listEvents, overview } from "./events.ts";
 import { errorResponse, HttpError, json, withSecurityHeaders } from "./http.ts";
-import { ingest } from "./ingest.ts";
+import { ingest, ingestSite, siteCorsHeaders, sitePreflight } from "./ingest.ts";
 import { maintain } from "./maintain.ts";
 import { staffRoute } from "./staff.ts";
 
@@ -19,6 +19,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       ? env.ASSETS.fetch(request)
       : new Response("Console assets unavailable", { status: 404 });
   }
+  if (method === "OPTIONS" && pathname === "/api/site") return sitePreflight(request, env);
+  if (method === "POST" && pathname === "/api/site") return ingestSite(request, env);
   if (method === "POST" && pathname === "/api/ingest") return ingest(request, env);
   if (method === "POST" && pathname === "/api/login") return login(request, env);
 
@@ -47,6 +49,15 @@ export default {
       response = await route(request, env);
     } catch (error) {
       response = errorResponse(error);
+      const url = new URL(request.url);
+      if (url.pathname === "/api/site") {
+        const cors = siteCorsHeaders(request, env);
+        if (cors) {
+          const headers = new Headers(response.headers);
+          for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+          response = new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+        }
+      }
     }
     return withSecurityHeaders(request, response);
   },

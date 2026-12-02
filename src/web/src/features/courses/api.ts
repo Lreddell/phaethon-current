@@ -14,10 +14,24 @@ import type {
   SpaceSummary,
 } from "./lib/types";
 
+export type LmsSyncIntervalHours = 1 | 3 | 6 | 12 | 24;
+export type LmsSyncSettings = {
+  autoSyncCanvas: boolean;
+  intervalHours: LmsSyncIntervalHours;
+};
+
 export const lmsSchools = (kind: LmsKind, query: string) => invoke<LmsSchool[]>("lms_schools", { kind, query });
 /** Opens the sign-in window natively; rejects "cancelled" when it is closed. */
-export const lmsConnect = (kind: LmsKind, address: string, schoolName?: string) =>
-  invoke<LmsConnection>("lms_connect", schoolName ? { kind, address, schoolName } : { kind, address });
+export const lmsConnect = (kind: LmsKind, address: string, schoolName?: string, useSavedCredentials?: boolean) =>
+  invoke<LmsConnection>("lms_connect", {
+    kind,
+    address,
+    ...(schoolName ? { schoolName } : {}),
+    ...(useSavedCredentials !== undefined ? { useSavedCredentials } : {}),
+  });
+export const lmsSyncSettingsGet = () => invoke<LmsSyncSettings>("lms_sync_settings_get");
+export const lmsSyncSettingsSet = (patch: Partial<LmsSyncSettings>) => invoke<LmsSyncSettings>("lms_sync_settings_set", patch);
+export const lmsAutoSyncNow = () => invoke<{ summary: string }>("lms_auto_sync_now");
 export const lmsConnections = () => invoke<LmsConnection[]>("lms_connections");
 export const lmsSiteIcon = (connection: string) => invoke<{ dataUrl: string | null }>("lms_site_icon", { connection });
 export const lmsCourses = (connection: string) => invoke<LmsCourse[]>("lms_courses", { connection });

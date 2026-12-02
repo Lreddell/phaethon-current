@@ -12,6 +12,7 @@ export async function maintain(env: Env): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM rate_limits WHERE expires_at <= ?").bind(now),
+    env.DB.prepare("DELETE FROM site_events WHERE expires_at <= ?").bind(now),
     env.DB.prepare(
       `DELETE FROM replays WHERE expires_at <= ?
        AND NOT EXISTS (SELECT 1 FROM events WHERE events.id = replays.id)`,

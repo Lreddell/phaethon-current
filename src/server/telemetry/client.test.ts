@@ -327,4 +327,94 @@ describe("chat turns", () => {
     await sent(2);
     expect(received.map((e) => JSON.parse(e.payload).data.outcome)).toEqual(["failed", "cancelled"]);
   });
+
+  it("records provider, model, fallback, first token latency, errorCode, attachments, and school while omitting unsafe models", async () => {
+    const c = client();
+    c.save(ALL);
+    const turn = recordTurn("phaethon", "hi", c.grant("traces"), c, {
+      provider: "reallms",
+      model: "https://private-custom-endpoint/model",
+      isFallback: true,
+      fallbackFromBackend: "codex-cli",
+      fallbackFromProvider: "codex-cli",
+      attachmentCount: 2,
+      school: "iu",
+    });
+    turn.event({ kind: "text", delta: "partial" });
+    turn.event({ kind: "error", code: "rateLimit", message: "too many requests" });
+    turn.finish(false);
+    await sent(1);
+    const payload = JSON.parse(received[0]!.payload);
+    expect(payload.data).toMatchObject({
+      backend: "phaethon",
+      provider: "reallms",
+      outcome: "failed",
+      errorCode: "rateLimit",
+      isFallback: true,
+      fallbackFromBackend: "codex-cli",
+      fallbackFromProvider: "codex-cli",
+      attachmentCount: 2,
+      school: "iu",
+    });
+    expect(typeof payload.data.firstTokenMs).toBe("number");
+    expect(payload.data.model).toBeUndefined();
+  });
+});
+
+describe("sessions, cohorts, and flush", () => {
+  it("attaches sessionId/cohortId only to usage/diagnostics and erases cohort file immediately on opt-out", async () => {
+    const cohortPath = path.join(path.dirname(file), "telemetry-cohort.json");
+    const c = client();
+    c.save(ALL);
+    capture(c, "usage");
+    capture(c, "diagnostics");
+    capture(c, "reports");
+    capture(c, "traces");
+    await sent(4);
+
+    const byCat = Object.fromEntries(received.map((e) => [categoryOf(e), JSON.parse(e.payload)]));
+    expect(byCat.usage.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(byCat.diagnostics.sessionId).toBe(byCat.usage.sessionId);
+    expect(byCat.usage.cohortId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(byCat.diagnostics.cohortId).toBe(byCat.usage.cohortId);
+    expect(byCat.reports.sessionId).toBeUndefined();
+    expect(byCat.reports.cohortId).toBeUndefined();
+    expect(byCat.traces.sessionId).toBeUndefined();
+    expect(byCat.traces.cohortId).toBeUndefined();
+    expect(fs.existsSync(cohortPath)).toBe(true);
+
+    // Reusing a new client keeps cohortId across launches, with a fresh sessionId.
+    const nextLaunch = client();
+    capture(nextLaunch, "usage");
+    await sent(5);
+    const launchPayload = JSON.parse(received[4]!.payload);
+    expect(launchPayload.sessionId).not.toBe(byCat.usage.sessionId);
+    expect(launchPayload.cohortId).toBe(byCat.usage.cohortId);
+
+    // Disabling usage deletes the cohort file immediately and omits cohortId from diagnostics-only events.
+    nextLaunch.save({ ...ALL, usage: false });
+    expect(fs.existsSync(cohortPath)).toBe(false);
+    capture(nextLaunch, "diagnostics");
+    await sent(6);
+    const diagOnly = JSON.parse(received[5]!.payload);
+    expect(diagOnly.sessionId).toBe(launchPayload.sessionId);
+    expect(diagOnly.cohortId).toBeUndefined();
+    expect(fs.existsSync(cohortPath)).toBe(false);
+  });
+
+  it("flushes ready events promptly and bails early when retries exceed the flush deadline", async () => {
+    const c = client({ retryMs: [5000] });
+    c.save(ALL);
+    capture(c, "usage");
+    await c.flush(500);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    request.mockResolvedValue(new Response(null, { status: 503 }));
+    const backedOff = client({ retryMs: [5000] });
+    backedOff.save(ALL);
+    capture(backedOff, "usage");
+    const started = Date.now();
+    await backedOff.flush(500);
+    expect(Date.now() - started).toBeLessThan(350);
+  });
 });
