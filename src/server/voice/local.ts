@@ -12,7 +12,7 @@ import { nativeEnvironment, runNative } from "../integrations/native-process.ts"
 import { Providers } from "../integrations/registry.ts";
 import { commands, Refusal, type Channel } from "../rpc/registry.ts";
 import { installSpeechModel, speechModel, speechModelPath } from "./model.ts";
-import { bundledSpeechAvailable, transcribeBundled } from "./bundled.ts";
+import { bundledSpeechError, transcribeBundled } from "./bundled.ts";
 
 type Engine = { path: string; stamp: string };
 type Settings = { version: 1; engine?: Engine; language: SpeechLanguage };
@@ -107,10 +107,10 @@ async function status(): Promise<SpeechStatus> {
   const { engine, language } = settings();
   const modelInstalled = await verifyModel(speechModelPath(), AbortSignal.timeout(7000)).then(() => true, () => false);
   const desktop = host().available;
-  const canPrepare = desktop && (engineIsCurrent(engine) || bundledSpeechAvailable());
-  const reason = !desktop ? "Local microphone capture is available in the Phaethon desktop app."
-    : !canPrepare ? "Local voice input is unavailable in this build."
-    : !modelInstalled ? "Voice input prepares automatically the first time you record." : undefined;
+  const unavailable = !desktop ? "Local microphone capture is available in the Phaethon desktop app."
+    : engineIsCurrent(engine) ? undefined : bundledSpeechError();
+  const canPrepare = !unavailable;
+  const reason = unavailable ?? (!modelInstalled ? "Voice input prepares automatically the first time you record." : undefined);
   return { desktop, canPrepare, engine: engine?.path ?? null, model: speechModel.name, modelBytes: speechModel.bytes, modelInstalled, language, ready: !reason, reason };
 }
 
@@ -180,7 +180,8 @@ commands({
     capture = current;
     const signal = AbortSignal.any([ctx.signal, current.abort.signal, AbortSignal.timeout(300_000)]);
     try {
-      if (!engineIsCurrent(settings().engine) && !bundledSpeechAvailable()) throw new Refusal("Local voice input is unavailable in this build.");
+      const unavailable = engineIsCurrent(settings().engine) ? undefined : bundledSpeechError();
+      if (unavailable) throw new Refusal(unavailable);
       try { await verifyModel(speechModelPath(), signal); }
       catch {
         signal.throwIfAborted();

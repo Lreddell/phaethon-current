@@ -17,9 +17,14 @@ type Whisper = {
 const require = createRequire(import.meta.url);
 const packageName = `@fugood/node-whisper-${process.platform}-${process.arch}`;
 
-export function bundledSpeechAvailable(): boolean {
-  try { return typeof (require(packageName) as Whisper).WhisperContext === "function"; }
-  catch { return false; }
+export function bundledSpeechError(): string | undefined {
+  try {
+    if (typeof (require(packageName) as Whisper).WhisperContext === "function") return;
+  } catch (error) {
+    if (process.platform === "linux" && error instanceof Error && error.message.startsWith("libgomp.so.1:"))
+      return "Voice input needs the OpenMP runtime. Install it through your system’s software manager or use Phaethon’s Debian package.";
+  }
+  return "Local voice input is unavailable in this build.";
 }
 
 export async function transcribeBundled(model: string, wav: Buffer, language: SpeechLanguage, signal: AbortSignal): Promise<string> {
