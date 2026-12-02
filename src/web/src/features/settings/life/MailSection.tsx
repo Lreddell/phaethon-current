@@ -35,6 +35,7 @@ import {
 import { cn } from "@/lib/utils";
 import { EmptyRow, Loader, Row, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
 import { SmallSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
+import { ProviderConnectors } from "./ProviderConnectors";
 import { ShortcutsGroup } from "./ShortcutsGroup";
 
 /**
@@ -328,6 +329,7 @@ export function MailSection() {
   const { pending, save } = useMailSetting(state);
   return (
     <>
+      <ProviderConnectors spaces={spaces} />
       <SettingsGroup label="Mail apps" action={<Button size="xs" variant="outline" onClick={() => void state.reload()}>Refresh providers</Button>}>
         <Loader state={state} errorTitle="Couldn’t read the mail settings" skeleton={<SkeletonRows count={2} className="px-3 py-2" />}>
           {(v) => (v.apps.length ? v.apps.map((a) => {

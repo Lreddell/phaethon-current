@@ -121,3 +121,37 @@ test("IU REALLMS takes a sign-in token, shows when it expires, and lists its mod
     server.close();
   }
 });
+
+test("provider connector setup links and space access are available in Settings", async ({ page }) => {
+  const { nodeCli } = await import("../tests/cli");
+  const { pathToFileURL } = await import("node:url");
+  const fake = pathToFileURL(path.resolve(import.meta.dirname, "../src/server/cli/__tests__/fakes/fake-codex.mjs")).href;
+  core = await startCore({
+    setup: (home) => {
+      fs.mkdirSync(path.join(home, "fake"));
+      nodeCli(home, "codex", `import ${JSON.stringify(fake)};\n`);
+    },
+    env: {
+      PHAETHON_CODEX_BIN: path.join("__HOME__", process.platform === "win32" ? "codex.cmd" : "codex"),
+      FAKE_DIR: path.join("__HOME__", "fake"),
+    },
+  });
+  await core.open(page);
+  await openSettings(page);
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Mail & connectors" }).click();
+  await expect(page.getByRole("link", { name: "Open ChatGPT apps" })).toHaveAttribute("href", "https://chatgpt.com/apps");
+  await expect(page.getByRole("link", { name: "Open Claude connectors" })).toHaveAttribute("href", "https://claude.ai/customize/connectors");
+  await expect(page.getByRole("link", { name: "Open Gemini apps" })).toBeVisible();
+  await page.getByRole("button", { name: "Manage ChatGPT apps in Codex" }).click();
+  const calendar = page.getByRole("checkbox", { name: "Fixture Calendar" });
+  await expect(calendar).toBeEnabled();
+  await calendar.check();
+  await expect(calendar).toBeEnabled();
+  await expect(calendar).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Fixture Slack" })).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Set up Fixture Slack" })).toHaveAttribute("href", "https://chatgpt.com/apps/fixture-slack");
+  await page.getByRole("combobox", { name: "Space for provider connectors" }).click();
+  await page.getByRole("option", { name: "Work", exact: true }).click();
+  await expect(calendar).toBeEnabled();
+  await expect(calendar).not.toBeChecked();
+});

@@ -6,6 +6,7 @@ import type { AgentEvent, ErrorCode, UiRecord } from "../../shared/agent.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { claim, release, turnKey, type Run } from "../core/runs.ts";
 import { load, recordBlock, save, stamped, userMessage, type Block, type Message, type Record_ } from "../core/thread.ts";
+import { providerConnectorAccess } from "./provider-connector-access.ts";
 import { toolHost, type ToolHost } from "./phaethon-tools.ts";
 import { openTurnTools } from "./mcp-http.ts";
 import { realpath } from "../core/fsx.ts";
@@ -15,7 +16,7 @@ import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
 import { finishChild, type DriveContext, type Driver, type Invocation } from "./drive.ts";
 import * as gemini from "./gemini.ts";
-import { binary, cliCommand, sessionTag } from "./instances.ts";
+import { binary, cliCommand, sessionTag, launch } from "./instances.ts";
 import { isExecutable, spawnInGroup, stopGroup, type GroupChild } from "./process.ts";
 import { attachmentNote, cliPrompt, cliTurn, systemText } from "./prompt.ts";
 import { getReasoning } from "./reasoning.ts";
@@ -214,8 +215,11 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   let session: string | null = null;
   // What Phaethon's tools did in this turn (a memory saved, a person added, an email card), shown now and saved with the reply.
   const lifeRecords: Record_[] = [];
+  const connectors = cli === "gemini" ? [] : providerConnectorAccess(req.space, cli, launch(req.configDir)?.id ?? cli);
   const tools = toolHost({
     space: req.space,
+    claudeConnectors: cli === "claude" ? connectors : undefined,
+    configDir: req.configDir,
     thread: req.thread,
     signal: run.abort.signal,
     onRecord: (r) => {
@@ -227,7 +231,7 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   const mcp = cli === "codex" ? undefined : await openMcpForTurn(tools).catch((e) => (coreLog.warn("Phaethon's tools couldn't be offered over MCP", { error: String(e) }), undefined));
   try {
   for (;;) {
-    const ctx = { space: req.space, spaceDir: req.spaceDir, workingDir, prompt: cliPrompt(ask, msgs, resume === null), mode, resume, model, reasoning, dirs, granted, fullAccess: req.fullAccess, run, tools, ...(mcp ? { mcp: mcp.info } : {}) };
+    const ctx = { space: req.space, spaceDir: req.spaceDir, workingDir, prompt: cliPrompt(ask, msgs, resume === null), mode, resume, model, reasoning, dirs, granted, fullAccess: req.fullAccess, run, tools, codexConnectors: cli === "codex" ? connectors : undefined, ...(mcp ? { mcp: mcp.info } : {}) };
     const attempt = await drive(req, ctx, emit, send, state);
     if (attempt.kind === "stale") {
       // The session is gone (deleted, or made elsewhere): start afresh, with the conversation so far.
