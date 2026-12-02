@@ -97,7 +97,8 @@ try {
     $recipients = $mail.Recipients
     try { while ($recipients.Count -gt 0) { $recipients.Remove(1) } } finally { Release $recipients }
   } else { $mail = $outlook.CreateItem(0) }
-  $mail.SendUsingAccount = $selected
+  # Set the COM account by reference. PowerShell property assignment can leave it unset.
+  [void]($mail.GetType().InvokeMember('SendUsingAccount', [Reflection.BindingFlags]::PutRefDispProperty, $null, $mail, [object[]](,$selected)))
   $sender = $mail.SendUsingAccount
   $senderStore = $null
   try {
