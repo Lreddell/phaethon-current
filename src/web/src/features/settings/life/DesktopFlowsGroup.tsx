@@ -36,13 +36,13 @@ export function DesktopFlowsGroup() {
       <SettingsGroup label="Power Automate for desktop" action={
         <>
           <Button size="xs" variant="ghost-muted" disabled={pending} onClick={() => void state.reload()}>Refresh</Button>
-          {state.data?.available ? <Button size="xs" variant="outline" disabled={pending} onClick={() => { setName(""); setUrl(""); setError(null); setAdding(true); }}>Register flow</Button> : null}
+          {state.data?.available ? <Button size="xs" variant="ghost" disabled={pending} onClick={() => { setName(""); setUrl(""); setError(null); setAdding(true); }}>Add flow</Button> : null}
         </>
       }>
         <Loader state={state} errorTitle="Couldn’t load desktop flows">
           {(view) => (
             <>
-              {view.available && !view.flows.length ? <EmptyRow>Register a flow using the run URL in Power Automate’s flow properties.</EmptyRow> : null}
+              {view.available && !view.flows.length ? <EmptyRow>Add a flow you already use in Power Automate.</EmptyRow> : null}
               {!view.available ? <EmptyRow>Install and sign in to Power Automate for desktop to use desktop flows.</EmptyRow> : null}
               {view.flows.map((flow) => (
                 <Row key={flow.id} label={flow.name} description={flow.lastRequest ? `Launch requested ${new Date(flow.lastRequest.at).toLocaleString()}. Check status in Power Automate.` : undefined}>
@@ -57,17 +57,18 @@ export function DesktopFlowsGroup() {
       </SettingsGroup>
       <Dialog open={adding} onOpenChange={(open) => { if (!pending) setAdding(open); }}>
         <DialogPopup>
-          <DialogHeader><DialogTitle>Register a desktop flow</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Add a Power Automate flow</DialogTitle></DialogHeader>
           <DialogPanel className="space-y-3">
             <Label htmlFor="desktop-flow-name">Name</Label>
             <Input id="desktop-flow-name" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
-            <Label htmlFor="desktop-flow-url">Run URL from Power Automate</Label>
+            <Label htmlFor="desktop-flow-url">Run link</Label>
             <Input id="desktop-flow-url" value={url} maxLength={512} onChange={(event) => setUrl(event.target.value)} />
+            <p className="text-muted-foreground text-xs">Open the flow in Power Automate and copy the run link from Properties.</p>
             <FieldError>{error}</FieldError>
           </DialogPanel>
           <DialogFooter>
             <Button size="sm" variant="outline" disabled={pending} onClick={() => setAdding(false)}>Cancel</Button>
-            <Button size="sm" pending={pending} disabled={!name.trim() || !url.trim()} onClick={() => void change(() => invoke("desktop_flow_register", { name, url }))}>Register</Button>
+            <Button size="sm" pending={pending} disabled={!name.trim() || !url.trim()} onClick={() => void change(() => invoke("desktop_flow_register", { name, url }))}>Add flow</Button>
           </DialogFooter>
         </DialogPopup>
       </Dialog>
