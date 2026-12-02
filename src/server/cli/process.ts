@@ -180,48 +180,59 @@ export function spawnInGroup(bin: string, args: string[], opts: SpawnOptions): P
     }
   }
 
+  let exit: Exit | undefined;
+  let watchPipe: (Readable & { unref?: () => void }) | null = null;
+  const exited = new Promise<Exit>((done) => {
+    child.once("exit", (code, signal) => {
+      exit = { code, signal };
+      const pid = child.pid;
+      // Whatever the CLI started dies with it (and the watcher with them).
+      if (pid) {
+        if (unix) killGroup(pid, "SIGKILL");
+        opts.run?.groups.delete(pid);
+      }
+      closeJob();
+      watchPipe?.destroy();
+      done(exit);
+    });
+  });
+
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let stderrEnded = false;
+  const stderrDone = new Promise<void>((done) => {
+    child.stderr!.on("data", (d: Buffer) => {
+      if (size < STDERR_CAP) {
+        const take = d.subarray(0, STDERR_CAP - size);
+        chunks.push(take);
+        size += take.length;
+      }
+    });
+    child.stderr!.once("close", () => {
+      stderrEnded = true;
+      done();
+    });
+    child.stderr!.on("error", () => {});
+  });
+  child.stdout!.on("error", () => {});
+  child.stdin?.on("error", () => {});
+
   return new Promise<GroupChild>((resolve, reject) => {
-    child.once("error", (e) => reject(e));
+    child.once("error", (e) => {
+      closeJob();
+      reject(e);
+    });
     child.once("spawn", () => {
       const pid = child.pid!;
-      opts.run?.groups.add(pid);
-      const watchPipe = unix ? (child.stdio[3] as (Readable & { unref?: () => void }) | null) : null;
-      // The watcher pipe must not keep the core running by itself.
-      watchPipe?.unref?.();
-      watchPipe?.on("error", () => {});
-
-      let exit: Exit | undefined;
-      const exited = new Promise<Exit>((done) => {
-        child.once("exit", (code, signal) => {
-          exit = { code, signal };
-          // Whatever the CLI started dies with it (and the watcher with them).
-          if (unix) killGroup(pid, "SIGKILL");
-          closeJob();
-          opts.run?.groups.delete(pid);
-          watchPipe?.destroy();
-          done(exit);
-        });
-      });
-
-      const chunks: Buffer[] = [];
-      let size = 0;
-      let stderrEnded = false;
-      const stderrDone = new Promise<void>((done) => {
-        child.stderr!.on("data", (d: Buffer) => {
-          if (size < STDERR_CAP) {
-            const take = d.subarray(0, STDERR_CAP - size);
-            chunks.push(take);
-            size += take.length;
-          }
-        });
-        child.stderr!.once("close", () => {
-          stderrEnded = true;
-          done();
-        });
-        child.stderr!.on("error", () => {});
-      });
-      child.stdout!.on("error", () => {});
-      child.stdin?.on("error", () => {});
+      if (!exit) opts.run?.groups.add(pid);
+      watchPipe = unix ? (child.stdio[3] as (Readable & { unref?: () => void }) | null) : null;
+      if (exit) {
+        watchPipe?.destroy();
+      } else {
+        // The watcher pipe must not keep the core running by itself.
+        watchPipe?.unref?.();
+        watchPipe?.on("error", () => {});
+      }
       // Write errors mean the CLI already exited; its exit status says why.
       if (opts.input !== undefined) child.stdin?.end(opts.input);
 

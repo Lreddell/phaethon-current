@@ -15,9 +15,10 @@ export interface StaffSession {
   token_hash: string;
 }
 
-const RATE_LIMITS = {
+export const RATE_LIMITS = {
   login: { windowMs: 15 * MINUTE_MS, global: 120, perAddress: 20 },
-  ingest: { windowMs: MINUTE_MS, global: 2000, perAddress: 60 },
+  ingest: { windowMs: MINUTE_MS, global: 5000, perAddress: 300 },
+  site: { windowMs: MINUTE_MS, global: 5000, perAddress: 180 },
 } as const;
 
 /** Counts one request against `limit` per fixed window of `windowMs`, throwing 429 once over. */

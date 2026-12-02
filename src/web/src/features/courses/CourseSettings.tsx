@@ -1,19 +1,46 @@
-import { useEffect, useState } from "react";
-import { SurfaceError } from "@/components/errors";
+import { useCallback, useEffect, useId, useState } from "react";
+import { cleanMessage, SurfaceError } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { SiteMark } from "@/components/site-mark";
 import { icons } from "@/components/icons";
 import { SkeletonCard } from "@/components/skeletons";
+import { toast } from "@/components/toast";
 import { Truncate } from "@/components/truncate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { useDelayed } from "@/hooks/use-delayed";
+import { getIuCredentials, type IuCredentialsStatus } from "@/lib/iu-credentials";
+import { isIuProfile } from "@/lib/school";
+import { getSettings, type Settings } from "@/features/settings/providers/api";
+import {
+  lmsAutoSyncNow,
+  lmsSyncSettingsGet,
+  lmsSyncSettingsSet,
+  type LmsSyncIntervalHours,
+  type LmsSyncSettings,
+} from "./api";
 import { ConnectDialog } from "./components/ConnectDialog";
 import { DisconnectDialog } from "./components/DisconnectDialog";
+import { IuLoginCard } from "./components/IuLoginCard";
 import { SpaceAccess } from "./components/SpaceAccess";
 import { connectionName, hostOf, kindLabel, whenText } from "./lib/sites";
 import type { LmsConnection } from "./lib/types";
 import { useCourses } from "./store";
+
+const SYNC_INTERVAL_OPTIONS: { value: LmsSyncIntervalHours; label: string }[] = [
+  { value: 1, label: "Every hour" },
+  { value: 3, label: "Every 3 hours" },
+  { value: 6, label: "Every 6 hours" },
+  { value: 12, label: "Every 12 hours" },
+  { value: 24, label: "Once a day" },
+];
+
+function intervalLabel(hours: number): string {
+  return SYNC_INTERVAL_OPTIONS.find((o) => o.value === hours)?.label ?? `Every ${hours} hours`;
+}
 
 function Group({ label, action, children }: { label: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -35,13 +62,65 @@ export function CourseSettings() {
   const [connect, setConnect] = useState(false);
   const [again, setAgain] = useState<LmsConnection | null>(null);
   const [disconnecting, setDisconnecting] = useState<LmsConnection | null>(null);
+  const [syncSettings, setSyncSettings] = useState<LmsSyncSettings | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncSaving, setSyncSaving] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [iuCreds, setIuCreds] = useState<IuCredentialsStatus | null>(null);
+  const autoSyncId = useId();
   const showConnSkeleton = useDelayed(connections.loading && !connections.data);
+
+  const loadSyncSettings = useCallback(async () => {
+    setSyncError(null);
+    try {
+      setSyncSettings(await lmsSyncSettingsGet());
+    } catch (e) {
+      setSyncError(cleanMessage(e));
+    }
+  }, []);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadSyncSettings();
+    void getSettings().then(setSettings, () => {});
+    void getIuCredentials().then(setIuCreds, () => {});
+  }, [load, loadSyncSettings]);
+
+  async function updateSyncSettings(patch: Partial<LmsSyncSettings>) {
+    const prev = syncSettings;
+    if (prev) setSyncSettings({ ...prev, ...patch });
+    setSyncSaving(true);
+    try {
+      const next = await lmsSyncSettingsSet(patch);
+      setSyncSettings(next);
+    } catch (e) {
+      if (prev) setSyncSettings(prev);
+      toast.error("Couldn’t save Canvas auto-sync setting", cleanMessage(e));
+    } finally {
+      setSyncSaving(false);
+    }
+  }
+
+  async function handleSyncNow() {
+    setSyncingNow(true);
+    try {
+      const { summary } = await lmsAutoSyncNow();
+      void useCourses.getState().loadConnections();
+      if (/needs .*sign-in/i.test(summary)) {
+        toast.show({ type: "warning", title: summary });
+      } else {
+        toast.success(summary);
+      }
+    } catch (e) {
+      toast.error("Couldn’t sync Canvas courses", cleanMessage(e));
+    } finally {
+      setSyncingNow(false);
+    }
+  }
 
   const list = connections.data ?? [];
+  const showIu = isIuProfile({ settings, connections: list, iuCreds });
 
   return (
     <div className="flex flex-col gap-6">
@@ -98,6 +177,67 @@ export function CourseSettings() {
           </div>
         )}
       </Group>
+
+      <Group label="Canvas auto-sync">
+        {syncError && !syncSettings ? (
+          <SurfaceError title="Couldn’t load Canvas auto-sync settings" message={syncError} onRetry={() => void loadSyncSettings()} />
+        ) : (
+          <div className="divide-y overflow-hidden rounded-card border bg-card">
+            <div className="flex min-h-12 items-center justify-between gap-4 px-4 py-2.5">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <label htmlFor={autoSyncId} className="cursor-pointer text-foreground text-sm">
+                  Sync Canvas automatically
+                </label>
+                <p className="text-muted-foreground text-xs">
+                  {showIu
+                    ? "Refreshes imported Canvas courses in the background when Duo isn’t needed."
+                    : "Refreshes imported Canvas courses in the background when sign-in isn’t needed."}
+                </p>
+              </div>
+              <Switch
+                id={autoSyncId}
+                checked={syncSettings?.autoSyncCanvas ?? false}
+                disabled={!syncSettings || syncSaving}
+                aria-busy={syncSaving || undefined}
+                onCheckedChange={(v) => void updateSyncSettings({ autoSyncCanvas: v })}
+              />
+            </div>
+            {syncSettings?.autoSyncCanvas ? (
+              <div className="flex min-h-11 flex-wrap items-center justify-between gap-3 px-4 py-2">
+                <span className="text-foreground text-sm">Sync frequency</span>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={String(syncSettings.intervalHours)}
+                    onValueChange={(v) => v != null && void updateSyncSettings({ intervalHours: Number(v) as LmsSyncIntervalHours })}
+                    disabled={syncSaving}
+                  >
+                    <SelectTrigger size="sm" aria-label="Canvas sync frequency" className="w-36">
+                      <SelectValue>{(v: string | null) => (v ? intervalLabel(Number(v)) : "")}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {SYNC_INTERVAL_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={String(opt.value)}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  <Button size="xs" variant="outline" disabled={syncingNow} onClick={() => void handleSyncNow()}>
+                    {syncingNow ? <Spinner size="sm" /> : <Icon icon={icons.sync} className="size-3.5" />}
+                    {syncingNow ? "Syncing…" : "Sync now"}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </Group>
+
+      {showIu ? (
+        <Group label="IU login">
+          <IuLoginCard />
+        </Group>
+      ) : null}
 
       <Group label="Which space sees which course">
         <SpaceAccess />

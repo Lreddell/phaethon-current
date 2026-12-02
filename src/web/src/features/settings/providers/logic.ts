@@ -125,8 +125,15 @@ export function addedProviders(settings: Settings): ProviderInfo[] {
 export type Need = { field: "key" | "url" | "model"; text: string } | null;
 export function providerNeed(p: ProviderInfo, settings: Pick<Settings, "model">, now = Date.now()): Need {
   if (p.editableBase && !p.baseUrl) return { field: "url", text: "Add the server’s address." };
-  if (p.key === "required" && !p.hasKey) return { field: "key", text: `Add your ${p.name} API key.` };
-  if (p.hasKey && p.keyExpiresAt != null && p.keyExpiresAt <= now) return { field: "key", text: `Your ${p.name} key has expired. Paste a new one.` };
+  if (p.key === "required" && !p.hasKey) {
+    return { field: "key", text: p.id === "reallms" ? "Sign in with your IU account." : `Add your ${p.name} API key.` };
+  }
+  if (p.hasKey && p.keyExpiresAt != null && p.keyExpiresAt <= now) {
+    return {
+      field: "key",
+      text: p.id === "reallms" ? "Your IU REALLMS sign-in has expired. Sign in again." : `Your ${p.name} key has expired. Paste a new one.`,
+    };
+  }
   if (!providerModel(p, settings)) return { field: "model", text: "Choose a model." };
   return null;
 }

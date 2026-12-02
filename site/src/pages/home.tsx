@@ -1,14 +1,15 @@
-import { Menu } from "@base-ui/react/menu";
-import { ArrowDown01Icon, ArrowRight02Icon, GithubIcon } from "@hugeicons/core-free-icons";
+import { ArrowRight02Icon, GithubIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { formatVersion, platformName, size, when } from "../format.ts";
-import { REPO_URL, RELEASES_URL, type BuildState, type Platform, type Snapshot } from "../github.ts";
-import { Container, PLATFORMS, type Live } from "../layout.tsx";
-import { PlatformLogo } from "../logos.tsx";
+import { trackSiteEvent } from "../analytics.ts";
+import { AppWindow } from "../app-window.tsx";
+import { DownloadButton } from "../download-button.tsx";
+import { formatVersion, size, when } from "../format.ts";
+import { REPO_URL, type BuildState, type Platform, type Snapshot } from "../github.ts";
+import { Container, type Live } from "../layout.tsx";
 import { mountShader } from "../shader.ts";
 import { Chapters, WorksWith } from "./chapters.tsx";
 
@@ -46,8 +47,12 @@ function Hero({ snap, platform, loading }: { snap: Snapshot; platform: Platform;
           Phaethon is a free app for your computer that puts your AI in one place. Use Claude, GPT or a model that runs on your own machine, and give each part of your life its own space, saved as files you keep.
         </p>
         <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-          <DownloadButton snap={snap} platform={platform} />
-          <a href={REPO_URL} className={buttonVariants({ size: "xl", variant: "outline", shape: "pill" })}>
+          <DownloadButton snap={snap} platform={platform} source="home-hero" path="/" />
+          <a
+            href={REPO_URL}
+            onClick={() => trackSiteEvent("outbound_click", { path: "/", platform, target: "github-repo" })}
+            className={buttonVariants({ size: "xl", variant: "outline", shape: "pill" })}
+          >
             <Icon icon={GithubIcon} />
             View source
           </a>
@@ -66,89 +71,6 @@ function Hero({ snap, platform, loading }: { snap: Snapshot; platform: Platform;
         <AppWindow />
       </Container>
     </section>
-  );
-}
-
-const primary = buttonVariants({ size: "xl", shape: "pill" });
-const menuItem = "flex min-h-8 cursor-pointer select-none items-center gap-3 rounded-sm px-2 py-1 text-foreground text-sm outline-none data-highlighted:bg-accent sm:min-h-7";
-
-/** The visitor's installer, with every other one (and the downloads page) a click away in its menu. */
-function DownloadButton({ snap, platform }: { snap: Snapshot; platform: Platform }) {
-  const all = snap.release?.installers ?? [];
-  const first = all.find((i) => i.platform === platform);
-  return (
-    <div className="inline-flex">
-      <a href={first?.url ?? "/download"} className={cn(primary, "rounded-r-none pr-3.5 before:rounded-r-none")}>
-        <PlatformLogo platform={platform} className="size-4" />
-        Download for {platformName[platform]}
-      </a>
-      <Menu.Root>
-        <Menu.Trigger aria-label="Other downloads" className={cn(primary, "rounded-l-none border-l-ink-foreground/20 pr-3.5 pl-3 before:rounded-l-none")}>
-          <Icon icon={ArrowDown01Icon} />
-        </Menu.Trigger>
-        <Menu.Portal>
-          <Menu.Positioner sideOffset={8} align="end" className="z-50">
-            <Menu.Popup className="dropdown-glass min-w-64 origin-(--transform-origin) rounded-lg p-1 shadow-popup outline-none transition-[opacity,scale] duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
-              {PLATFORMS.map((p) => {
-                const files = all.filter((i) => i.platform === p);
-                if (!files.length) return null;
-                return (
-                  <Menu.Group key={p}>
-                    <Menu.GroupLabel className="flex items-center gap-1.5 px-2 pt-2 pb-1 font-medium text-muted-foreground text-xs">
-                      <PlatformLogo platform={p} className="size-3" />
-                      {platformName[p]}
-                    </Menu.GroupLabel>
-                    {files.map((f) => (
-                      <Menu.LinkItem key={f.url} href={f.url} className={menuItem}>
-                        {f.label}
-                        <span className="sr-only">, </span>
-                        <span className="ml-auto text-muted-foreground text-xs tabular-nums">
-                          {f.kind} · {size(f.size)}
-                        </span>
-                      </Menu.LinkItem>
-                    ))}
-                  </Menu.Group>
-                );
-              })}
-              <Menu.Separator className="mx-2 my-1 h-px bg-border" />
-              <Menu.LinkItem href={all.length ? "/download" : RELEASES_URL} className={menuItem}>
-                All downloads and notes
-                <Icon icon={ArrowRight02Icon} className="ml-auto size-4 text-muted-foreground" />
-              </Menu.LinkItem>
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
-    </div>
-  );
-}
-
-/**
- * The real app's screenshot (site/scripts/shots.spec.ts) as a Mac window. The
- * shot is the window's web content, which leaves room at the top left for the
- * traffic lights the app asks for at 17 px in (src/desktop/main.ts), centred on
- * its 24 px title-bar line; they're drawn here in the shot's own units (1320
- * px across = 100cqw).
- */
-function AppWindow() {
-  return (
-    <figure data-window className="hero-window relative mx-auto w-[175%] max-w-none overflow-hidden rounded-[max(0.75cqw,8px)] bg-background shadow-[0_40px_80px_-32px_oklch(30%_0.05_260/0.35),0_12px_24px_-12px_oklch(30%_0.05_260/0.2)] ring-1 ring-black/8 [container-type:inline-size] sm:w-full dark:shadow-[0_40px_80px_-24px_oklch(0%_0_0/0.7)] dark:ring-white/10">
-      <picture>
-        <source srcSet="/shots/chat-dark.webp" media="(prefers-color-scheme: dark)" />
-        <img
-          src="/shots/chat-light.webp"
-          width={2640}
-          height={1480}
-          className="block h-auto w-full"
-          alt="Phaethon's chat in a space called School: the agent explains why strong induction needs two base cases, with the math typeset, and asks a follow-up question."
-        />
-      </picture>
-      <span aria-hidden className="absolute top-[calc(18/1320*100cqw)] left-[calc(17/1320*100cqw)] flex gap-[calc(8/1320*100cqw)]">
-        {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((c) => (
-          <span key={c} className={cn("size-[calc(12/1320*100cqw)] rounded-full ring-[0.5px] ring-black/15 ring-inset", c)} />
-        ))}
-      </span>
-    </figure>
   );
 }
 

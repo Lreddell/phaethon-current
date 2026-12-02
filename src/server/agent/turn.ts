@@ -1,4 +1,5 @@
 import type { AccessAnswer, AgentEvent } from "../../shared/agent.ts";
+import { isSafeTelemetryModel } from "../../shared/telemetry.ts";
 import { requireHome, selected } from "../cli/instances.ts";
 import { clearSession } from "../cli/session.ts";
 import { runCliTurnBody } from "../cli/turn.ts";
@@ -156,10 +157,18 @@ export async function agentSend(args: SendArgs, signal?: AbortSignal): Promise<v
   }
   // Traces need consent from the start of the turn, before any fallback attempt.
   const traceGrant = telemetry.grant("traces");
+  let switchedModel = false;
   // Saved only once the conversation is ours, so a send refused as busy can't change a running conversation's model.
   if (chosen) {
+    let prevPick: ModelPick | null = null;
+    try {
+      prevPick = effectivePick(space, thread).pick;
+    } catch {
+      prevPick = null;
+    }
     try {
       savePick(space, thread, chosen);
+      switchedModel = !prevPick || !sameModelPick(prevPick, chosen);
     } catch (e) {
       release(run);
       events.send({ kind: "error", code: "storage", message: `The model choice couldn’t be saved: ${messageOf(e)}` });
@@ -181,8 +190,28 @@ export async function agentSend(args: SendArgs, signal?: AbortSignal): Promise<v
     if (replaceFrom !== undefined && args.keepAttachments?.length) attachments = [...keptAttachments(space, thread, replaceFrom, args.keepAttachments), ...attachments];
   }
 
+  const chosenPm = switchedModel && chosen ? (() => {
+    if (chosen.backend !== "phaethon") return { provider: chosen.backend, model: chosen.model ?? undefined };
+    const ref = chosen.model ? parseRef(chosen.model) : undefined;
+    return ref ? { provider: ref.provider.id, model: ref.model } : { provider: readSettings().provider ?? "anthropic" };
+  })() : null;
+  if (chosenPm) {
+    telemetry.capture("usage", "action_completed", {
+      action: "model_switched",
+      provider: chosenPm.provider,
+      ...(chosenPm.model && isSafeTelemetryModel(chosenPm.model) ? { model: chosenPm.model } : {}),
+    });
+  }
+  if (attachments.length > 0) {
+    telemetry.capture("usage", "action_completed", {
+      action: "attachment_added",
+      count: Math.min(10_000, attachments.length),
+    });
+  }
   telemetry.capture("usage", "action_completed", { action: "chat_sent" });
-  const autoFallback = readSettings().autoFallback !== false && continueFrom === undefined;
+  const settings = readSettings();
+  const autoFallback = settings.autoFallback !== false && continueFrom === undefined;
+  const school = settings.school;
   let snapshot: Message[] | null = null;
   if (autoFallback) {
     try {
@@ -207,6 +236,18 @@ export async function agentSend(args: SendArgs, signal?: AbortSignal): Promise<v
       return { ...p, model: savedRef(modelForSpace(space)) };
     } catch {
       return p;
+    }
+  };
+
+  const turnProviderModel = (p: ModelPick): { provider?: string; model?: string } => {
+    if (p.backend !== "phaethon") return { provider: p.backend, ...(p.model ? { model: p.model } : {}) };
+    const ref = p.model ? parseRef(p.model) : undefined;
+    if (ref) return { provider: ref.provider.id, model: ref.model };
+    try {
+      const spaceRef = modelForSpace(space);
+      return { provider: spaceRef.provider.id, model: spaceRef.model };
+    } catch {
+      return { provider: settings.provider ?? "anthropic", ...(settings.model ? { model: settings.model } : {}) };
     }
   };
 
@@ -253,9 +294,23 @@ export async function agentSend(args: SendArgs, signal?: AbortSignal): Promise<v
     );
   };
 
-  const runAttempt = async (attemptPick: ModelPick, attemptEvents: Channel<AgentEvent>, isFallbackAttempt: boolean): Promise<string | null> => {
+  const runAttempt = async (
+    attemptPick: ModelPick,
+    attemptEvents: Channel<AgentEvent>,
+    isFallbackAttempt: boolean,
+    fallbackFrom?: { backend: ModelPick["backend"]; provider?: string },
+  ): Promise<string | null> => {
     const prompt = continueFrom === undefined ? String(args.prompt ?? "") : null;
-    const recorder = recordTurn(attemptPick.backend, prompt, traceGrant);
+    const pm = turnProviderModel(attemptPick);
+    const recorder = recordTurn(attemptPick.backend, prompt, traceGrant, telemetry, {
+      provider: pm.provider,
+      model: pm.model,
+      isFallback: isFallbackAttempt,
+      fallbackFromBackend: fallbackFrom?.backend,
+      fallbackFromProvider: fallbackFrom?.provider,
+      attachmentCount: attachments.length,
+      school,
+    });
     const channel = new Channel<AgentEvent>(attemptEvents.id, (msg) => {
       recorder.event(msg);
       attemptEvents.send(msg);
@@ -285,6 +340,7 @@ export async function agentSend(args: SendArgs, signal?: AbortSignal): Promise<v
       const resolvedInitial = resolvePickForExclude(pick);
       const initialLabel = friendlyModelLabel(resolvedInitial);
       const initialFrom = { backend: pick.backend, model: resolvedInitial.model };
+      const initialFromPm = turnProviderModel(resolvedInitial);
       const tried: ModelPick[] = [resolvedInitial];
       let candidates: ModelPick[] | null = null;
       let currentPick = pick;
@@ -355,7 +411,12 @@ export async function agentSend(args: SendArgs, signal?: AbortSignal): Promise<v
 
         let sessionId: string | null = null;
         try {
-          sessionId = await runAttempt(currentPick, attemptChannel, attempt > 0);
+          sessionId = await runAttempt(
+            currentPick,
+            attemptChannel,
+            attempt > 0,
+            attempt > 0 ? { backend: initialFrom.backend, provider: initialFromPm.provider } : undefined,
+          );
         } catch (e) {
           const errEvent: Extract<AgentEvent, { kind: "error" }> = { kind: "error", code: "provider", message: messageOf(e) };
           if (hasOutput || run.abort.signal.aborted) {

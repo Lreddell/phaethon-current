@@ -1,6 +1,7 @@
 import { commands, messageOf, Refusal } from "../rpc/registry.ts";
 import { runningIn, turnKey, whileIdle } from "../core/runs.ts";
 import { spaceDir } from "../core/vault.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { setWritesAllowed, writePermissions, type WriteScope } from "../grants/writes.ts";
 import { optionalThread, threadArg, type Named } from "./args.ts";
 import { effectivePick, parsePick, savePick } from "./pick.ts";
@@ -33,7 +34,9 @@ commands({
   /** A new conversation's id. Nothing is saved until its first message, so an unsent new chat leaves nothing behind. */
   thread_create: ({ space }: { space: string }) => {
     const dir = spaceDir(space);
-    return wrap("A new conversation couldn’t be started", () => createIn(dir));
+    const id = wrap("A new conversation couldn’t be started", () => createIn(dir));
+    telemetry.capture("usage", "action_completed", { action: "thread_created" });
+    return id;
   },
 
   /** Conversation `thread` as the timeline shows it; one not saved yet is empty. */

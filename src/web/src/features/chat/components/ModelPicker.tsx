@@ -15,15 +15,21 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { ModelPick } from "../api";
 import { EFFORT_LABEL, findModel, groupIdOf, pickName, targetForGroup, useCatalog, type CatalogGroup, type CatalogModel } from "../catalog";
+import { modelSemantics, type ModelBadge } from "../model-semantics";
 import { EffortGlyph } from "./EffortGlyph";
 
-/** A quiet hint badge for model rows, only when the model's family name makes it genuinely useful. */
-function modelBadge(m: CatalogModel): string | null {
-  if (m.model === null) return "Default";
-  const n = m.name.toLowerCase();
-  if (/\b(haiku|nano|mini|lite|flash|small|tiny)\b|flash-lite/.test(n)) return "Fast";
-  if (/\b(opus|ultra|max)\b|\bpro\b/.test(n)) return "Pro";
-  return null;
+/** Quiet semantic badge style: "Best" gets a soft primary tint; the rest stay calm neutral pills. */
+function badgeClass(badge: ModelBadge): string {
+  if (badge === "Best") return "bg-primary/10 text-primary";
+  return "bg-muted/80 text-muted-foreground";
+}
+
+function rowMeta(m: CatalogModel, groupId: string) {
+  if (m.badge !== undefined || m.summary !== undefined) {
+    return { badge: m.badge ?? null, summary: m.summary ?? null, keywords: m.keywords ?? "" };
+  }
+  const s = modelSemantics({ id: m.model, name: m.name, provider: groupId, isDefault: m.model === null });
+  return { badge: s.badge, summary: s.summary, keywords: s.keywords };
 }
 
 /**
@@ -49,7 +55,7 @@ const ITEM_HEIGHT: Record<FlatItem["kind"], number> = {
   loading: 108,
   error: 36,
   empty: 28,
-  model: 36,
+  model: 50,
 };
 
 export function ModelPicker({ pick, onPick, disabled }: { pick: ModelPick; onPick: (p: ModelPick) => void; disabled?: boolean }) {
@@ -109,7 +115,7 @@ export function ModelPicker({ pick, onPick, disabled }: { pick: ModelPick; onPic
         side="top"
         align="end"
         padding="none"
-        className={cn("max-w-(--viewport-max-width) overflow-hidden rounded-xl", showRail ? "w-116" : "w-88")}
+        className={cn("max-w-(--viewport-max-width) overflow-hidden rounded-xl", showRail ? "w-124" : "w-96")}
         initialFocus={() => searchRef.current ?? undefined}
       >
         {empty ? (
@@ -206,7 +212,12 @@ function ModelPickerPanel({
     const indexMap: number[] = [];
     const showHeader = activeRail === "all";
     for (const g of shownGroups) {
-      const matched = g.models.filter((m) => !q || m.name.toLowerCase().includes(q) || (m.model ?? "").toLowerCase().includes(q) || g.name.toLowerCase().includes(q));
+      const matched = g.models.filter((m) => {
+        if (!q) return true;
+        const meta = rowMeta(m, g.id);
+        const hay = `${m.name} ${m.model ?? ""} ${g.name} ${meta.badge ?? ""} ${meta.summary ?? ""} ${meta.keywords}`.toLowerCase();
+        return q.split(/\s+/).every((w) => hay.includes(w));
+      });
       if (q && matched.length === 0) continue;
       if (showHeader) flatList.push({ kind: "header", key: `h:${g.id}`, group: g });
       if (g.status === "loading" && matched.length === 0) flatList.push({ kind: "loading", key: `l:${g.id}`, group: g });
@@ -227,11 +238,20 @@ function ModelPickerPanel({
   const virtualizer = useVirtualizer({
     count: flat.length,
     getScrollElement: () => listRef.current,
-    estimateSize: (i) => ITEM_HEIGHT[flat[i]!.kind],
+    estimateSize: (i) => {
+      const item = flat[i]!;
+      if (item.kind !== "model") return ITEM_HEIGHT[item.kind];
+      const meta = rowMeta(item.m, item.group.id);
+      return meta.summary ? 50 : 38;
+    },
     getItemKey: (i) => flat[i]!.key,
-    initialRect: { width: 352, height: 320 },
+    initialRect: { width: 384, height: 340 },
     overscan: 8,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [flat, virtualizer]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -250,7 +270,7 @@ function ModelPickerPanel({
   };
 
   return (
-    <div className="flex h-96 max-h-(--available-height) min-h-0" onKeyDown={onKey}>
+    <div className="flex h-[27rem] max-h-(--available-height) min-h-0" onKeyDown={onKey}>
       {showRail ? (
         <div className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r bg-well py-2" role="tablist" aria-label="Providers">
           <RailButton active={activeRail === "all"} label="All connected models" onClick={() => setRail("all")}>
@@ -279,7 +299,7 @@ function ModelPickerPanel({
             ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search models…"
+            placeholder="Search models or tasks (fast, math, code…)"
             className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-placeholder"
             autoComplete="off"
             spellCheck={false}
@@ -334,7 +354,7 @@ function ModelPickerPanel({
                       ) : (
                         (() => {
                           const selected = sameModel(pick, item.m);
-                          const badge = modelBadge(item.m);
+                          const meta = rowMeta(item.m, item.group.id);
                           return (
                             <div
                               role="option"
@@ -343,17 +363,29 @@ function ModelPickerPanel({
                               data-highlighted={item.rowIndex === hi || undefined}
                               onMouseMove={() => hi !== item.rowIndex && setHi(item.rowIndex)}
                               onClick={() => onChoose(item.m)}
-                              className="flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors data-highlighted:bg-accent"
+                              className={cn(
+                                "flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors data-highlighted:bg-accent",
+                                meta.summary ? "h-[50px]" : "h-[38px]",
+                              )}
                             >
-                              <ProviderIcon id={item.group.id} />
-                              <Truncate lazy className={cn("flex-1", selected && "font-medium")}>
-                                {item.m.name}
-                              </Truncate>
-                              {badge ? (
-                                <span aria-hidden className="shrink-0 rounded-md bg-muted/80 px-1.5 py-0.5 font-medium text-2xs text-muted-foreground">
-                                  {badge}
-                                </span>
-                              ) : null}
+                              <ProviderIcon id={item.group.id} className="size-4 shrink-0" />
+                              <div className="flex min-w-0 flex-1 flex-col">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <Truncate lazy className={cn("min-w-0 flex-1", selected && "font-medium")}>
+                                    {item.m.name}
+                                  </Truncate>
+                                  {meta.badge ? (
+                                    <span aria-hidden className={cn("shrink-0 rounded-md px-1.5 py-0.5 font-medium text-2xs leading-none", badgeClass(meta.badge))}>
+                                      {meta.badge}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {meta.summary ? (
+                                  <span aria-hidden className="truncate text-2xs text-muted-foreground leading-tight">
+                                    {meta.summary}
+                                  </span>
+                                ) : null}
+                              </div>
                               <Icon icon={icons.check} className={cn("size-4 shrink-0 text-primary", selected ? "opacity-100" : "opacity-0")} />
                             </div>
                           );

@@ -2,6 +2,7 @@ import { commands, messageOf, Refusal } from "../rpc/registry.ts";
 import { isValidSpaceId } from "../core/vault.ts";
 import { onStart, onStop } from "../lifecycle.ts";
 import { log } from "../log.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { completeText } from "../providers/complete.ts";
 import { listSpaces } from "../spaces/meta.ts";
 import { describePerson, findByEmail } from "../people/people.ts";
@@ -110,6 +111,7 @@ commands({
       });
       throw new Refusal(err.message);
     }
+    telemetry.capture("usage", "action_completed", { action: "mail_connected" });
     return r;
   },
 
@@ -133,7 +135,11 @@ commands({
   mail_draft_get: ({ space, id }: { space: string; id: string }) => readDraft(space_(space), id),
   mail_draft_update: ({ space, id, patch }: { space: string; id: string; patch: Partial<DraftFields> }) => updateDraft(space_(space), id, patch ?? {}),
   /** `now` sends at once; otherwise a short undo window. */
-  mail_draft_send: ({ space, id, now }: { space: string; id: string; now?: boolean }) => sendDraft(space_(space), id, now ? 0 : MANUAL_DELAY_SECONDS),
+  mail_draft_send: ({ space, id, now }: { space: string; id: string; now?: boolean }) => {
+    const res = sendDraft(space_(space), id, now ? 0 : MANUAL_DELAY_SECONDS);
+    telemetry.capture("usage", "action_completed", { action: "mail_sent" });
+    return res;
+  },
   mail_draft_stop: ({ space, id }: { space: string; id: string }) => stopSend(space_(space), id),
   mail_draft_discard: ({ space, id }: { space: string; id: string }) => discardDraft(space_(space), id),
   mail_draft_open: ({ space, id }: { space: string; id: string }) => openDraft(space_(space), id),

@@ -14,6 +14,15 @@ async function start() {
     return;
   }
   if (import.meta.env.DEV && location.hash.startsWith("#mock")) {
+    const hash = new URLSearchParams(location.hash.slice(1));
+    if (hash.has("onboarding")) {
+      try {
+        localStorage.removeItem("phaethon.onboarded");
+        localStorage.removeItem("phaethon.onboarding");
+      } catch {
+        // ignore
+      }
+    }
     const { installMockCore } = await import("./dev/mock-core");
     installMockCore();
   }

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { tempHome } from "../../../tests/harness.ts";
+import { call, tempHome } from "../../../tests/harness.ts";
+import "./tutor.ts";
 import { ensureVault, spacesRoot, vaultRoot } from "../core/vault.ts";
 import { attachPending, pendingQuestion, recordBlock, type Message } from "../core/thread.ts";
 import { toUi } from "../threads/store.ts";
@@ -248,10 +249,15 @@ describe("compaction", () => {
     delete process.env.PHAETHON_COMPACT_AT;
   });
 
-  it("tutor mode setting reads back for the prompt", () => {
+  it("tutor mode setting reads back for the prompt", async () => {
     updateSpaceMeta("school", { tutorMode: "cram" });
     expect(volatilePrompt("school", "cram")).toContain("Exam cram");
-    updateSpaceMeta("school", { tutorMode: undefined });
+    await call("space_tutor_mode_set", { space: "school", mode: "socratic" });
+    expect(await call("space_tutor_modes_list")).toEqual({ school: "socratic" });
+    await call("space_tutor_mode_set", { space: "school", mode: "normal" });
+    expect(await call("space_tutor_modes_list")).toEqual({});
+    expect(volatilePrompt("school", "normal")).not.toContain("# Tutor mode");
+    expect(volatilePrompt("school", "normal", undefined, true)).toContain("Teaching mode is Normal");
   });
 });
 

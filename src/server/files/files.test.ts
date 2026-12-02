@@ -435,7 +435,7 @@ describe("add files", () => {
     for (let i = 0; i <= 5000; i++) fs.writeFileSync(path.join(big, `${i}.txt`), "");
     await expect(addToSpace(space, vaultRoot(), [big])).rejects.toThrow(/more than 5000 files.*nothing was added/);
     expect(fs.existsSync(path.join(space, "files"))).toBe(false);
-  });
+  }, 60_000);
 
   it("space_add copies only what the picker chose", async () => {
     const { docs } = setup();

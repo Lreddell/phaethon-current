@@ -19,6 +19,7 @@ export const MODELS_COPY = {
   /** The section headings, top to bottom, with an optional one-line note under each group. */
   sections: {
     popular: { label: "Popular", note: "Sign in with a paid plan, or add an API key." },
+    campus: { label: "Indiana University", note: "Free AI models included with your IU account." },
     cloud: { label: "More AI services", note: "Each connects with an API key from its website." },
     local: { label: "On this computer", note: "Free models that run right here." },
     custom: { label: "Your own server", note: "" },

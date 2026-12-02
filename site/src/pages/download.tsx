@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { trackSiteEvent } from "../analytics.ts";
 import { formatVersion, platformName, size } from "../format.ts";
 import { NIGHTLY_URL, REPO_URL, RELEASES_URL, type Installer, type NightlyRelease, type Platform } from "../github.ts";
 import { Container, PageHead, PLATFORMS, textLink, Time, type Live } from "../layout.tsx";
@@ -79,7 +80,11 @@ function PlatformSection({ platform, files, loading }: { platform: Platform; fil
           <InstallerSkeleton />
         ) : (
           <li>
-            <a href={RELEASES_URL} className={cn(cardLink, "py-4")}>
+            <a
+              href={RELEASES_URL}
+              onClick={() => trackSiteEvent("outbound_click", { path: "/download", platform, target: `release-page-${platform}` })}
+              className={cn(cardLink, "py-4")}
+            >
               <span className="font-medium text-foreground text-sm">On the release page</span>
               <Icon icon={ArrowUpRight01Icon} className="ml-auto size-4 text-muted-foreground" />
             </a>
@@ -91,7 +96,12 @@ function PlatformSection({ platform, files, loading }: { platform: Platform; fil
           {extra ? (
             <p>
               On an Intel Mac?{" "}
-              <a href={extra.url} download className={textLink}>
+              <a
+                href={extra.url}
+                download
+                onClick={() => trackSiteEvent("download_click", { path: "/download", platform: extra.platform, target: `stable-${extra.platform}-${extra.arch}-${extra.kind}` })}
+                className={textLink}
+              >
                 Download the Intel build
               </a>{" "}
               <span className="tabular-nums">({size(extra.size)})</span>.
@@ -142,7 +152,11 @@ function NightlySection({ nightly, now, loading }: { nightly: NightlyRelease | n
           </>
         ) : (
           <li className="sm:col-span-2">
-            <a href={NIGHTLY_URL} className={cn(cardLink, "py-4")}>
+            <a
+              href={NIGHTLY_URL}
+              onClick={() => trackSiteEvent("outbound_click", { path: "/download", target: "nightly-release-page" })}
+              className={cn(cardLink, "py-4")}
+            >
               <span className="flex min-w-0 flex-col">
                 <span className="font-medium text-foreground text-sm">View nightly builds on GitHub</span>
                 <span className="text-muted-foreground text-xs">The latest signed nightly installers appear here as soon as the build finishes.</span>
@@ -155,7 +169,12 @@ function NightlySection({ nightly, now, loading }: { nightly: NightlyRelease | n
       {intel ? (
         <p className="mt-3.5 text-pretty text-muted-foreground text-sm">
           On an Intel Mac?{" "}
-          <a href={intel.url} download className={textLink}>
+          <a
+            href={intel.url}
+            download
+            onClick={() => trackSiteEvent("download_click", { path: "/download", platform: intel.platform, target: `nightly-${intel.platform}-${intel.arch}-${intel.kind}` })}
+            className={textLink}
+          >
             Download the Intel nightly build
           </a>{" "}
           <span className="tabular-nums">({size(intel.size)})</span>.
@@ -194,9 +213,21 @@ const cardLink =
   "group flex items-center gap-3.5 rounded-card border bg-card px-4 py-3.5 outline-none transition-colors duration-150 hover:border-border-strong hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring";
 
 function InstallerCard({ file, showPlatform }: { file: Installer; showPlatform?: boolean }) {
+  const channel = showPlatform ? "nightly" : "stable";
   return (
     <li>
-      <a href={file.url} download className={cardLink}>
+      <a
+        href={file.url}
+        download
+        onClick={() =>
+          trackSiteEvent("download_click", {
+            path: "/download",
+            platform: file.platform,
+            target: `${channel}-${file.platform}-${file.arch}-${file.kind}`,
+          })
+        }
+        className={cardLink}
+      >
         {showPlatform ? (
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-well text-foreground">
             <PlatformLogo platform={file.platform} className="size-5" />

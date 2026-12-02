@@ -1,7 +1,9 @@
 import { BYTES_KEY, isChannelRef, type ClientFrame, type ServerFrame } from "#shared/wire.ts";
 import { Channel } from "./channel.ts";
 import { handlerFor, messageOf, Refusal } from "./registry.ts";
+import { isSafeTelemetryCommand } from "../../shared/telemetry.ts";
 import { log } from "../log.ts";
+import { telemetry } from "../telemetry/client.ts";
 
 /**
  * One renderer connection, whatever carries it: a MessagePort from the
@@ -73,7 +75,12 @@ export function attach(link: Link): void {
       const value = await handler(revive(args), { signal: abort.signal });
       send({ t: "ok", id: frame.id, value: encodeResult(value) });
     } catch (e) {
-      if (!(e instanceof Refusal) && typeof e !== "string") log.error(`command ${frame.cmd} failed`, e);
+      if (!(e instanceof Refusal) && typeof e !== "string") {
+        log.error(`command ${frame.cmd} failed`, e);
+        if (!abort.signal.aborted && isSafeTelemetryCommand(frame.cmd)) {
+          telemetry.capture("diagnostics", "app_error", { source: "rpc", code: "rpc_error", command: frame.cmd });
+        }
+      }
       send({ t: "err", id: frame.id, error: messageOf(e) });
     }
   });

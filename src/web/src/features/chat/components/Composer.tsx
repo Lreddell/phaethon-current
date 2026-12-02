@@ -45,19 +45,45 @@ const TUTOR: { id: TutorMode; label: string; hint?: string }[] = [
   { id: "cram", label: "Exam cram", hint: "Fast review of what’s on the exam" },
 ];
 
-/** The space's teaching mode, shared by the picker and the `/quiz`-style commands. */
+const tutorModesCache = new Map<string, TutorMode>();
+const tutorModeListeners = new Set<() => void>();
+
+function notifyTutorModes(): void {
+  for (const listener of tutorModeListeners) listener();
+}
+
+/** The space's teaching mode, shared by the picker and the `/quiz`-style commands across every open tab. */
 function useTutorMode(space: string) {
-  const [mode, setModeState] = useState<TutorMode>("normal");
+  const [, setTick] = useState(0);
+  const mode = tutorModesCache.get(space) ?? "normal";
+
   useEffect(() => {
-    void tutorModesList().then((m) => setModeState(m[space] ?? "normal"), () => {});
+    const bump = () => setTick((n) => n + 1);
+    tutorModeListeners.add(bump);
+    void tutorModesList().then(
+      (all) => {
+        const next = all[space] ?? "normal";
+        if (tutorModesCache.get(space) !== next) {
+          tutorModesCache.set(space, next);
+          notifyTutorModes();
+        }
+      },
+      () => {},
+    );
+    return () => {
+      tutorModeListeners.delete(bump);
+    };
   }, [space]);
+
   const setMode = (next: TutorMode, announce = false) => {
-    const prev = mode;
-    setModeState(next);
+    const prev = tutorModesCache.get(space) ?? "normal";
+    tutorModesCache.set(space, next);
+    notifyTutorModes();
     tutorModeSet(space, next).then(
       () => announce && toast.success(`Teaching mode: ${TUTOR.find((t) => t.id === next)?.label ?? next}`),
       (e) => {
-        setModeState(prev);
+        tutorModesCache.set(space, prev);
+        notifyTutorModes();
         toast.error("Couldn’t change the teaching mode", errorText(e));
       },
     );
