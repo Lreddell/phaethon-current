@@ -38,11 +38,22 @@ import { ContextMenu, ContextMenuPopup, ContextMenuTrigger } from "./context-men
 export const pageTabStripClassName =
   "bg-tab-strip after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border";
 
-/** Which strip a tab belongs to, so each strip's underlay slides only between its own tabs. */
-const StripContext = React.createContext<string>("page-tabs");
+export type PageTabVariant = "attached" | "floating";
 
-/** The tabs, along the strip's full height (labels on its middle line); scrolls sideways without a scrollbar when they don't fit. */
-export function PageTabList({ className, children, ref, ...props }: React.ComponentProps<"div">) {
+/** Which strip a tab belongs to and how it renders, so each strip's underlay slides only between its own tabs. */
+const StripContext = React.createContext<{ strip: string; variant: PageTabVariant }>({
+  strip: "page-tabs",
+  variant: "attached",
+});
+
+/** The tabs along a strip; scrolls sideways without a scrollbar when they don't fit. */
+export function PageTabList({
+  variant = "attached",
+  className,
+  children,
+  ref,
+  ...props
+}: React.ComponentProps<"div"> & { variant?: PageTabVariant }) {
   const own = React.useRef<HTMLDivElement | null>(null);
   const strip = React.useId();
   // When the strip narrows (a window or sidebar resize, a tab opening), the active tab stays in view.
@@ -80,13 +91,14 @@ export function PageTabList({ className, children, ref, ...props }: React.Compon
         else if (ref) ref.current = el;
       }}
       className={cn(
-        // Above the strip's hairline (z-1), so the active tab's surface covers it where tab meets page.
-        "app-no-drag scroll-quiet relative z-1 flex h-full min-w-0 shrink scroll-px-3 items-stretch gap-0.5 self-stretch overflow-x-auto overflow-y-hidden px-3",
+        // Above the strip's hairline (z-1), so an active attached tab covers it where tab meets page.
+        "app-no-drag scroll-quiet relative z-1 flex h-full min-w-0 shrink scroll-px-3 overflow-x-auto overflow-y-hidden",
+        variant === "floating" ? "items-center gap-1 px-2.5" : "items-stretch gap-0.5 self-stretch px-3",
         "[--fade:2rem] data-more-end:mask-r-from-[calc(100%-var(--fade))] data-more-start:mask-l-from-[calc(100%-var(--fade))]",
         className,
       )}
     >
-      <StripContext value={strip}>
+      <StripContext value={{ strip, variant }}>
         <LayoutGroup id={strip}>{children}</LayoutGroup>
       </StripContext>
     </div>
@@ -113,6 +125,8 @@ export function PageTab({
   /** The right-click menu's items. */
   menu: React.ReactNode;
 }) {
+  const { variant } = React.useContext(StripContext);
+  const floating = variant === "floating";
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -126,10 +140,11 @@ export function PageTab({
         }}
         {...props}
         className={cn(
-          // Up to 200 px each, shrinking together (all to the same width, active or not) only when the bar
-          // can't hold them; the page's actions have their own fixed share, so switching pages never resizes them.
-          // The 28 px label row is centred on the bar's line (--titlebar-line), the wordmark's, and ends 2 px above its bottom edge.
-          "group/tab relative flex h-full w-50 min-w-28 shrink cursor-default select-none flex-col pt-[calc(var(--titlebar-line)-0.875rem)] outline-none",
+          // Attached: up to 200 px each, with 28 px label row centred on --titlebar-line.
+          // Floating: vertically centred rounded pill tabs inside their own bar.
+          floating
+            ? "group/tab relative flex h-7 w-40 min-w-28 shrink cursor-default select-none items-center outline-none"
+            : "group/tab relative flex h-full w-50 min-w-28 shrink cursor-default select-none flex-col pt-[calc(var(--titlebar-line)-0.875rem)] outline-none",
           className,
         )}
       >
@@ -138,8 +153,15 @@ export function PageTab({
           data-slot="page-tab-surface"
           // The same box active or not, so a label never moves; only the colours differ.
           className={cn(
-            "relative z-1 flex h-7 min-w-0 items-center gap-1.5 rounded-md pr-1 pl-2.5 text-xs transition-colors group-focus-visible/tab:ring-2 group-focus-visible/tab:ring-ring group-focus-visible/tab:ring-inset",
-            active ? "text-foreground" : "text-muted-foreground group-hover/tab:bg-foreground/5 group-hover/tab:text-foreground",
+            "relative z-1 flex h-7 w-full min-w-0 items-center gap-1.5 pr-1 pl-2.5 text-xs transition-colors group-focus-visible/tab:ring-2 group-focus-visible/tab:ring-ring group-focus-visible/tab:ring-inset",
+            floating ? "rounded-full" : "rounded-md",
+            floating
+              ? active
+                ? "font-medium text-foreground"
+                : "text-muted-foreground group-hover/tab:bg-accent group-hover/tab:text-foreground"
+              : active
+                ? "text-foreground"
+                : "text-muted-foreground group-hover/tab:bg-foreground/5 group-hover/tab:text-foreground",
           )}
         >
           <span className="flex shrink-0 [&_svg]:size-3.5">{icon}</span>
@@ -156,7 +178,8 @@ export function PageTab({
                   onClose();
                 }}
                 className={cn(
-                  "flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-[opacity,background-color,color] hover:bg-foreground/8 hover:text-foreground",
+                  "flex size-5 items-center justify-center text-muted-foreground transition-[opacity,background-color,color] hover:bg-foreground/8 hover:text-foreground",
+                  floating ? "rounded-full" : "rounded-sm",
                   active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100",
                 )}
               >
@@ -172,13 +195,12 @@ export function PageTab({
 }
 
 /**
- * The active tab's surface: the page's colour from the label row down through
- * the strip's bottom hairline, a hairline on its top and sides, and a small
- * curve out into the page at each base corner. One per strip, shared by
- * layout id, so it slides from tab to tab.
+ * The active tab's surface: for attached title-bar tabs, the page's colour from
+ * the label row down through the strip's bottom hairline; for floating viewer
+ * tabs, a sliding pill indicator over the panel's background.
  */
 function TabUnderlay() {
-  const strip = React.useContext(StripContext);
+  const { strip, variant } = React.useContext(StripContext);
   const reduce = useReducedMotion();
   return (
     <motion.span
@@ -187,10 +209,14 @@ function TabUnderlay() {
       transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 42, mass: 0.8 }}
       data-slot="page-tab-underlay"
       className={cn(
-        "pointer-events-none absolute inset-x-0 top-[calc(var(--titlebar-line)-0.875rem)] -bottom-px rounded-t-lg border border-b-0 border-border bg-background [--curve:0.5rem]",
-        // The base curves: a quarter circle cut from a page-coloured square on each side, its edge a hairline.
-        "before:absolute before:-left-(--curve) before:bottom-0 before:size-(--curve) before:bg-[radial-gradient(circle_at_0_0,transparent_calc(var(--curve)-1px),var(--border)_calc(var(--curve)-0.5px),var(--border)_var(--curve),var(--background)_calc(var(--curve)+0.5px))]",
-        "after:absolute after:-right-(--curve) after:bottom-0 after:size-(--curve) after:bg-[radial-gradient(circle_at_100%_0,transparent_calc(var(--curve)-1px),var(--border)_calc(var(--curve)-0.5px),var(--border)_var(--curve),var(--background)_calc(var(--curve)+0.5px))]",
+        variant === "floating"
+          ? "pointer-events-none absolute inset-0 rounded-full border border-border-strong/60 bg-row-selected dark:border-border-strong"
+          : cn(
+              "pointer-events-none absolute inset-x-0 top-[calc(var(--titlebar-line)-0.875rem)] -bottom-px rounded-t-lg border border-b-0 border-border bg-background [--curve:0.5rem]",
+              // The base curves: a quarter circle cut from a page-coloured square on each side, its edge a hairline.
+              "before:absolute before:-left-(--curve) before:bottom-0 before:size-(--curve) before:bg-[radial-gradient(circle_at_0_0,transparent_calc(var(--curve)-1px),var(--border)_calc(var(--curve)-0.5px),var(--border)_var(--curve),var(--background)_calc(var(--curve)+0.5px))]",
+              "after:absolute after:-right-(--curve) after:bottom-0 after:size-(--curve) after:bg-[radial-gradient(circle_at_100%_0,transparent_calc(var(--curve)-1px),var(--border)_calc(var(--curve)-0.5px),var(--border)_var(--curve),var(--background)_calc(var(--curve)+0.5px))]",
+            ),
       )}
     />
   );

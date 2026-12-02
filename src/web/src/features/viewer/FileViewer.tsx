@@ -6,7 +6,7 @@ import { icons } from "@/components/icons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
-import { PageTab, PageTabList, pageTabStripClassName } from "@/components/ui/page-tabs";
+import { PageTab, PageTabList } from "@/components/ui/page-tabs";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatBytes } from "@/features/courses/lib/sites";
@@ -135,10 +135,10 @@ export function FileViewer() {
           }
         }}
       />
-      <header className={cn("app-drag relative flex h-(--titlebar-height) shrink-0 items-center", pageTabStripClassName)}>
+      <header className="relative flex h-10 shrink-0 items-center border-b border-border bg-background">
         <FileTabs files={files} active={target} />
         <div className="h-full min-w-2 flex-1" />
-        <div className="app-no-drag flex h-full shrink-0 items-center pt-(--titlebar-skew) pr-2">
+        <div className="flex h-full shrink-0 items-center pr-2">
           <HeaderButton label={files.length > 1 ? "Close all files" : "Close"} onClick={closeAll}>
             <Icon icon={icons.close} />
           </HeaderButton>
@@ -152,7 +152,7 @@ export function FileViewer() {
   );
 }
 
-/** The open files as a browser's tabs (components/ui/page-tabs.tsx): glyph, middle-cut name and ×. Arrows move between them. */
+/** The open files as floating pill tabs (components/ui/page-tabs.tsx): glyph, middle-cut name and ×. Arrows move between them. */
 function FileTabs({ files, active }: { files: ViewerFile[]; active: ViewerFile }) {
   const show = useNav((s) => s.showFile);
   const close = useNav((s) => s.closeFile);
@@ -172,6 +172,7 @@ function FileTabs({ files, active }: { files: ViewerFile[]; active: ViewerFile }
   };
   return (
     <PageTabList
+      variant="floating"
       ref={listRef}
       aria-label="Open files"
       onKeyDown={(e) => {
