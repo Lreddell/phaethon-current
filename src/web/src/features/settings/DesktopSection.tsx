@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/features/chat/lib/attachments";
 import { invoke } from "@/lib/core";
 import { SmallSelect } from "./life/shared";
-import { EmptyRow, Loader, Row, SettingsGroup, useLoad } from "./ui";
+import { EmptyRow, Loader, Row, SettingsGroup, SwitchRow, useLoad } from "./ui";
 import { WindowAutomation } from "./WindowAutomation";
 
 const linkStatus = () => invoke<ExplorerStatus>("explorer_status");
@@ -76,10 +76,13 @@ export function DesktopSection() {
     <SettingsGroup label="File Explorer">
       <Loader state={status} errorTitle="Couldn’t check File Explorer integration">
         {(value) => value.state === "unsupported" ? <EmptyRow>The Send to shortcut is available in the packaged Windows desktop app.</EmptyRow>
+          : value.state === "active" || value.state === "off" ? <SwitchRow label="Send to Phaethon"
+            description="Review and import files from the Send to menu in File Explorer."
+            checked={value.state === "active"} pending={busy} onCheckedChange={(enabled) => void change(enabled)} />
           : <Row label="Send to Phaethon" description={value.reason ?? "Add a shortcut under Send to in File Explorer. Choose files there, then review the destination in Phaethon."}>
             {value.state === "repair" ? <Button size="xs" variant="outline" disabled={busy} onClick={() => void change(true)}>Repair</Button> : null}
-            <Button size="xs" variant="outline" pending={busy} onClick={() => void change(value.state !== "active" && value.state !== "repair")}>
-              {value.state === "active" || value.state === "repair" ? "Remove shortcut" : "Add shortcut"}
+            <Button size="xs" variant="outline" pending={busy} onClick={() => void change(value.state !== "repair")}>
+              {value.state === "repair" ? "Remove shortcut" : "Add shortcut"}
             </Button>
           </Row>}
       </Loader>

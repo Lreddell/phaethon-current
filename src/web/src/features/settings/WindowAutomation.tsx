@@ -56,7 +56,7 @@ export function WindowAutomation() {
       <SettingsGroup label="Windows accessibility">
         <Loader state={status} errorTitle="Couldn’t check Windows UI Automation">
           {(value) => value.available ? <>
-            <Row label="Inspect an open window" description="Choose one window you want to inspect. Windows must be unlocked. Controls in elevated apps, sign-in windows, and password fields are excluded.">
+            <Row label="Inspect a window" description="Find controls in an app you have open and review any action before it runs.">
               <Button size="xs" variant="outline" disabled={busy} onClick={() => void run(async () => {
                 setWanted("");
                 setWindows(await invoke<AccessibleWindow[]>("window_automation_list"));

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SCHEDULER_INTERVAL, schedulerLabel, type SchedulerStatus } from "#shared/os-scheduler";
+import { type SchedulerStatus } from "#shared/os-scheduler";
 import { SkeletonRows } from "@/components/skeletons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -47,16 +47,18 @@ function BackgroundLauncherRow() {
   };
   const state = launcher.data;
   if (!state?.provider || state.state === "unsupported") return null;
-  const provider = schedulerLabel[state.provider];
+  if (state.state === "active" || state.state === "off") {
+    return <SwitchRow label="Relaunch for scheduled tasks"
+      description="Open Phaethon quietly when a scheduled task needs to run after you quit."
+      checked={state.enabled} pending={pending} onCheckedChange={(enabled) => void change(enabled)} />;
+  }
   return (
-    <Row label="Relaunch for scheduled tasks" description={state.reason ?? (state.enabled
-      ? `${provider} checks every ${SCHEDULER_INTERVAL} minutes while you’re signed in. Phaethon opens without a window if it was closed.`
-      : `Allow ${provider} to check every ${SCHEDULER_INTERVAL} minutes while you’re signed in, even after you quit Phaethon.`)}>
+    <Row label="Relaunch for scheduled tasks" description={state.reason}>
       {state.enabled && (state.state === "repair" || state.state === "unavailable")
         ? <Button size="xs" variant="outline" disabled={pending} onClick={() => void change(true)}>Repair</Button>
         : null}
       <Button size="xs" variant="outline" pending={pending} onClick={() => void change(!state.enabled)}>
-        {state.enabled ? "Turn off" : state.state === "off" ? "Turn on" : "Try enabling"}
+        {state.enabled ? "Turn off" : "Try enabling"}
       </Button>
       {state.state === "repair" && !state.enabled ? <Button size="xs" variant="ghost-muted" disabled={pending} onClick={() => void change(false)}>Remove task</Button> : null}
     </Row>
