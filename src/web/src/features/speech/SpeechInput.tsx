@@ -6,7 +6,7 @@ import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { toBase64 } from "@/features/chat/lib/attachments";
-import { errorText, invoke } from "@/lib/core";
+import { Channel, errorText, invoke } from "@/lib/core";
 import { platform } from "@/lib/platform";
 import { useQuery } from "@/lib/query";
 import { SPEECH_STATUS, speechStatus } from "./api";
@@ -40,6 +40,7 @@ export function SpeechInput({ disabled, onTranscript, focusComposer, openSetup }
 }) {
   const state = useQuery(window.phaethonDesktop ? SPEECH_STATUS : null, speechStatus);
   const [phase, setPhase] = useState<Phase | null>(null);
+  const [modelBytes, setModelBytes] = useState<number | null>(null);
   const active = useRef<Recording | null>(null);
   const insert = useRef(onTranscript);
   insert.current = onTranscript;
@@ -70,9 +71,10 @@ export function SpeechInput({ disabled, onTranscript, focusComposer, openSetup }
 
   const start = async () => {
     if (active.current) return;
-    const run: Recording = { cancelled: false };
+    const run: Recording = { id: crypto.randomUUID(), cancelled: false };
     active.current = run;
     setPhase("starting");
+    setModelBytes(state.data?.ready ? null : 0);
     const fail = (e: unknown) => {
       if (run.cancelled) return;
       toast.error("Couldn’t use voice input", captureError(e));
@@ -80,8 +82,15 @@ export function SpeechInput({ disabled, onTranscript, focusComposer, openSetup }
     };
     try {
       if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") throw new Error("Microphone recording isn’t available in this window.");
-      run.id = (await invoke<{ id: string }>("speech_prepare")).id;
+      const progress = new Channel<number>((bytes) => { if (!run.cancelled) setModelBytes(bytes); });
+      try {
+        run.id = (await invoke<{ id: string }>("speech_prepare", { id: run.id, onProgress: progress })).id;
+      } finally {
+        progress.close();
+      }
       if (run.cancelled) { cancelRecording(run); return; }
+      setModelBytes(null);
+      void state.reload();
       run.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });
       if (run.cancelled) { cancelRecording(run); return; }
       void invoke("speech_microphone_acquired", { id: run.id }).catch(() => {});
@@ -118,16 +127,19 @@ export function SpeechInput({ disabled, onTranscript, focusComposer, openSetup }
   if (phase) return (
     <>
       {phase === "recording" ? <Button size="xs" variant="outline" onClick={stop}><Icon icon={icons.stop} />Stop recording</Button> : null}
-      <span role="status" className="text-xs text-muted-foreground">{phase === "starting" ? "Opening microphone…" : phase === "recording" ? "Recording" : "Transcribing locally…"}</span>
+      <span role="status" className="text-xs text-muted-foreground">{phase === "starting" && modelBytes !== null
+        ? `Preparing voice input${modelBytes && state.data?.modelBytes ? ` · ${Math.min(99, Math.floor(modelBytes * 100 / state.data.modelBytes))}%` : "…"}`
+        : phase === "starting" ? "Opening microphone…" : phase === "recording" ? "Recording" : "Transcribing locally…"}</span>
       <Button size="xs" variant="ghost-muted" onClick={cancel}>Cancel</Button>
     </>
   );
   const mac = platform() === "darwin";
-  const label = state.data.ready ? "Record voice for this message" : mac ? "Start Mac dictation" : "Set up voice input";
+  const canRecord = state.data.ready || state.data.canPrepare;
+  const label = canRecord ? "Record voice for this message" : mac ? "Start Mac dictation" : "Voice input settings";
   return (
     <Tooltip>
       <TooltipTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={label} disabled={disabled} onClick={() => {
-        if (state.data?.ready) void start();
+        if (canRecord) void start();
         else if (mac) {
           focusComposer();
           void invoke("voice_dictation_start").catch((e) => toast.error("Couldn’t start dictation", errorText(e)));
