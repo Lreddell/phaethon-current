@@ -34,10 +34,11 @@ function folderOf(O, acc, want) {
   for (const f of acc.mailFolders()) if (names.includes(String(f.name()).toLowerCase())) return f;
   return null;
 }
-function messageIn(O, acc, mailbox, id) {
-  const folder = folderOf(O, acc, mailbox);
-  if (!folder) throw new Error("That Outlook folder is no longer available.");
-  return folder.messages.byId(Number(id));
+function messageForAccount(O, account, id) {
+  const message = O.messages.byId(Number(id));
+  // A message can move to another folder while its Outlook ID stays the same.
+  if (String(message.account().id()) !== account) throw new Error("That message is no longer in the selected Outlook account.");
+  return message;
 }
 `;
 
@@ -65,7 +66,7 @@ function run() {
 const READ = `${JXA_PRELUDE}${FOLDER}
 function run() {
   const O = Application("Microsoft Outlook");
-  const m = messageIn(O, findAccount(O, args.account), args.mailbox, args.id);
+  const m = messageForAccount(O, args.account, args.id);
   const s = m.sender() || {};
   let to = [], cc = []; try { to = m.toRecipients().map(r => r.emailAddress().address); } catch (e) {} try { cc = m.ccRecipients().map(r => r.emailAddress().address); } catch (e) {}
   let body = ""; try { body = m.plainTextContent(); } catch (e) { try { body = m.content(); } catch (e2) {} }
@@ -78,7 +79,7 @@ function run() {
   const acc = findAccount(O, args.account);
   let msg;
   if (args.replyTo) {
-    const original = messageIn(O, acc, args.replyTo.mailbox, args.replyTo.id);
+    const original = messageForAccount(O, args.account, args.replyTo.id);
     msg = O.replyTo(original, { openingWindow: false, replyToAll: false });
     msg.account = acc;
     msg.subject = args.subject;
@@ -141,7 +142,7 @@ export class Outlook implements MailConnector {
 
   async read(ref: string): Promise<MailMessage> {
     const r = this.#reference(ref);
-    const m = JSON.parse(await this.#script(READ, { account: r.account, mailbox: r.mailbox, id: r.id, max: 60_000 })) as { from: string; to: string[]; cc: string[]; subject: string; date: string; unread: boolean; body: string; long: boolean };
+    const m = JSON.parse(await this.#script(READ, { account: r.account, id: r.id, max: 60_000 })) as { from: string; to: string[]; cc: string[]; subject: string; date: string; unread: boolean; body: string; long: boolean };
     return { ref, account: `outlook:${r.account}`, mailbox: r.mailbox, from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.date, unread: m.unread, body: m.body, truncated: m.long };
   }
 
