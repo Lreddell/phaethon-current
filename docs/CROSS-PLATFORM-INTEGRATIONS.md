@@ -31,6 +31,8 @@ In **Settings → Mail & connectors → Connected apps**, open ChatGPT apps or C
 
 On macOS, **Mail apps** shows Apple Mail and supported classic Outlook installations. On Windows it shows classic Outlook when that integration is available. Open the mail app and sign in there first, then connect it from Phaethon and assign an account to a Space. Existing account assignments, drafts, and Shortcuts grants continue to use their stored identifiers.
 
+The Outlook adapters on both platforms use the original Outlook message for a threaded reply and send from the selected account to the reviewed recipients. On macOS, the Outlook adapter needs a compatible Legacy Outlook installation and profile. For Exchange Online accounts on a Mac, use Apple Mail or connect through Microsoft Graph. [Microsoft’s Legacy Outlook for Mac support timeline](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac).
+
 The options under **Mail apps → Advanced account setup** support direct connections. Browser sign-in without a per-user setup file or app ID requires OAuth registrations provisioned and approved for distribution by the project maintainers.
 
 ## Connect Microsoft mail directly
