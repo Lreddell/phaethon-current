@@ -9,7 +9,7 @@ import { notifyLater } from "../background/background.ts";
 import { findByEmail, logInteraction, newPerson } from "../people/people.ts";
 import { resolveLocal } from "../agent/tools/files.ts";
 import { accountsFor, appOf, connector, readMailSettings, resolveAccount, senderFor } from "./access.ts";
-import { addressOf, isAddress, nameOf, type MailProvider, type Outgoing } from "./types.ts";
+import { addressOf, decodeRef, isAddress, nameOf, type MailProvider, type Outgoing } from "./types.ts";
 
 /**
  * Drafts and their sending, one file each in `<space>/.phaethon/outbox/`.
@@ -289,6 +289,11 @@ async function recordSent(d: Draft): Promise<string[]> {
  */
 export function createDraft(space: string, f: DraftFields, opts: { intent: "draft" | "send"; thread?: string; unattended?: boolean; key?: string; missing?: string[]; names?: Record<string, string> }): Draft {
   const account = resolveAccount(space, f.account);
+  if (f.replyTo) {
+    // A reply quotes the message it answers: that message must be in one of this space's accounts.
+    const r = decodeRef(f.replyTo);
+    if (!accountsFor(space).some((a) => a.key === `${r.app}:${r.account}`)) throw new Refusal("That message is in an account this space can’t use.");
+  }
   const fields = checkFields(f);
   const attachments = checkAttachments(space, f.attachments);
   const settings = readMailSettings();

@@ -365,6 +365,8 @@ export function recordText(r: UiRecord, spaceName: (id: string) => string = (id)
       return `Added to ${r.scope === "vault" ? "your" : "this space’s"} profile: ${r.text}`;
     case "mailDraft":
       return r.intent === "send" ? "An email is ready to send" : "An email draft is ready";
+    case "mailAction":
+      return "A change to your mail is waiting for your approval";
     case "schedule":
       return `Suggested schedule: ${r.title}, ${r.when}`;
     case "handoff":

@@ -157,6 +157,24 @@ export const draftForBlock = (space: string, code: string, thread?: string) => i
 export const accountsFor = (space: string) => invoke<MailAccount[]>("mail_accounts_for", { space });
 export const updateDraft = (space: string, id: string, patch: DraftPatch) => invoke<Draft>("mail_draft_update", { space, id, patch });
 export const sendDraft = (space: string, id: string, now = false) => invoke<Draft>("mail_draft_send", { space, id, now });
+/** A move or a saved attachment the agent asked for; nothing happens until it is approved. */
+export type MailAction = {
+  id: string;
+  space: string;
+  account: string;
+  accountName: string;
+  kind: "move" | "saveAttachment";
+  items: { ref: string; from: string; subject: string; date: string }[];
+  mailbox?: string;
+  attachment?: { index: number; name: string; size?: number };
+  folder?: string;
+  saved?: string;
+  status: "proposed" | "running" | "done" | "declined" | "failed";
+  error?: string;
+};
+export const getMailAction = (space: string, id: string) => invoke<MailAction>("mail_action_get", { space, id });
+export const approveMailAction = (space: string, id: string) => invoke<MailAction>("mail_action_approve", { space, id });
+export const declineMailAction = (space: string, id: string) => invoke<MailAction>("mail_action_decline", { space, id });
 export const stopDraft = (space: string, id: string) => invoke<Draft>("mail_draft_stop", { space, id });
 export const discardDraft = (space: string, id: string) => invoke<Draft>("mail_draft_discard", { space, id });
 export const openDraft = (space: string, id: string) => invoke<Draft>("mail_draft_open", { space, id });

@@ -164,7 +164,7 @@ function denied(msgs: Message[], space: string, p: string): boolean {
 }
 
 /** Tools whose call the user sees as a card or its own line rather than a work-log step. */
-const LESSON_CARDS = new Set(["check", "explain_back", "plan_lesson", "remember", "update_memory", "update_person", "note_profile", "draft_email", "schedule_task"]);
+const LESSON_CARDS = new Set(["check", "explain_back", "plan_lesson", "remember", "update_memory", "update_person", "note_profile", "draft_email", "schedule_task", "mail_move", "mail_save_attachment"]);
 
 export async function runOwnTurn(t: OwnTurn): Promise<void> {
   const { space, thread, provider, events, run } = t;

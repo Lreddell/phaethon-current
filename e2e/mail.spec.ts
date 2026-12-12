@@ -255,3 +255,71 @@ test("an email can carry files from the space: each opens in the viewer before i
   expect(sent[0].attachments).toHaveLength(1);
   expect(sent[0].attachments[0]).toMatch(/essay-notes\.md$/);
 });
+
+test("moving mail and saving an attachment only happen after Approve on their cards; Decline changes nothing", async ({ page }) => {
+  let mailFile = "";
+  const ref = (id: number) => Buffer.from(JSON.stringify(["fake", "school", "INBOX", String(id)])).toString("base64url");
+  const mailbox = (id: number) => JSON.parse(fs.readFileSync(mailFile, "utf8")).messages.find((m: { id: number }) => m.id === id).mailbox as string;
+  core = await startCore({
+    setup: (home) => {
+      mailFile = setupMail(home);
+      const s = JSON.parse(fs.readFileSync(mailFile, "utf8"));
+      s.messages[0].attachments = [{ name: "itinerary.pdf", content: "%PDF-itinerary", mime: "application/pdf" }];
+      s.messages.push({ account: "school", mailbox: "INBOX", id: 2, from: "Campus News <newsletter@example.edu>", to: ["me@example.edu"], subject: "This week on campus", date: "2026-10-02T15:00:00Z", body: "News." });
+      fs.writeFileSync(mailFile, JSON.stringify(s));
+    },
+    env: { PHAETHON_FAKE_MAIL: "__HOME__/fake-mail.json" },
+    script: {
+      claude: true,
+      steps: [
+        {
+          tools: [
+            { name: "mail_move", id: "m1", input: { refs: [ref(2)], mailbox: "archive" } },
+            { name: "mail_move", id: "m2", input: { refs: [ref(1)], mailbox: "archive" } },
+            { name: "mail_save_attachment", id: "s1", input: { ref: ref(1), name: "itinerary.pdf" } },
+            { name: "mail_move", id: "m3", input: { refs: [ref(1)], mailbox: "trash" } },
+          ],
+        },
+        { text: "I've asked to archive two emails and save the itinerary." },
+      ],
+    },
+  });
+  await core.open(page);
+  await composer(page).fill("Archive the newsletter and Dana's email, and save her itinerary");
+  await page.keyboard.press("Enter");
+
+  const cards = page.locator('[data-slot="mail-action"]');
+  // Three requests; the move to the trash was refused, so it has no card.
+  await expect(cards).toHaveCount(3);
+  await expect(page.getByText("I've asked to archive two emails and save the itinerary.")).toBeVisible();
+  const news = cards.filter({ hasText: "This week on campus" });
+  const dana = cards.filter({ hasText: "Move 1 email to Archive" }).filter({ hasText: "Vacation approved" });
+  const save = cards.filter({ hasText: "itinerary.pdf" });
+  await expect(news.getByText("Move 1 email to Archive")).toBeVisible();
+  await expect(news.locator('[data-slot="mail-action-status"]')).toHaveText("Nothing moves unless you approve.");
+  await expect(save.locator('[data-slot="mail-action-status"]')).toHaveText("Nothing is saved unless you approve.");
+  const attachments = path.join(core.home, "Phaethon/default/spaces/school/mail-attachments");
+  expect(mailbox(1)).toBe("INBOX");
+  expect(mailbox(2)).toBe("INBOX");
+  expect(fs.existsSync(attachments)).toBe(false);
+
+  await news.getByRole("button", { name: "Approve" }).click();
+  await expect(news.locator('[data-slot="mail-action-status"]')).toHaveText("Moved to Archive.");
+  await expect(news.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  expect(mailbox(2)).toBe("Archive");
+  expect(mailbox(1)).toBe("INBOX");
+
+  await save.getByRole("button", { name: "Approve" }).click();
+  await expect(save.locator('[data-slot="mail-action-status"]')).toHaveText("Saved as mail-attachments/itinerary.pdf.");
+  expect(fs.readFileSync(path.join(attachments, "itinerary.pdf"), "utf8")).toBe("%PDF-itinerary");
+
+  await dana.getByRole("button", { name: "Decline" }).click();
+  await expect(dana.locator('[data-slot="mail-action-status"]')).toHaveText("Declined. Nothing was changed.");
+  expect(mailbox(1)).toBe("INBOX");
+
+  // A reload shows the same cards in the state they reached.
+  await page.reload();
+  await expect(page.locator('[data-slot="mail-action"][data-status="done"]')).toHaveCount(2);
+  await expect(page.locator('[data-slot="mail-action"][data-status="declined"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="mail-action"]').getByRole("button", { name: "Approve" })).toHaveCount(0);
+});
