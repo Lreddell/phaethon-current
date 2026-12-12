@@ -3,6 +3,9 @@ import type { Record_ } from "../core/thread.ts";
 import type { ToolDef } from "../providers/types.ts";
 import { messageOf } from "../rpc/registry.ts";
 import { LIFE_TOOL_NAMES, lifeDetail, lifeLabel, lifeTarget, lifeTools, runLifeTool } from "../agent/tools/life.ts";
+// ---- mail tools ----
+import { MAIL_CARD_TOOLS } from "../mail/tools.ts";
+// ---- end mail tools ----
 
 /**
  * Phaethon's own tools for the coding agents: memory, people, profiles, mail,
@@ -31,7 +34,7 @@ export type ToolHost = {
 export const MCP_SERVER = "phaethon";
 
 /** Tools a person sees as their own line or card (remembered, added to people, the email card), not as a work-log step. */
-export const CARD_TOOLS = new Set(["remember", "update_memory", "update_person", "note_profile", "draft_email", "schedule_task"]);
+export const CARD_TOOLS = new Set<string>(["remember", "update_memory", "update_person", "note_profile", "schedule_task", ...MAIL_CARD_TOOLS]);
 
 export function toolHost(ctx: ToolHostContext): ToolHost {
   const defs = lifeTools(ctx.space);

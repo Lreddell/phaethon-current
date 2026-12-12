@@ -15,6 +15,7 @@ import { MANUAL_DELAY_SECONDS, discardDraft, disarmAll, listDrafts, openDraft, r
 import type { MailApp } from "./types.ts";
 import { accountsFor } from "./access.ts";
 import { draftForBlock } from "./block.ts";
+import { approveAction, declineAction, readAction, recoverActions } from "./actions.ts";
 import { appIcon } from "./app-icons.ts";
 
 /** Settings › Mail & connectors, and the draft card's buttons. */
@@ -144,6 +145,11 @@ commands({
   mail_draft_discard: ({ space, id }: { space: string; id: string }) => discardDraft(space_(space), id),
   mail_draft_open: ({ space, id }: { space: string; id: string }) => openDraft(space_(space), id),
 
+  // A move or a saved attachment the agent asked for: only the person's click here does it.
+  mail_action_get: ({ space, id }: { space: string; id: string }) => readAction(space_(space), id),
+  mail_action_approve: ({ space, id }: { space: string; id: string }) => approveAction(space_(space), id),
+  mail_action_decline: ({ space, id }: { space: string; id: string }) => declineAction(space_(space), id),
+
   mail_draft_review: async ({ space, id }: { space: string; id: string }, ctx) => {
     const d = readDraft(space_(space), id);
     const reply = await completeText({
@@ -193,6 +199,7 @@ commands({
 onStart("recover the outbox", () => {
   const r = recoverOutbox(spaceIds());
   if (r.reverted || r.armed) log.info("outbox recovered", r);
+  recoverActions(spaceIds());
 });
 
 onStop("stop pending sends", () => disarmAll());

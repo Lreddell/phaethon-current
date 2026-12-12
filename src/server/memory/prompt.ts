@@ -1,4 +1,5 @@
 import { accountsFor } from "../mail/access.ts";
+import { mailGuidance } from "../mail/tools.ts";
 import { describePerson, peopleFor, personRefs } from "../people/people.ts";
 import { describeItem, formatWhen, itemsFor, memorySettings } from "./items.ts";
 import { peopleNamed, selectRelevant } from "./relevance.ts";
@@ -15,7 +16,7 @@ export type TurnContext = { text: string; recent?: string; now?: number };
 
 const HOW =
   "# Memory, people and your tools\n\n" +
-  "You have Phaethon's tools for the user's life outside these files: recall, person, remember, update_memory, update_person and note_profile (and mail_search, mail_read and draft_email when this space has a mail account). Use them; don't keep notes in files instead, and never say you have no memory or profile. Phaethon brings back only the memories a message touches (below, when there are any). Keep them accurate as you go:\n" +
+  "You have Phaethon's tools for the user's life outside these files: recall, person, remember, update_memory, update_person and note_profile (and the mail tools when this space has a mail account; see Mail below). Use them; don't keep notes in files instead, and never say you have no memory or profile. Phaethon brings back only the memories a message touches (below, when there are any). Keep them accurate as you go:\n" +
   "- When the user tells you how they want you to write or work from now on (\"no em dashes ever\", \"sign as J\", \"keep it short\"), save it at once with note_profile (scope \"user\" for everywhere, \"space\" for here only), then follow it. Don't just promise to.\n" +
   "- When the user mentions an event with a time, a temporary state (sick, travelling, swamped until Friday) or a commitment, save it with remember, with your best estimate of when it ends. Don't announce it; a small note appears under your reply.\n" +
   "- As soon as the user says how something went (attended, missed, moved, done), close it with update_memory and the outcome, so it stops coming up. If they extend a state, move its end.\n" +
@@ -61,10 +62,7 @@ export function memoryPromptSection(space: string, ctx: TurnContext | undefined,
     // no mail
   }
   if (accounts.length) {
-    parts.push(
-      `Mail accounts this space can use (through the Mail app on the user's computer): ${accounts.map((a) => `${a.name} <${a.emails.join(", ")}>`).join("; ")}. ` +
-        "Drafts never send by themselves; a send counts down on screen first and the user can stop it.",
-    );
+    parts.push(mailGuidance(accounts));
   }
 
   if (ctx?.text) {
