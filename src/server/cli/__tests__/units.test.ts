@@ -159,6 +159,10 @@ describe("plain helpers", () => {
     expect(classifyCliError("fetch failed: ECONNREFUSED 127.0.0.1:443", "")).toBe("network");
     expect(classifyCliError("HTTP 429 RESOURCE_EXHAUSTED quota exceeded", "")).toBe("rateLimit");
     expect(classifyCliError("503 Service Unavailable: backend overloaded", "")).toBe("unavailable");
+    expect(classifyCliError("Claude AI usage limit reached|1765600000", "")).toBe("rateLimit");
+    expect(classifyCliError("You've hit your usage limit. Try again at 3:40 PM.", "")).toBe("rateLimit");
+    expect(classifyCliError("5-hour limit reached ∙ resets 3pm", "")).toBe("rateLimit");
+    expect(classifyCliError("The file is over the size limit.", "")).toBe("cli");
     expect(classifyCliError("unexpected flag", "plain stderr")).toBe("cli");
   });
 });

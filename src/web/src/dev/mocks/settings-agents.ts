@@ -11,6 +11,7 @@
  *    a bound workspace folder that is unavailable; full access on.
  *  - notready: OpenAI is the default but has no model chosen.
  *  - broken: settings and CLI status can't be read.
+ * `usage=near|critical|full` sets how much of Claude's plan is used (the composer's warnings).
  * Keys are never stored here beyond "has one".
  */
 import shell from "./shell";
@@ -502,6 +503,21 @@ const handlers: Record<string, (args: Args) => unknown> = {
               { label: "Session", usedPercent: 12, resetsAt: Math.floor(Date.now() / 1000) + 4 * 3600 },
               { label: "Weekly", usedPercent: 54, resetsAt: Math.floor(Date.now() / 1000) + 5 * 86400 },
             ],
+    };
+  },
+  /** What the composer warns about. `#mock&usage=near` (82%), `critical` (96%) or `full` puts Claude's 5-hour window there. */
+  async agent_usage({ cli }) {
+    await wait(200);
+    const level = new URLSearchParams(location.hash.slice(1)).get("usage");
+    const used = level === "near" ? 82 : level === "critical" ? 96 : level === "full" ? 100 : 38;
+    if (cli !== "claude") return { available: true, reason: null, windows: [{ label: "Session", usedPercent: 12, resetsAt: Math.floor(Date.now() / 1000) + 4 * 3600 }] };
+    return {
+      available: true,
+      reason: null,
+      windows: [
+        { label: "5 hours", usedPercent: used, resetsAt: new Date(Date.now() + 2.4 * 3_600_000).toISOString() },
+        { label: "7 days", usedPercent: 71, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString() },
+      ],
     };
   },
   async agent_instance_models({ id }) {

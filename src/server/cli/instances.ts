@@ -511,6 +511,38 @@ export async function usage(cli: CliId, dir: string | null): Promise<Usage> {
   return windows.length ? { available: true, windows, reason: null } : unavailable("This account does not report usage windows.");
 }
 
+/** How long a usage reading is reused before the CLI is asked again. */
+export const USAGE_TTL_MS = 5 * 60_000;
+const usageReadings = new Map<string, { at: number; value: Usage }>();
+const usageAsking = new Map<string, Promise<Usage>>();
+
+/**
+ * `usage`, asked at most once per `maxAgeMs` for an account: the composer
+ * checks the plan's limits as conversations open and replies end, and each
+ * check would otherwise start the CLI. Callers that arrive together share one
+ * probe. A reading that couldn't be taken is kept for a minute at most.
+ */
+export function cachedUsage(cli: CliId, dir: string | null, maxAgeMs: number = USAGE_TTL_MS, probe: typeof usage = usage, now: () => number = Date.now): Promise<Usage> {
+  const key = `${cli}\0${dir ?? ""}`;
+  const had = usageReadings.get(key);
+  if (had && now() - had.at < Math.min(Math.max(0, maxAgeMs), had.value.available ? USAGE_TTL_MS : 60_000)) return Promise.resolve(had.value);
+  const asking = usageAsking.get(key);
+  if (asking) return asking;
+  const next = probe(cli, dir)
+    .then((value) => {
+      usageReadings.set(key, { at: now(), value });
+      return value;
+    })
+    .finally(() => usageAsking.delete(key));
+  usageAsking.set(key, next);
+  return next;
+}
+
+/** Forgets every usage reading (an account signed in or out). */
+export function forgetUsage(): void {
+  usageReadings.clear();
+}
+
 /**
  * Starts a CLI, writes `lines` to its stdin, and reads at most `maxLines`
  * JSON lines (each under 1 MiB) until `pick` returns something; then ends the

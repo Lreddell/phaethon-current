@@ -6,7 +6,7 @@ import { call, tempHome } from "../../../../tests/harness.ts";
 import { ensureVault, vaultStateDir } from "../../core/vault.ts";
 import { readSettings, updateSettings } from "../../settings/settings.ts";
 import "../commands.ts";
-import { account, cliCommand, configDirFor, home, launch, list, parseAntigravityStatus, parseAntigravityUsage, parseUsage, remove, requireHome, save, select, selected, sessionTag, usage, validate, type Instance } from "../instances.ts";
+import { account, cachedUsage, cliCommand, configDirFor, forgetUsage, home, launch, list, parseAntigravityStatus, parseAntigravityUsage, parseUsage, remove, requireHome, save, select, selected, sessionTag, usage, USAGE_TTL_MS, validate, type Instance } from "../instances.ts";
 import { statusOf } from "../commands.ts";
 import { wallBreakingArg } from "../walls.ts";
 import { errors, FakeLog, fakeBin, request, send, THREAD } from "./helpers.ts";
@@ -153,6 +153,56 @@ describe("instances", () => {
 });
 
 describe("usage", () => {
+  it("asks a CLI for its limits once per account and age, and shares one probe between callers", async () => {
+    forgetUsage();
+    let asked = 0;
+    let clock = 1_000_000;
+    const reading = { available: true, windows: [{ label: "5 hours", usedPercent: 82, resetsAt: null }], reason: null };
+    const probe = async () => {
+      asked++;
+      await new Promise((r) => setTimeout(r, 5));
+      return reading;
+    };
+    const now = () => clock;
+    const [a, b] = await Promise.all([cachedUsage("claude", "/home/a", USAGE_TTL_MS, probe, now), cachedUsage("claude", "/home/a", USAGE_TTL_MS, probe, now)]);
+    expect(a).toBe(reading);
+    expect(b).toBe(reading);
+    expect(asked).toBe(1);
+    // Fresh enough: no CLI is started, however often the composer asks.
+    for (let i = 0; i < 50; i++) await cachedUsage("claude", "/home/a", USAGE_TTL_MS, probe, now);
+    expect(asked).toBe(1);
+    // Another account is its own reading.
+    await cachedUsage("claude", "/home/b", USAGE_TTL_MS, probe, now);
+    expect(asked).toBe(2);
+    // After a reply the composer accepts a minute-old reading at most.
+    clock += 30_000;
+    await cachedUsage("claude", "/home/a", 60_000, probe, now);
+    expect(asked).toBe(2);
+    clock += 31_000;
+    await cachedUsage("claude", "/home/a", 60_000, probe, now);
+    expect(asked).toBe(3);
+    // Refresh (age 0) always asks; so does anything past five minutes.
+    await cachedUsage("claude", "/home/a", 0, probe, now);
+    expect(asked).toBe(4);
+    clock += USAGE_TTL_MS;
+    await cachedUsage("claude", "/home/a", 24 * 3_600_000, probe, now);
+    expect(asked).toBe(5);
+  });
+
+  it("keeps a reading that couldn't be taken for a minute at most", async () => {
+    forgetUsage();
+    let asked = 0;
+    let clock = 0;
+    const probe = async () => (asked++, { available: false, windows: [], reason: "Usage is unavailable. Refresh to try again." });
+    await cachedUsage("codex", null, USAGE_TTL_MS, probe, () => clock);
+    clock = 59_000;
+    await cachedUsage("codex", null, USAGE_TTL_MS, probe, () => clock);
+    expect(asked).toBe(1);
+    clock = 61_000;
+    await cachedUsage("codex", null, USAGE_TTL_MS, probe, () => clock);
+    expect(asked).toBe(2);
+  });
+
   it("read Claude and Codex windows in the same units", () => {
     expect(parseUsage("claude", { rate_limits: { five_hour: { utilization: 37.5, resets_at: "2026-11-05T05:00:00Z" } } })).toEqual([{ label: "5 hours", usedPercent: 37.5, resetsAt: "2026-11-05T05:00:00Z" }]);
     expect(parseUsage("codex", { rateLimits: { primary: { usedPercent: 42, resetsAt: 1793854800 } } })[0]).toEqual({ label: "Session", usedPercent: 42, resetsAt: 1793854800 });

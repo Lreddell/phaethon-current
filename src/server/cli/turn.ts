@@ -68,6 +68,11 @@ export function classifyCliError(detail: string, stderr = ""): ErrorCode {
   if (/\b429\b|RESOURCE_EXHAUSTED|rate[ _-]?limit|quota exceeded|too many requests/i.test(text)) {
     return "rateLimit";
   }
+  // A plan's own limit, as the CLIs say it: "Claude AI usage limit reached", "You've hit your usage limit",
+  // "5-hour limit reached · resets 3pm", "You have exhausted your capacity on this model".
+  if (/usage limit|hit your limit|(?:5-hour|five-hour|session|daily|weekly|monthly|plan|opus|sonnet) limit|out of credits|exhausted your (?:capacity|quota)/i.test(text)) {
+    return "rateLimit";
+  }
   if (/\b(?:502|503|504)\b|\bUNAVAILABLE\b|overloaded|service unavailable/i.test(text)) {
     return "unavailable";
   }
