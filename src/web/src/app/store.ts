@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { errorText } from "@/lib/core";
 import { api, type SpaceView, type ThreadListed } from "./api";
 import { closeIn, closeOthersIn, type FileTabs, NO_TABS, openIn, parseTabs, showIn, type SpaceTabs, withSpace } from "@/features/viewer/tabs";
+import { fileViewPath } from "@/features/viewer/api";
 import { mergeRefresh } from "./sidebar/paging";
 
 /**
@@ -88,6 +89,12 @@ type Nav = {
   files: ViewerFile[];
   /** The active space's file on show (one of `files`), or null when its viewer is shut. */
   viewer: ViewerFile | null;
+  /**
+   * Page tabs (Grades, Study, Plan, Courses, by tab id) where a file was opened. The viewer
+   * belongs to conversations and Files; on any other page it is put away (tabs kept) unless
+   * a file was opened from that page.
+   */
+  viewerPages: string[];
   /** Conversations (by `chatKey`) that got a reply while they weren't on screen. */
   unread: Record<string, true>;
   /** Bumped when the already-selected view tab is clicked again, so the view can go back to its front page. */
@@ -148,7 +155,8 @@ type Nav = {
   closeSettings(): void;
   setPalette(open: boolean, query?: string): void;
   /** Opens a file in the viewer: in its tab when it is open already, else in a new tab after the one on show. */
-  openFile(space: string, path: string): void;
+  /** Opens `path` in the viewer, in the tab of the file it names if one is open. Settles once the tab is open. */
+  openFile(space: string, path: string): Promise<void>;
   /** Shows an open file's tab. */
   showFile(file: ViewerFile): void;
   /** Closes one file's tab (the one on show by default); the viewer shuts with the last. */
@@ -236,7 +244,13 @@ export const useNav = create<Nav>((set, get) => {
   };
   const setSpaceTabs = (space: string, f: (tabs: SpaceTabs) => SpaceTabs) => {
     const all = get().fileTabs;
-    setFileTabs(withSpace(all, space, f(all[space] ?? NO_TABS)));
+    const next = f(all[space] ?? NO_TABS);
+    setFileTabs(withSpace(all, space, next));
+    // A space whose viewer was shut or emptied starts again: its pages put the viewer away.
+    if (next.active === null) {
+      const pages = get().viewerPages.filter((id) => !id.startsWith(`view:${space}/`));
+      if (pages.length !== get().viewerPages.length) set({ viewerPages: pages });
+    }
   };
 
   const saveTabs = () => writeJson(TABS, { tabs: get().tabs, active: get().activeTab });
@@ -298,6 +312,7 @@ export const useNav = create<Nav>((set, get) => {
     paletteOpen: false,
     paletteQuery: "",
     fileTabs: parseTabs(readJson<unknown>(FILE_TABS, null)),
+    viewerPages: [],
     files: [],
     viewer: null,
     unread: {},
@@ -692,7 +707,19 @@ export const useNav = create<Nav>((set, get) => {
       set({ paletteOpen: open, paletteQuery: open ? query : "", ...(open ? { peek: false } : {}) });
     },
     openFile(space, path) {
-      setSpaceTabs(space, (tabs) => openIn(tabs, path));
+      const { view, activeTab, viewerPages } = get();
+      if (!viewerOnView(view) && activeTab && !viewerPages.includes(activeTab)) set({ viewerPages: [...viewerPages, activeTab] });
+      // One tab per file: the core names the file the same way however it was written. A file it can't
+      // name (missing, behind a wall) opens as written, and the viewer says why it can't be shown.
+      const open = (p: string) => setSpaceTabs(space, (tabs) => openIn(tabs, p));
+      if ((get().fileTabs[space]?.files ?? []).includes(path)) {
+        open(path);
+        return Promise.resolve();
+      }
+      return fileViewPath(space, path).then(
+        (r) => open(r.path ?? path),
+        () => open(path),
+      );
     },
     showFile(file) {
       setSpaceTabs(file.space, (tabs) => showIn(tabs, file.path));
@@ -711,6 +738,16 @@ export const useNav = create<Nav>((set, get) => {
   };
 });
 
+/** Pages the viewer belongs to: a conversation, and Files. */
+export const viewerOnView = (view: View): boolean => view === "chat" || view === "files";
+
+/** Whether the viewer is put away on this page (it keeps its tabs): Settings, or a page no file was opened from. */
+export function viewerAway(s: Pick<Nav, "settings" | "view" | "activeTab" | "viewerPages">): boolean {
+  if (s.settings !== null) return true;
+  if (viewerOnView(s.view)) return false;
+  return !(s.activeTab !== null && s.viewerPages.includes(s.activeTab));
+}
+
 // The viewer's `files` and `viewer` follow the active space's saved tabs.
 function syncViewer(s: Nav) {
   const next = shownFiles(s.fileTabs, s.activeSpace, s);
@@ -720,6 +757,35 @@ useNav.subscribe((s, prev) => {
   if (s.fileTabs !== prev.fileTabs || s.activeSpace !== prev.activeSpace) syncViewer(s);
 });
 syncViewer(useNav.getState());
+
+/** Saved tabs written before each file had one name: rename each to the core's name for it, merging repeats. Once per start. */
+export async function canonicalizeSavedTabs(resolve = fileViewPath): Promise<void> {
+  const saved = useNav.getState().fileTabs;
+  const renamed = new Map<string, Map<string, string>>();
+  await Promise.all(
+    Object.entries(saved).map(async ([space, tabs]) => {
+      const names = new Map<string, string>();
+      await Promise.all(
+        tabs.files.map(async (f) => {
+          const r = await resolve(space, f).catch(() => ({ path: null }));
+          if (r.path && r.path !== f) names.set(f, r.path);
+        }),
+      );
+      if (names.size) renamed.set(space, names);
+    }),
+  );
+  if (!renamed.size) return;
+  // Applied to the tabs as they are now, in case one was opened or closed meanwhile.
+  const all = { ...useNav.getState().fileTabs };
+  for (const [space, names] of renamed) {
+    const tabs = all[space];
+    if (!tabs) continue;
+    const name = (f: string) => names.get(f) ?? f;
+    all[space] = { files: [...new Set(tabs.files.map(name))], active: tabs.active === null ? null : name(tabs.active) };
+  }
+  useNav.setState({ fileTabs: all });
+  writeJson(FILE_TABS, all);
+}
 
 export const NO_SPACES: SpaceView[] = [];
 

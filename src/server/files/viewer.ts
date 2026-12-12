@@ -4,6 +4,8 @@ import { Refusal, messageOf } from "../rpc/registry.ts";
 import { resolveLoosely } from "./find.ts";
 import * as courseAccess from "../lms/access.ts";
 import { coursesParts, extOf, target } from "./open.ts";
+import { isWithin, realpath } from "../core/fsx.ts";
+import { vaultRoot } from "../core/vault.ts";
 
 /**
  * Reading a file for the in-app viewer, behind the same walls as opening one:
@@ -134,6 +136,33 @@ export function locate(spaceId: string, spaceRoot: string, p: string): { real: s
     return { real, course: course.join("/") };
   }
   return { real: target(spaceId, spaceRoot, trimmed) };
+}
+
+/**
+ * The one name the viewer gives whatever `p` points at, so every way of writing a file
+ * ("plan.md", "./notes/plan.md", its full path) opens the same tab: its path in the space,
+ * `courses/…` for a course's file, else its full path (a space with full access).
+ * Null when the viewer can't show it (missing, a folder, behind a wall).
+ */
+export function viewerPath(spaceId: string, spaceRoot: string, p: string): string | null {
+  let real: string;
+  try {
+    real = resolveLoosely(spaceId, spaceRoot, p, (q) => locate(spaceId, spaceRoot, q)).real;
+    if (!fs.statSync(real).isFile()) return null;
+  } catch {
+    return null;
+  }
+  const under = (root: string, prefix: string): string | null => {
+    let r: string;
+    try {
+      r = realpath(root);
+    } catch {
+      return null;
+    }
+    if (!isWithin(real, r) || real === r) return null;
+    return prefix + path.relative(r, real).split(path.sep).join("/");
+  };
+  return under(spaceRoot, "") ?? under(path.join(vaultRoot(), "courses"), "courses/") ?? real;
 }
 
 function statFile(real: string, shown: string): fs.Stats {

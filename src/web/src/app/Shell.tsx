@@ -12,7 +12,7 @@ import { CommandPalette } from "./CommandPalette";
 import { AppHeader, HeaderSlots, ViewActive } from "./Header";
 import { matchShortcut } from "./shortcuts";
 import { Sidebar } from "./Sidebar";
-import { type SettingsSection, useNav, type View } from "./store";
+import { type SettingsSection, useNav, type View, viewerAway } from "./store";
 import { VIEWS } from "./views";
 import type { AppTarget } from "#shared/host.ts";
 
@@ -279,8 +279,9 @@ export function Shell() {
   const toggleSidebar = useNav((s) => s.toggleSidebar);
   const setCompact = useNav((s) => s.setCompact);
   const viewer = useNav((s) => s.viewer !== null);
-  // Settings is its own place: the file panel is put away while it is open, and is as it was after.
-  const settings = useNav((s) => s.settings !== null);
+  // The file panel belongs to conversations and Files. Settings, and a page like Grades that no
+  // file was opened from, put it away; it is as it was on coming back.
+  const away = useNav(viewerAway);
   return (
     <div className="h-full bg-background">
       <SidebarProvider
@@ -302,7 +303,7 @@ export function Shell() {
                 </main>
                 {viewer ? (
                   <Suspense fallback={null}>
-                    <FileViewer hidden={settings} />
+                    <FileViewer hidden={away} />
                   </Suspense>
                 ) : null}
               </div>

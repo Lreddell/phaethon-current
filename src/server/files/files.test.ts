@@ -12,7 +12,7 @@ import { addToSpace } from "./add.ts";
 import { exportSpace, suggestedName } from "./export.ts";
 import { isRunnable, openFile, target } from "./open.ts";
 import { setFullAccess } from "../fullaccess/fullaccess.ts";
-import { MAX_BYTES, MAX_TEXT, fileBytes, viewFile } from "./viewer.ts";
+import { MAX_BYTES, MAX_TEXT, fileBytes, viewerPath, viewFile } from "./viewer.ts";
 
 /** Course access stands in for the lms module: `courses/Calculus/...` is visible to school, README filtered. */
 const courses = vi.hoisted(() => ({ root: "" }));
@@ -234,6 +234,19 @@ describe("open and reveal", () => {
       { op: "openPath", path: real },
       { op: "revealPath", path: real },
     ]);
+  });
+
+  it("gives a file one name however it is written, so the viewer opens it in one tab", () => {
+    ensureVault();
+    const school = spaceDir("school");
+    fs.mkdirSync(path.join(school, "notes"), { recursive: true });
+    fs.writeFileSync(path.join(school, "notes", "plan-one.md"), "# Plan");
+    for (const p of ["notes/plan-one.md", "./notes/plan-one.md", " notes//plan-one.md ", "plan-one.md", path.join(school, "notes", "plan-one.md")]) {
+      expect(viewerPath("school", school, p), p).toBe("notes/plan-one.md");
+    }
+    expect(viewerPath("school", school, "notes")).toBeNull();
+    expect(viewerPath("school", school, "missing.md")).toBeNull();
+    expect(viewerPath("school", school, "/etc/passwd")).toBeNull();
   });
 
   it("a space with full access opens and views any file on this computer, but still never runs one or names another space", async () => {

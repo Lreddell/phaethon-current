@@ -9,7 +9,7 @@ import { addToSpace } from "./add.ts";
 import { exportSpace, suggestedName } from "./export.ts";
 import { openFile, revealFile, showSpace } from "./open.ts";
 import { listFiles } from "./list.ts";
-import { fileBytes, viewFile } from "./viewer.ts";
+import { fileBytes, viewerPath, viewFile } from "./viewer.ts";
 import { createWatcher, type WatchEvent, type WatchedFile, type Watcher } from "./watch.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { listFolder, PAGE_DEFAULT, walkSpace } from "./browse.ts";
@@ -70,6 +70,8 @@ commands({
   },
 
   file_view: ({ space, path: p }: { space: string; path: string }) => viewFile(space, spaceDir(space), String(p ?? "")),
+  /** The viewer's one name for a file however it was written, or null (then the path as written is used). */
+  file_view_path: ({ space, path: p }: { space: string; path: string }) => ({ path: viewerPath(space, spaceDir(space), String(p ?? "")) }),
 
   file_bytes: ({ space, path: p }: { space: string; path: string }) => fileBytes(space, spaceDir(space), String(p ?? "")),
 

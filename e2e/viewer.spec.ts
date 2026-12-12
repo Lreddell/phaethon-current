@@ -59,6 +59,31 @@ async function expectTabs(page: Page, names: string[], active: string) {
   await expect(tabs(page).getByRole("tab", { name: active })).toHaveAttribute("aria-selected", "true");
 }
 
+test("one file mentioned three ways opens one tab", async ({ page }) => {
+  core = await startCore({ setup: seed, script: { claude: true, steps: [{ text: "See `notes/plan.md`, then `./notes/plan.md`, and `plan.md`." }] } });
+  await core.open(page);
+  await composer(page).fill("where is the plan");
+  await page.keyboard.press("Enter");
+  const reply = page.locator('[data-role="assistant"]').last();
+  await expect(reply).toContainText("See");
+  for (const name of ["notes/plan.md", "./notes/plan.md", "plan.md"]) {
+    await reply.locator('[data-slot="file-chip"]', { hasText: new RegExp(`^${name.replace(/[./]/g, "\\$&")}$`) }).first().click();
+    await expect(tabs(page).getByRole("tab", { name: "plan.md" })).toHaveAttribute("aria-selected", "true");
+  }
+  await expect(tabs(page).getByRole("tab")).toHaveCount(1);
+});
+
+test("the viewer stays away from Study and is back as it was on Files", async ({ page }) => {
+  core = await startCore({ setup: seed, script: { claude: true, steps: [{ text: "Done." }] } });
+  await core.open(page);
+  await openFiles(page, "plan.md");
+  await views(page).getByRole("button", { name: /^Study/ }).click();
+  await expect(viewer(page)).toBeHidden();
+  await views(page).getByRole("button", { name: /^Files/ }).click();
+  await expect(viewer(page)).toBeVisible();
+  await expect(tabs(page).getByRole("tab", { name: "plan.md" })).toHaveAttribute("aria-selected", "true");
+});
+
 test("open files stay open through another chat, Grades, another space and a reload", async ({ page }) => {
   core = await startCore({ setup: seed, script: { claude: true, steps: [{ text: "First answer." }, { text: "Second answer." }] } });
   await core.open(page);
@@ -82,7 +107,8 @@ test("open files stay open through another chat, Grades, another space and a rel
   // Grades, then back to the first chat.
   await views(page).getByRole("button", { name: /^Grades/ }).click();
   await expect(views(page).getByRole("button", { name: /^Grades/ })).toHaveAttribute("aria-current", "page");
-  await expectTabs(page, ["plan.md", "week6.md"], "plan.md");
+  // Grades is its own page: the viewer is put away there, its tabs kept for the chat.
+  await expect(viewer(page)).toBeHidden();
   await shot(page, "2-grades-tabs-intact");
   await page.getByRole("navigation", { name: "Spaces and conversations" }).getByRole("button", { name: /^first question/ }).click();
   await expect(page.locator('[data-role="assistant"]').last()).toContainText("First answer.");
