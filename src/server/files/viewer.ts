@@ -117,7 +117,8 @@ function filterCourseText(space: string, rel: string, text: string): string {
   return typeof f === "function" ? (f as (s: string, r: string, t: string) => string)(space, rel, text) : text;
 }
 
-function locate(spaceId: string, spaceRoot: string, p: string): { real: string; course?: string } {
+/** Where the viewer's path `p` really is, after every wall; refuses anything the viewer may not open. */
+export function locate(spaceId: string, spaceRoot: string, p: string): { real: string; course?: string } {
   const trimmed = p.trim();
   const course = coursesParts(trimmed);
   if (course) {

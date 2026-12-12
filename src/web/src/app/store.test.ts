@@ -34,6 +34,80 @@ beforeEach(() => {
     sidebarOpen: true,
     compact: false,
     peek: false,
+    fileTabs: {},
+    settings: null,
+  });
+});
+
+describe("the viewer's file tabs", () => {
+  const OTHER = "space-b";
+  const paths = () => nav().files.map((f) => f.path);
+  beforeEach(() => {
+    useNav.setState({
+      spaces: {
+        loading: false,
+        data: [
+          { id: SPACE, name: "Space", description: "", hue: 0, educationEnabled: true, lastUsed: null },
+          { id: OTHER, name: "Other", description: "", hue: 0, educationEnabled: true, lastUsed: null },
+        ],
+      },
+      threads: { [SPACE]: { loading: false, data: [{ id: "t1", title: "One", updated: 1, messages: 2 }, { id: "t2", title: "Two", updated: 2, messages: 2 }] }, [OTHER]: { loading: false, data: [] } },
+    });
+    nav().openTab({ kind: "chat", space: SPACE, thread: "t1" });
+  });
+
+  it("stay open, with the same one on show, through another chat, another page and Settings", () => {
+    nav().openFile(SPACE, "notes/a.md");
+    nav().openFile(SPACE, "notes/b.md");
+    nav().showFile(nav().files[0]!);
+    const before = { files: nav().files, viewer: nav().viewer };
+    expect(paths()).toEqual(["notes/a.md", "notes/b.md"]);
+    expect(nav().viewer?.path).toBe("notes/a.md");
+
+    nav().openTab({ kind: "chat", space: SPACE, thread: "t2" });
+    expect(nav().files).toBe(before.files);
+    nav().setView("grades");
+    expect(nav().viewer).toBe(before.viewer);
+    nav().openSettings();
+    nav().closeSettings();
+    nav().setView("chat");
+    expect(nav().files).toBe(before.files);
+    expect(nav().viewer).toBe(before.viewer);
+  });
+
+  it("belong to their space: another space shows its own, and coming back restores them", () => {
+    nav().openFile(SPACE, "notes/a.md");
+    nav().openFile(SPACE, "notes/b.md");
+    nav().selectSpace(OTHER);
+    expect(nav().activeSpace).toBe(OTHER);
+    expect(nav().files).toEqual([]);
+    expect(nav().viewer).toBeNull();
+    nav().openFile(OTHER, "x.pdf");
+    expect(paths()).toEqual(["x.pdf"]);
+
+    nav().selectSpace(SPACE);
+    expect(paths()).toEqual(["notes/a.md", "notes/b.md"]);
+    expect(nav().viewer).toEqual({ space: SPACE, path: "notes/b.md" });
+    nav().selectSpace(OTHER);
+    expect(nav().viewer).toEqual({ space: OTHER, path: "x.pdf" });
+  });
+
+  it("are saved as they change, for the next time the app opens", () => {
+    nav().openFile(SPACE, "a.md");
+    nav().openFile(SPACE, "b.md");
+    nav().closeFile({ space: SPACE, path: "a.md" });
+    expect(JSON.parse(memory.get("phaethon.fileTabs")!)).toEqual({ [SPACE]: { files: ["b.md"], active: "b.md" } });
+    nav().closeAllFiles();
+    expect(JSON.parse(memory.get("phaethon.fileTabs")!)).toEqual({});
+    expect(nav().viewer).toBeNull();
+  });
+
+  it("close only in the active space when the panel is shut", () => {
+    nav().openFile(SPACE, "a.md");
+    nav().selectSpace(OTHER);
+    nav().openFile(OTHER, "x.pdf");
+    nav().closeAllFiles();
+    expect(nav().fileTabs).toEqual({ [SPACE]: { files: ["a.md"], active: "a.md" } });
   });
 });
 
