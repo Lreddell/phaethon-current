@@ -1,6 +1,7 @@
 import path from "node:path";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { host } from "../host.ts";
+import { onStop } from "../lifecycle.ts";
 import { homeDir } from "../env.ts";
 import { spaceDir, vaultRoot } from "../core/vault.ts";
 import { getSpace } from "../spaces/meta.ts";
@@ -9,6 +10,8 @@ import { exportSpace, suggestedName } from "./export.ts";
 import { openFile, revealFile, showSpace } from "./open.ts";
 import { listFiles } from "./list.ts";
 import { fileBytes, viewFile } from "./viewer.ts";
+import { createWatcher, type WatchEvent, type WatchedFile, type Watcher } from "./watch.ts";
+import type { Channel } from "../rpc/channel.ts";
 import { listFolder, PAGE_DEFAULT, walkSpace } from "./browse.ts";
 import { canTrash, createFolder, deleteItem, moveItem, renameItem } from "./manage.ts";
 import { relevantFiles } from "./relevant.ts";
@@ -22,7 +25,44 @@ export function resetLastExport(): void {
   lastExport = undefined;
 }
 
+/** Each window's watch on the files open in its viewer, by the id the window chose. */
+const watches = new Map<string, Watcher>();
+const MAX_WATCHES = 16;
+
+export function closeWatches(): void {
+  for (const w of watches.values()) w.close();
+  watches.clear();
+}
+
+onStop("files: stop watching the viewer's files", closeWatches);
+
 commands({
+  /** Starts a window's watch on its viewer's files; `viewer_watch_set` says which. It ends when the channel closes. */
+  viewer_watch: ({ id, onEvent }: { id: string; onEvent: Channel<WatchEvent> }) => {
+    if (typeof id !== "string" || !id || id.length > 64) throw new Refusal("That watch has no name.");
+    watches.get(id)?.close();
+    // A window that went without closing its channel is cleaned up here, oldest first.
+    while (watches.size >= MAX_WATCHES) {
+      const [oldest, w] = watches.entries().next().value!;
+      w.close();
+      watches.delete(oldest);
+    }
+    const watcher = createWatcher((e) => onEvent.send(e), spaceDir);
+    watches.set(id, watcher);
+    onEvent.onClose(() => {
+      watcher.close();
+      if (watches.get(id) === watcher) watches.delete(id);
+    });
+    return null;
+  },
+
+  /** The files a window's viewer has open now; anything else stops being watched. Returns the ones refused. */
+  viewer_watch_set: ({ id, files }: { id: string; files: WatchedFile[] }) => {
+    const watcher = watches.get(String(id));
+    if (!watcher) throw new Refusal("That watch has ended.");
+    return { refused: watcher.set(Array.isArray(files) ? files : []) };
+  },
+
   file_open: async ({ space, path: p, reveal }: { space: string; path: string; reveal?: boolean }) => {
     const dir = spaceDir(space);
     await openFile(space, dir, String(p ?? ""), !!reveal);
