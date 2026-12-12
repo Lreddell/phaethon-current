@@ -297,7 +297,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   const lastSeg = segs[segs.length - 1];
   const err = m.error ? describeAgentError(m.error.code, m.error.retryAfterSecs) : null;
   const canRetry = last && !running && !streaming;
-  const workRunning = lastSeg?.type === "work" && lastSeg.tools.some((t) => t.status === "running");
+  // Work at the end of a live reply has its own line, which also says what happens between steps.
+  const workLast = lastSeg?.type === "work";
   // An approval or access card is open: the work above it is waiting on the person, not running.
   const waiting = !!m.approval || !!m.access;
   return (
@@ -340,6 +341,8 @@ export const AssistantMessage = memo(function AssistantMessage({
                     key={s.key}
                     tools={s.tools}
                     live={streaming}
+                    tail={s === lastSeg}
+                    idleText={m.toolStatus}
                     waiting={waiting}
                     space={space}
                     spaceName={spaceName(space)}
@@ -370,7 +373,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             <ThoughtToggle state="thinking" label="Thinking…" open={false} onOpenChange={() => {}} className="pointer-events-none" />
           </div>
         ) : null}
-        {streaming && m.toolStatus && !workRunning ? <ProgressLine text={m.toolStatus} since={startedAt} waiting={waiting} /> : null}
+        {streaming && m.toolStatus && !workLast ? <ProgressLine text={m.toolStatus} since={startedAt} waiting={waiting} /> : null}
         {m.approval ? <ApprovalCard approval={m.approval} onAnswer={(allow) => chats().approve(space, m.approval!.id, allow)} /> : null}
         {m.access ? <AccessCard access={m.access} spaceName={spaceName} onAnswer={(a) => chats().answerAccess(space, m.access!.id, a)} /> : null}
         {m.question && last ? <QuestionCard question={m.question} space={space} disabled={running} onAnswer={(a) => chats().answerLesson(space, m.question!.question.id, a)} /> : null}

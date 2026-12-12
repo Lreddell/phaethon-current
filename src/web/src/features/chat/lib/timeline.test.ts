@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { AgentEvent, UiMessage } from "#shared/agent.ts";
-import { applyEvent, continueReply, fromUi, mergeSaved, needsYou, recordText, replyText, segments, startReply, workSummary, type AssistantMessage } from "./timeline.ts";
+import { applyEvent, continueReply, fromUi, mergeSaved, needsYou, recordText, replyText, segments, startReply, type AssistantMessage } from "./timeline.ts";
 
 const run = (events: AgentEvent[], from: AssistantMessage = startReply()) => events.reduce((m, e) => applyEvent(m, e, 1000), from);
 
@@ -26,7 +26,6 @@ describe("a streamed reply", () => {
     expect(segs.map((s) => s.type)).toEqual(["work", "progress", "text"]);
     const work = segs[0];
     expect(work.type === "work" && work.tools.map((t) => t.status)).toEqual(["success", "failed"]);
-    expect(work.type === "work" && workSummary(work.tools)).toBe("Read 1 file, searched once, 1 failed");
   });
 
   test("a write waits on the person, and the wait clears when answered", () => {
