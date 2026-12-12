@@ -22,6 +22,7 @@ import { jobBaseline, registerJob, setDynamicJobs, type JobDef, type Ready } fro
 import { notifyLater } from "../background/background.ts";
 import { CANVAS_SYNC_JOB_ID, canvasSyncCron, readLmsSyncSettings, runCanvasAutoSync } from "../lms/auto-sync.ts";
 import { connections as lmsConnections } from "../lms/service.ts";
+import { ANNOUNCEMENTS_JOB } from "../lms/live-job.ts";
 
 /**
  * The jobs Phaethon runs by itself, and the person's schedules as jobs.
@@ -420,5 +421,6 @@ export function registerBuiltinJobs(): void {
   registerJob(MAIL_PEOPLE);
   registerJob(DIGEST);
   registerJob(CANVAS_SYNC);
+  registerJob(ANNOUNCEMENTS_JOB);
   setDynamicJobs(scheduleJobs);
 }
