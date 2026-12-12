@@ -10,7 +10,9 @@ const PART_HINTS: Record<CoursePart, string> = {
   assignments: "Assignments, instructions and due dates",
   announcements: "Announcements and the files they attach",
   files: "Lecture notes, readings and other files",
-  grades: "Scores and the grade book",
+  grades: "Scores, the grade book and how they moved",
+  submissions: "What you handed in, graders’ comments and rubrics",
+  apps: "Outside tools the course uses, such as Gradescope",
 };
 
 /** What this space sees of a course: all of it at once, or part by part. Opened from the course's `…` menu. */

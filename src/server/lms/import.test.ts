@@ -7,7 +7,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { canvas } from "./adapters/canvas.ts";
-import { defaultOptions, fetchFile, fileKey, importCourse, linkKey, sniff, type Got, type Options, type Step } from "./import.ts";
+import { defaultOptions, fetchFile, fileKey, gradesMarkdown, importCourse, linkKey, sniff, writeGrades, type Got, type Options, type Step } from "./import.ts";
 import { allowLoopbackForTests, Session } from "./session.ts";
 import type { FileRec } from "./store.ts";
 import { testPdf } from "./text/test-pdfs.ts";
@@ -620,4 +620,206 @@ describe("canvas course end to end", () => {
     expect(fs.statSync(one).mtimeMs).toBe(modified);
     expect(fileGets()).toBe(before);
   }, 60_000);
+});
+
+describe("submissions, feedback, grade history and apps end to end", () => {
+  const crs: Course = { id: "1001", name: "Writing 101", code: "W101", term: "Fall 2026", current: true };
+
+  /** A Canvas course with graded, resubmitted work and outside tools; `score` is the essay's current score. */
+  const FINAL = testPdf("Final essay: induction proves the claim for every n, with the base case and the step written out in full.");
+  async function richCourse(state: { score: number; current: number; draft: Buffer }) {
+    allowLoopbackForTests(true);
+    // The listing gives each file's real size, as Canvas does.
+    const sized = (text: string) => text.replaceAll('"size": 1200', `"size": ${state.draft.length}`).replaceAll('"size": 1400', `"size": ${FINAL.length}`);
+    const site = await fakeSite((u, b) => {
+      switch (u.pathname) {
+        case "/api/v1/users/self":
+          return jsonA('{"id":42,"name":"Sam Student"}');
+        case "/api/v1/courses/1001":
+          return jsonA('{"id":1001,"name":"Writing 101","syllabus_body":"<p>Welcome.</p>","apply_assignment_group_weights":false}');
+        case "/api/v1/courses/1001/tabs":
+          return jsonA(canvasFixture("tabs_apps", b));
+        case "/api/v1/courses/1001/assignments":
+          return jsonA(canvasFixture("assignments_apps", b));
+        case "/api/v1/courses/1001/modules":
+          return jsonA(canvasFixture("modules_apps", b));
+        case "/api/v1/courses/1001/external_tools":
+          return jsonA(canvasFixture("external_tools", b));
+        case "/api/v1/courses/1001/enrollments":
+          return jsonA(`[{"id":1,"type":"StudentEnrollment","user_id":42,"grades":{"current_score":${state.current},"current_grade":"B","final_score":${state.current},"final_grade":"B"}}]`);
+        case "/api/v1/courses/1001/assignment_groups":
+          return jsonA('[{"id":301,"name":"Essays"},{"id":302,"name":"Other"}]');
+        case "/api/v1/courses/1001/students/submissions":
+          return jsonA(sized(canvasFixture("submissions_rich", b)).replace('"attempt": 2, "score": 18.0, "grade": "18", "entered_score"', `"attempt": 2, "score": ${state.score}, "grade": "${state.score}", "entered_score"`));
+        case "/files/6001/download":
+          return { status: 200, ctype: "application/pdf", body: state.draft };
+        case "/files/6002/download":
+          return { status: 200, ctype: "application/pdf", body: FINAL };
+        case "/files/6003/download":
+          return { status: 200, ctype: "text/plain", body: "my own notes" };
+        default:
+          return notFound;
+      }
+    });
+    const s = new Session(Site.forTest("canvas", site.base), { cookies: [{ name: "_normandy_session", value: "sess123" }], csrf: "tok" });
+    return { site, s };
+  }
+
+  it("handed-in files, feedback.md, grades-history.jsonl and apps.md land in the course folder and stay current", async () => {
+    const state = { score: 18, current: 86.75, draft: testPdf("Draft essay: induction might prove the claim.") };
+    const { site, s } = await richCourse(state);
+    const tmp = tempRoot("rich");
+    const run = async (prev?: Awaited<ReturnType<typeof importCourse>>["state"], over: Partial<Options> = {}) => {
+      const grades = await canvas.grades(s, "1001");
+      const out = await importCourse(s, tmp, crs, await canvas.content(s, "1001"), prev, [], opts({ grades, ...over }), none);
+      return { out, grades };
+    };
+    const { out, grades } = await run();
+    const dir = path.join(tmp, "Writing 101");
+    const rd = (p: string) => read(path.join(dir, p));
+
+    // The person's own files, by assignment and attempt, with a text copy beside each document; a hostile name stays inside.
+    expect(ls(path.join(dir, "submissions"))).toEqual(["Essay 1"]);
+    expect(ls(path.join(dir, "submissions/Essay 1/attempt-1"))).toEqual(["essay-draft.pdf", "essay-draft.pdf.md", "notes.txt"]);
+    expect(ls(path.join(dir, "submissions/Essay 1/attempt-2"))).toEqual(["essay-final.pdf", "essay-final.pdf.md"]);
+    expect(rd("submissions/Essay 1/attempt-1/notes.txt")).toBe("my own notes");
+    expect(rd("submissions/Essay 1/attempt-2/essay-final.pdf.md")).toContain("induction proves the claim");
+    expect(fs.existsSync(path.join(tmp, "notes.txt"))).toBe(false);
+    expect(Object.keys(out.state.submitted!).sort()).toEqual(["6001", "6002", "6003"]);
+    expect(out.state.submitted!["6002"]).toMatchObject({ path: "submissions/Essay 1/attempt-2/essay-final.pdf", version: `2026-09-11T05:29:00Z/${FINAL.length}` });
+    // Downloaded with the person's own session, from the course site only.
+    for (const hit of site.seen.filter((h) => h.target.startsWith("/files/"))) expect(hit.cookie).toContain("sess123");
+    // What is saved about the grades says where each copy is, and never the file's token.
+    const essay = grades.items.find((i) => i.id === "7101")!;
+    expect(essay.submission!.attempts.map((a) => a.files.map((f) => f.path))).toEqual([
+      ["submissions/Essay 1/attempt-1/essay-draft.pdf", "submissions/Essay 1/attempt-1/notes.txt"],
+      ["submissions/Essay 1/attempt-2/essay-final.pdf"],
+    ]);
+    for (const p of ["feedback.md", "grades.md", "README.md", "apps.md", "grades-history.jsonl"]) expect(rd(p), p).not.toContain("SECRETVERIFIER");
+
+    // feedback.md: per assignment, what graders wrote, the rubric as marked, each attempt.
+    const fb = rd("feedback.md");
+    expect(fb.startsWith("# Feedback and submissions: Writing 101\n")).toBe(true);
+    expect(fb).toContain("## Essay 1\n\n18 / 20 (90%)");
+    expect(fb).toContain(" · 2 attempts · 1 h 31 min late · 2 points taken off by the late policy · graded ");
+    expect(fb).toContain(`On the course site: <${site.base}/courses/1001/assignments/7101>`);
+    expect(fb).toMatch(/- \*\*Prof\. Ada\*\* \(.+, on attempt 2\): Much stronger thesis this time\.\n\n  See my marked-up copy\.\n  - Attached: \[essay-final-marked\.pdf\]\(http:\/\/127\.0\.0\.1:\d+\/files\/6500\/download\?download_frd=1\)\n/);
+    expect(fb).toMatch(/- \*\*You\*\* \(.+, on attempt 2\): Thanks, I fixed the citations\./);
+    expect(fb).toContain("  - Attached: [Recorded comment](");
+    expect(fb).toContain("### Rubric\n\nRubric total: 18 of 20.\n\n- **Argument**: 8 / 10, rated “Good”\n  - What it asks: States a claim and supports it.\n  - Grader’s comment: Clear claim, one weak paragraph.\n  - Ratings: Excellent (10); Good (8); Missing (0)\n- **Sources**: 10 / 10, rated “Full marks”\n");
+    expect(fb).toMatch(/- \*\*Attempt 2\*\*: handed in .+ · as files · 18 \/ 20 · late\n  - File: \[essay-final\.pdf\]\(submissions\/Essay%201\/attempt-2\/essay-final\.pdf\)\n- \*\*Attempt 1\*\*: handed in .+ · as files · 14 \/ 20\n  - File: \[essay-draft\.pdf\]\(submissions\/Essay%201\/attempt-1\/essay-draft\.pdf\)\n  - File: \[\.\.\/\.\.\/notes\.txt\]\(submissions\/Essay%201\/attempt-1\/notes\.txt\)\n/);
+    expect(fb).toContain("## Reflection 1\n\nnot graded yet (out of 5)");
+    expect(fb).toContain("Not marked yet; these are the criteria it will be graded on.\n\n- **Thoughtfulness**: out of 5\n  - Ratings: Complete (5); Incomplete (0)\n");
+    expect(fb).toContain("  - Text handed in:\n\n    > My reflection: **induction** finally makes sense.\n    >\n    > See [my notes](https://example.org/notes).\n");
+    expect(fb).toContain("  - Web address handed in: <https://github.com/sam/project?tab=readme>");
+    // A grade with nothing handed in and no feedback has no section of its own.
+    expect(fb).not.toContain("## Paper quiz");
+
+    // apps.md: each tool once, what it is, where the course uses it and how it opens.
+    const apps = rd("apps.md");
+    expect(apps).toContain("## Gradescope\n\n- What it is: handing in and grading of problem sets and exams, with marked-up feedback\n- The course site says: Submit and view graded work.\n- Tool address: www.gradescope.com\n");
+    expect(apps).toContain(`- In the course menu. Open: <${site.base}/courses/1001/external_tools/77>\n  - Launch address from the course site’s API (needs your course site sign-in): \`GET ${site.base}/api/v1/courses/1001/external_tools/sessionless_launch?id=77&launch_type=course_navigation\``);
+    expect(apps).toContain(`- Assignment handed in through it: Problem Set 1. Open: <${site.base}/courses/1001/assignments/7201>`);
+    expect(apps.split("## Gradescope").length - 1).toBe(1);
+    expect(apps).toContain("## Class Q&A\n\n- What it is: the class question-and-answer board (Piazza)\n");
+    expect(apps).toContain("## Lecture Capture\n\n- What it is: lecture recordings (Panopto)\n");
+    expect(apps).toContain("## McGraw Hill (Connect / ALEKS)\n\n- What it is: the publisher’s homework, quizzes and e-book\n- Tool address: connect.mheducation.com\n- Module “Week 1”: Chapter 1 homework (Connect). Open:");
+    expect(apps).not.toContain("SHOULD-NEVER-BE-KEPT");
+    expect(site.seen.some((h) => h.target.includes("sessionless_launch"))).toBe(false);
+
+    // The README points at all of it.
+    const readme = rd("README.md");
+    expect(readme).toContain("- [grades-history.jsonl](grades-history.jsonl): how your grades moved over time");
+    expect(readme).toContain("- [feedback.md](feedback.md): what your graders wrote");
+    expect(readme).toContain("- [submissions/](submissions): 3 files you handed in, by assignment and attempt");
+    expect(readme).toContain("- [apps.md](apps.md): 4 outside tools the course uses (Gradescope, Class Q&A, Lecture Capture, McGraw Hill (Connect / ALEKS)); they open on the course site");
+
+    // The history starts with the course grade and everything graded so far.
+    const history = () => rd("grades-history.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+    expect(history().length).toBe(1);
+    expect(history()[0].current).toEqual({ percent: 86.75, letter: "B" });
+    expect(history()[0].items.map((i: { title: string; score?: number }) => [i.title, i.score])).toEqual([["Essay 1", 18], ["Project link", 3], ["Paper quiz", 45], ["Essay 1", undefined]]);
+
+    // Again with nothing new: no file is fetched, no history line is added.
+    const before = site.seen.filter((h) => h.target.startsWith("/files/")).length;
+    const kept = ino(path.join(dir, "submissions/Essay 1/attempt-2/essay-final.pdf"));
+    const second = await run(out.state);
+    expect(site.seen.filter((h) => h.target.startsWith("/files/")).length).toBe(before);
+    expect(ino(path.join(dir, "submissions/Essay 1/attempt-2/essay-final.pdf"))).toBe(kept);
+    expect(history().length).toBe(1);
+    expect(second.out.skipped.filter((x) => /handed in|Feedback|history/i.test(x))).toEqual([]);
+
+    // A regrade moves the grade: one new line, naming only what changed; a copy damaged on disk is fetched again.
+    state.score = 19;
+    state.current = 88.5;
+    fs.writeFileSync(path.join(dir, "submissions/Essay 1/attempt-1/essay-draft.pdf"), "broken");
+    const third = await run(second.out.state);
+    expect(history().length).toBe(2);
+    expect(history()[1].current).toEqual({ percent: 88.5, letter: "B" });
+    expect(history()[1].items).toEqual([{ title: "Essay 1", id: "7101", score: 19, possible: 20, percent: 95, late: true }]);
+    expect(rd("feedback.md")).toContain("## Essay 1\n\n19 / 20 (95%)");
+    expect(fs.readFileSync(path.join(dir, "submissions/Essay 1/attempt-1/essay-draft.pdf")).subarray(0, 5).toString()).toBe("%PDF-");
+    expect(third.out.state.submitted!["6001"].path).toBe("submissions/Essay 1/attempt-1/essay-draft.pdf");
+
+    // A handed-in file over the size limit is skipped and said, like any course file.
+    expect(FINAL.length).toBeGreaterThan(state.draft.length);
+    const small = await run(undefined, { maxDownload: FINAL.length - 1 });
+    expect(small.out.skipped.filter((x) => x.includes("handed in for"))).toEqual([expect.stringMatching(/^essay-final\.pdf \(handed in for “Essay 1”\): too big to download \(\d+ KB; the limit is \d+ KB\)$/)]);
+    expect(small.grades.items.find((i) => i.id === "7101")!.submission!.attempts[1].files[0].path).toBeUndefined();
+    expect(rd("feedback.md")).toContain("  - File: essay-final.pdf (not downloaded)");
+  }, 60000);
+
+  it("a grades refresh rewrites the feedback and history, linking the files already downloaded", () => {
+    const tmp = tempRoot("refresh");
+    const dir = path.join(tmp, "C");
+    fs.mkdirSync(path.join(dir, "submissions/HW/attempt-1"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "submissions/HW/attempt-1/a.txt"), "x");
+    const g = (score: number): CourseGrades => ({
+      current: { percent: score * 10 },
+      groups: [],
+      items: [
+        gradeItem("HW", {
+          id: "1",
+          score,
+          possible: 10,
+          percent: score * 10,
+          graded: true,
+          submitted: true,
+          submission: {
+            attempts: [{ attempt: 1, files: [{ id: "f1", name: "a.txt" }, { id: "f2", name: "gone.txt" }, { id: "f3", name: "escape.txt" }] }],
+            comments: [{ author: "TA", text: "Good.", links: [] }],
+            rubric: [],
+          },
+        }),
+      ],
+    });
+    const submitted = { f1: { path: "submissions/HW/attempt-1/a.txt" }, f2: { path: "submissions/HW/attempt-1/gone.txt" }, f3: { path: "../outside.txt" } };
+    const first = g(8);
+    writeGrades(dir, "C", first, submitted);
+    // Only a copy that is really there, inside submissions/, is linked.
+    expect(first.items[0].submission!.attempts[0].files.map((f) => f.path)).toEqual(["submissions/HW/attempt-1/a.txt", undefined, undefined]);
+    const fb = read(path.join(dir, "feedback.md"));
+    expect(fb).toContain("  - File: [a.txt](submissions/HW/attempt-1/a.txt)\n  - File: gone.txt (not downloaded)\n  - File: escape.txt (not downloaded)\n");
+    expect(fb).toContain("- **TA**: Good.");
+    writeGrades(dir, "C", g(8), submitted);
+    writeGrades(dir, "C", g(9), submitted);
+    const lines = read(path.join(dir, "grades-history.jsonl")).trim().split("\n");
+    expect(lines.map((l) => JSON.parse(l).current.percent)).toEqual([80, 90]);
+    expect(read(path.join(dir, "grades.md"))).toContain("**Current grade: 90%**");
+  });
+
+  it("grading periods are said in grades.md", () => {
+    const md = gradesMarkdown("C", {
+      current: { percent: 86.75, letter: "B" },
+      groups: [],
+      items: [],
+      periods: [
+        { title: "Quarter 1", weight: 50, current: { percent: 92.5, letter: "A-" } },
+        { title: "Quarter 2", weight: 50, current: { percent: 81, letter: "B-" }, final: { percent: 40 }, now: true },
+        { title: "Quarter 3", current: {} },
+      ],
+    });
+    expect(md).toContain("By grading period:\n\n- Quarter 1, 50% of the grade: 92.5% (A-)\n- Quarter 2 (now), 50% of the grade: 81% (B-); 40% if nothing more is graded\n");
+    expect(md).not.toContain("Quarter 3");
+  });
 });

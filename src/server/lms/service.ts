@@ -6,6 +6,7 @@ import { spaceDir, vaultRoot } from "../core/vault.ts";
 import { Refusal } from "../rpc/registry.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { allowAll, can, courseKey, forget, visible, type Visible } from "./access.ts";
+import { readHistory, trendOf, type TrendPoint } from "./history.ts";
 import { account, accountFingerprint, content as readContent, courses as readCourses, grades as readGrades } from "./adapters/index.ts";
 import { sha256Hex } from "./hash.ts";
 import { request } from "./http.ts";
@@ -55,9 +56,12 @@ export type ImportEvent =
   | { type: "done" }
   | { type: "error"; message: string };
 
+/** A course's grades as a space is shown them: with how the course grade moved, and submission details only where the space may see them. */
+export type GradeView = GradeRec & { trend?: TrendPoint[] };
+
 export type GradesEvent =
   | { type: "progress"; course: string; step: "grades"; done: number; total: number }
-  | { type: "course"; course: string; grades: GradeRec }
+  | { type: "course"; course: string; grades: GradeView }
   | { type: "done" }
   | { type: "error"; message: string };
 
@@ -362,7 +366,23 @@ function gradesSkipped(e: unknown): string {
 }
 
 function gradeRec(connection: string, courseId: string, course: string, folder: string, grades: CourseGrades): GradeRec {
-  return { connection, courseId, course, folder: `${COURSES_DIR}/${folder}`, updated: nowMs(), ...grades };
+  // The download addresses are for the import alone: they never reach grades.json or the window.
+  const { downloads: _downloads, ...kept } = grades;
+  return { connection, courseId, course, folder: `${COURSES_DIR}/${folder}`, updated: nowMs(), ...kept };
+}
+
+/**
+ * One course's grades for a space: the grade's history from the course folder,
+ * and each assignment's attempts, feedback and rubric only when `detail` (the
+ * space sees the course's "submissions" part).
+ */
+function gradeView(rec: GradeRec, folder: string, detail: boolean): GradeView {
+  const { downloads: _downloads, ...kept } = rec;
+  const out: GradeView = detail ? kept : { ...kept, items: kept.items.map(({ submission: _submission, ...i }) => i) };
+  const dir = courseDir(vaultRoot(), folder);
+  const trend = dir ? trendOf(readHistory(dir)) : [];
+  if (trend.length) out.trend = trend;
+  return out;
 }
 
 async function importWith(id: string, s: Session, courseIds: string[], spaces: string[], signal: AbortSignal, emit: (e: ImportEvent) => void, refresh: boolean): Promise<void> {
@@ -470,11 +490,12 @@ function realRoot(root: string): string {
 // ---- Grades ----------------------------------------------------------------------
 
 /** The grades the space may see, from disk only. */
-export function grades(vis: Visible): GradeRec[] {
-  const allowed = (key: string) => vis.courses.some((c) => c.key === key && can(c, "grades"));
-  const list = Object.entries(loadGrades(vaultRoot()).courses)
-    .filter(([k]) => allowed(k))
-    .map(([, v]) => v);
+export function grades(vis: Visible): GradeView[] {
+  const seenOf = (key: string) => vis.courses.find((c) => c.key === key && can(c, "grades"));
+  const list = Object.entries(loadGrades(vaultRoot()).courses).flatMap(([k, v]) => {
+    const seen = seenOf(k);
+    return seen ? [gradeView(v, seen.state.folder, can(seen, "submissions"))] : [];
+  });
   list.sort((a, b) => {
     const x = a.course.toLowerCase();
     const y = b.course.toLowerCase();
@@ -496,11 +517,13 @@ export async function gradesRefresh(vis: Visible, id: string, emit: (e: GradesEv
 async function gradesRefreshInner(vis: Visible, id: string, emit: (e: GradesEvent) => void): Promise<void> {
   if (!vis.courses.some((c) => c.connection === id && can(c, "grades"))) return;
   const allowed = (cid: string) => vis.courses.some((c) => c.connection === id && c.courseId === cid && can(c, "grades"));
+  const detail = (cid: string) => vis.courses.some((c) => c.connection === id && c.courseId === cid && can(c, "submissions"));
   const s = session(id);
-  await refreshGradesWith(s, id, allowed, emit);
+  await refreshGradesWith(s, id, allowed, emit, detail);
 }
 
-export async function refreshGradesWith(s: Session, id: string, allowed: (cid: string) => boolean, emit: (e: GradesEvent) => void): Promise<void> {
+/** `detail`: whether the space asking may see a course's submission details (they are always saved; this is what's sent back). */
+export async function refreshGradesWith(s: Session, id: string, allowed: (cid: string) => boolean, emit: (e: GradesEvent) => void, detail: (cid: string) => boolean = () => true): Promise<void> {
   const root = vaultRoot();
   const conn = getConn(load(root), id);
   const list = conn
@@ -525,14 +548,14 @@ export async function refreshGradesWith(s: Session, id: string, allowed: (cid: s
     const dir = courseDir(root, cs.folder);
     if (dir) {
       try {
-        writeGrades(dir, cs.name, g);
+        writeGrades(dir, cs.name, g, course.submitted ?? {});
       } catch (e) {
         emit({ type: "error", message: `${cs.name}: ${msg(e)}` });
       }
     }
     const rec = gradeRec(id, cid, cs.name, cs.folder, g);
     putGrades(root, rec);
-    emit({ type: "course", course: cid, grades: rec });
+    emit({ type: "course", course: cid, grades: gradeView(rec, cs.folder, detail(cid)) });
   }
 }
 

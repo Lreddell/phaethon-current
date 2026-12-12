@@ -4,7 +4,8 @@ import { resolveIn } from "../core/resolve.ts";
 import { spaceDir, vaultRoot } from "../core/vault.ts";
 import { segment, lstat } from "./files.ts";
 import { loadStore, type CourseState } from "./lms.ts";
-import { asciiLower, rustLines, trimEndChars } from "./text.ts";
+import { ALL_PARTS, partOf, upgradeParts, versionOf, type Part } from "../lms/parts.ts";
+import { asciiLower, rustLines } from "./text.ts";
 
 /**
  * Which imported courses (and which parts of them) a space may see, the way
@@ -16,8 +17,8 @@ import { asciiLower, rustLines, trimEndChars } from "./text.ts";
  * long as it returns objects with this shape.
  */
 
-export const PARTS = ["overview", "syllabus", "assignments", "announcements", "files", "grades"] as const;
-export type Part = (typeof PARTS)[number];
+export const PARTS = ALL_PARTS;
+export { partOf, type Part };
 
 export type Seen = {
   key: string;
@@ -30,20 +31,6 @@ export type Seen = {
 export const can = (seen: Seen, p: Part): boolean => seen.parts.has(p);
 export const folderOf = (seen: Seen): string => seen.state.folder;
 export const seesDue = (seen: Seen): boolean => can(seen, "overview") || can(seen, "assignments");
-
-/** The part a path inside a course folder belongs to, by its first component. */
-export function partOf(sub: string): Part {
-  const comps = sub.split("/").filter((c) => c !== "" && c !== ".");
-  if (!comps.length) return "overview";
-  const name = trimEndChars(comps[0]!.toLowerCase(), ". ");
-  const only = comps.length === 1;
-  if (name === "readme.md" && only) return "overview";
-  if (name === "syllabus.md") return "syllabus";
-  if (name === "assignments.md") return "assignments";
-  if (name === "announcements.md") return "announcements";
-  if (name === "grades.md") return "grades";
-  return "files";
-}
 
 export const isCoursesPath = (clean: string[]): boolean => clean.length > 0 && asciiLower(clean[0]!) === "courses";
 
@@ -76,13 +63,14 @@ function accessFor(root: string, space: string): Map<string, Set<Part>> {
     return out;
   }
   if (!top || typeof top !== "object" || Array.isArray(top)) return out;
+  const version = versionOf(top as Record<string, unknown>);
   const mine = (top as Record<string, unknown>)[space];
   if (!mine || typeof mine !== "object" || Array.isArray(mine)) return out;
   for (const [key, parts] of Object.entries(mine as Record<string, unknown>)) {
     if (!validKey(key) || !Array.isArray(parts)) continue;
     const set = new Set<Part>();
     for (const p of parts) if (typeof p === "string" && (PARTS as readonly string[]).includes(p)) set.add(p as Part);
-    if (set.size) out.set(key, set);
+    if (set.size) out.set(key, upgradeParts(set, version));
   }
   return out;
 }
@@ -226,6 +214,7 @@ export function filterText(seen: Seen, sub: string, text: string): string {
     if (skipping) continue;
     if (line.startsWith("**Grades**") && !can(seen, "grades")) continue;
     if (line.startsWith("- Grades:") && !can(seen, "grades")) continue;
+    if (line.endsWith(": an outside tool, open it on the course site") && !can(seen, "apps")) continue;
     if (line.startsWith("- [")) {
       const r = line.slice(3);
       const i = r.indexOf("](");

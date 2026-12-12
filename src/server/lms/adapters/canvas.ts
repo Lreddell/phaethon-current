@@ -15,7 +15,7 @@
  */
 
 import { HttpError, type HttpResponse } from "../http.ts";
-import { resourceUrls } from "../html.ts";
+import { resourceUrls, toMarkdown } from "../html.ts";
 import type { Session } from "../session.ts";
 import {
   asArray,
@@ -36,17 +36,25 @@ import {
   splitWhitespace,
   summaryIsEmpty,
   type Announcement,
+  type App,
   type Assignment,
+  type Attempt as SubmissionAttempt,
   type Course,
   type CourseContent,
   type CourseGrades,
   type Credential,
   type GradeItem,
+  type GradePeriod,
   type GradeSummary,
   type Link,
   type LoginNav,
   type Page,
   type RemoteFile,
+  type RubricRow,
+  type Submission,
+  type SubmissionComment,
+  type SubmittedDownload,
+  type SubmittedFile,
 } from "../types.ts";
 import type { Adapter } from "./adapter.ts";
 
@@ -57,6 +65,12 @@ const SESSION_COOKIES = ["_normandy_session", "canvas_session"];
 const MAX_PAGES = 100;
 /** Same order of work as a complete 100-page list, not a silent 300-file prefix. */
 const MAX_REFERENCED = MAX_PAGES * 100;
+/** Outside tools listed for one course. */
+const MAX_APPS = 300;
+/** Grading periods read for one course (one enrollment request each). */
+const MAX_PERIODS = 12;
+/** Characters kept of one text entry or comment. */
+const MAX_TEXT = 20_000;
 
 /**
  * Canvas throttles with a 403 ("403 Forbidden (Rate Limit Exceeded)"), which
@@ -223,6 +237,8 @@ async function content(s: Session, courseId: string): Promise<CourseContent> {
   const tabs = new Tabs((await part(s, () => getAll(s, api(s, ["courses", cid, "tabs"], [["per_page", "100"]])), "", ignore)) ?? null);
   if (c.syllabus === null && !tabs.open("syllabus")) tabs.note(c.skipped, "syllabus", "Syllabus");
   for (const t of tabs.external()) c.skipped.push(`${t}: an outside tool, open it on the course site`);
+  const apps = new Apps(s, cid);
+  for (const t of tabs.externalTabs()) apps.menu(t);
 
   // Files, with their folder paths.
   let folders = new Map<string, string | null>();
@@ -282,6 +298,7 @@ async function content(s: Session, courseId: string): Promise<CourseContent> {
       for (const v of list) {
         const a = assignmentFrom(s, v);
         if (a) assignments.push(a);
+        apps.assignment(v);
       }
   } else tabs.note(c.skipped, "assignments", "Assignments");
 
@@ -356,6 +373,7 @@ async function content(s: Session, courseId: string): Promise<CourseContent> {
         for (const it of raw) {
           const item = itemFrom(it, links);
           if (item) out.push(item);
+          if (asString(field(it, "type")) === "ExternalTool") apps.module(it, name);
         }
         modules.push([name, out]);
       }
@@ -378,6 +396,7 @@ async function content(s: Session, courseId: string): Promise<CourseContent> {
         if (v !== undefined) {
           const a = assignmentFrom(s, v);
           if (a) assignments.push(a);
+          apps.assignment(v);
         }
       } else if (item.kind === "discussion") {
         // Read only for the files it carries, so a closed one isn't a loss to report.
@@ -459,7 +478,108 @@ async function content(s: Session, courseId: string): Promise<CourseContent> {
   c.pages = pages.map(([, p]) => p);
   c.assignments = assignments.map(([, a]) => a);
   c.links = links;
+  // What the site says about each tool (its description and host). Students are often refused this list; the menu, modules and assignments above already name the tools.
+  if (apps.list.length) {
+    const tools = await part(s, () => getAll(s, api(s, ["courses", cid, "external_tools"], [["include_parents", "true"], ["per_page", "100"]])), "", []);
+    if (tools) apps.describe(tools);
+  }
+  c.apps = apps.list;
   return c;
+}
+
+/**
+ * The outside tools (LTI) a course uses, from what Canvas itself says: its
+ * menu, its module items and the assignments handed in through a tool. Each
+ * gets the Canvas page that opens it and the documented API call that returns
+ * a launch address (`external_tools/sessionless_launch`), which is written
+ * down for the person and never called here. Nothing is asked of the tool
+ * itself, and no key or secret of a tool is read or kept.
+ */
+class Apps {
+  readonly list: App[] = [];
+  private readonly seen = new Set<string>();
+  private readonly toolOf = new Map<App, string>();
+
+  constructor(
+    private readonly s: Session,
+    private readonly cid: string,
+  ) {}
+
+  private launch(query: [string, string][]): URL {
+    return api(this.s, ["courses", this.cid, "external_tools", "sessionless_launch"], query);
+  }
+
+  private add(app: App, toolId?: string): void {
+    const key = `${app.where}\n${app.name}\n${app.url?.href ?? ""}`;
+    if (!app.name || this.seen.has(key) || this.list.length >= MAX_APPS) return;
+    this.seen.add(key);
+    this.list.push(compact(app));
+    if (toolId !== undefined) this.toolOf.set(this.list[this.list.length - 1], toolId);
+  }
+
+  menu(tab: unknown): void {
+    const toolId = (asString(field(tab, "id")) ?? "").slice("context_external_tool_".length);
+    if (!/^[0-9]+$/.test(toolId)) return;
+    this.add(
+      {
+        name: rustTrim(asString(field(tab, "label")) ?? ""),
+        where: "menu",
+        url: onSite(this.s, asString(field(tab, "html_url"))) ?? site(this.s, ["courses", this.cid, "external_tools", toolId]),
+        launch: this.launch([["id", toolId], ["launch_type", "course_navigation"]]),
+      },
+      toolId,
+    );
+  }
+
+  module(item: unknown, moduleName: string): void {
+    const itemId = idStr(field(item, "id"));
+    this.add(
+      {
+        name: rustTrim(asString(field(item, "title")) ?? ""),
+        where: "module",
+        url: onSite(this.s, asString(field(item, "html_url"))),
+        target: hostOf(asString(field(item, "external_url"))),
+        from: `Module “${moduleName}”`,
+        launch: itemId !== undefined && /^[0-9]+$/.test(itemId) ? this.launch([["launch_type", "module_item"], ["module_item_id", itemId]]) : undefined,
+      },
+      idStr(field(item, "content_id")),
+    );
+  }
+
+  assignment(v: unknown): void {
+    if (!(asArray(field(v, "submission_types")) ?? []).includes("external_tool")) return;
+    const id = idStr(field(v, "id"));
+    this.add({
+      name: rustTrim(asString(field(v, "name")) ?? ""),
+      where: "assignment",
+      url: onSite(this.s, asString(field(v, "html_url"))),
+      target: hostOf(asString(field(field(v, "external_tool_tag_attributes"), "url"))),
+      launch: id !== undefined && /^[0-9]+$/.test(id) ? this.launch([["launch_type", "assessment"], ["assignment_id", id]]) : undefined,
+    });
+  }
+
+  /** Fill in each tool's description and host from the course's tool list. Only those two: never its key. */
+  describe(tools: unknown[]): void {
+    const byId = new Map<string, unknown>();
+    for (const t of tools) {
+      const id = idStr(field(t, "id"));
+      if (id !== undefined) byId.set(id, t);
+    }
+    for (const app of this.list) {
+      const id = this.toolOf.get(app);
+      const t = id !== undefined ? byId.get(id) : undefined;
+      if (t === undefined) continue;
+      const host = asString(field(t, "domain")) ?? hostOf(asString(field(t, "url")));
+      if (app.target === undefined && host) app.target = host;
+      const d = splitWhitespace(asString(field(t, "description")) ?? "").join(" ");
+      if (app.description === undefined && d) app.description = [...d].slice(0, 300).join("");
+    }
+  }
+}
+
+function hostOf(raw: string | undefined): string | undefined {
+  const u = parseAbsolute(raw);
+  return u && (u.protocol === "https:" || u.protocol === "http:") && u.host ? u.host : undefined;
 }
 
 /** The course menu, as Canvas shows it to this person (null: couldn't be read, so every part is tried). */
@@ -482,11 +602,13 @@ class Tabs {
     skipped.push(`${label}: hidden in this course`);
   }
 
+  externalTabs(): unknown[] {
+    return (this.tabs ?? []).filter((t) => (asString(field(t, "id")) ?? "").startsWith("context_external_tool_") && field(t, "hidden") !== true);
+  }
+
   /** Outside tools in the menu (a publisher's homework site): only reachable on the site. */
   external(): string[] {
-    if (!this.tabs) return [];
-    return this.tabs
-      .filter((t) => (asString(field(t, "id")) ?? "").startsWith("context_external_tool_") && field(t, "hidden") !== true)
+    return this.externalTabs()
       .map((t) => asString(field(t, "label")))
       .filter((l): l is string => l !== undefined);
   }
@@ -501,7 +623,9 @@ async function attempt<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<
       return { ok: true, value: await run() };
     } catch (e) {
       const rateLimited = (e as { rateLimited?: boolean }).rateLimited;
-      if (isLmsError(e, "forbidden") && rateLimited !== false && i < retryDelaysMs.length) {
+      // Canvas's docs now name 429 for the same throttle; the session reports it as a plain error.
+      const throttled = (isLmsError(e, "forbidden") && rateLimited !== false) || (isLmsError(e, "other") && e.message.includes("(429)"));
+      if (throttled && i < retryDelaysMs.length) {
         await sleep(retryDelaysMs[i], signal);
         continue;
       }
@@ -1026,6 +1150,8 @@ async function grades(s: Session, courseId: string): Promise<CourseGrades> {
     ["student_ids[]", "self"],
     ["include[]", "assignment"],
     ["include[]", "submission_comments"],
+    ["include[]", "submission_history"],
+    ["include[]", "rubric_assessment"],
     ["per_page", "100"],
   ]);
   const subs = (await gradePart(s, () => getAll(s, subsUrl))) ?? [];
@@ -1040,7 +1166,9 @@ async function grades(s: Session, courseId: string): Promise<CourseGrades> {
     groupNames.set(id, name);
     out.groups.push(compact({ name, weight: weighted ? asNumber(field(g, "group_weight")) : undefined }));
   }
-  out.items = subs.map((v) => gradeItemFrom(v, groupNames)).filter((i): i is GradeItem => i !== null);
+  const downloads: SubmittedDownload[] = [];
+  out.items = subs.map((v) => gradeItemFrom(s, cid, v, groupNames, downloads)).filter((i): i is GradeItem => i !== null);
+  if (downloads.length) out.downloads = downloads;
   const key = (i: GradeItem) => (i.due !== undefined ? unix(i.due) : null);
   out.items = out.items
     .map((item, n) => ({ item, n, t: key(item) }))
@@ -1056,27 +1184,60 @@ async function grades(s: Session, courseId: string): Promise<CourseGrades> {
     return t === undefined || t === "StudentEnrollment";
   });
   if (e !== undefined) {
-    const g = field(e, "grades");
-    const num = (k: string) => asNumber(field(g, k)) ?? asNumber(field(e, `computed_${k}`));
-    const letter = (k: string) => {
-      const raw = asString(field(g, k)) ?? asString(field(e, `computed_${k}`));
-      const t = raw !== undefined ? rustTrim(raw) : "";
-      return t !== "" ? t : undefined;
-    };
-    out.current = compact<GradeSummary>({ percent: num("current_score"), letter: letter("current_grade"), points: asNumber(field(g, "current_points")) });
+    const sum = enrollmentGrades(e);
+    out.current = sum.current;
     // Points out of what's been graded, when the course grade is plain points (unweighted).
     if (out.current.points !== undefined && !weighted) {
       const possible = out.items.filter((i) => i.score !== undefined && !i.excused).reduce((sum, i) => sum + (i.possible ?? 0), 0);
       if (possible > 0) out.current.possible = possible;
     }
-    const fin = compact<GradeSummary>({ percent: num("final_score"), letter: letter("final_grade") });
-    // Only worth saying when it differs from the grade so far (work still ungraded counts as zero).
-    if (!summaryIsEmpty(fin) && (fin.percent !== out.current.percent || fin.letter !== out.current.letter)) out.final = fin;
+    if (sum.final) out.final = sum.final;
   }
+
+  // Grading periods (quarters, semesters), where the course has them: the
+  // same enrollment read once per period (`grading_period_id`).
+  const periodList = asArray(field(await gradePart(s, () => getOne(s, api(s, ["courses", cid, "grading_periods"], [["per_page", "100"]]))), "grading_periods")) ?? [];
+  const nowAt = nowSecs();
+  const currentPeriod = idStr(field(e, "current_grading_period_id"));
+  const periods: GradePeriod[] = [];
+  for (const p of periodList.slice(0, MAX_PERIODS)) {
+    const id = idStr(field(p, "id"));
+    const title = rustTrim(asString(field(p, "title")) ?? "");
+    if (id === undefined || !title) continue;
+    const list = await gradePart(s, () => getAll(s, appendQuery(enrollmentsUrl, [["grading_period_id", id]])));
+    const pe = list?.find((x) => {
+      const t = asString(field(x, "type"));
+      return t === undefined || t === "StudentEnrollment";
+    });
+    if (pe === undefined) continue;
+    const sum = enrollmentGrades(pe);
+    const start = asString(field(p, "start_date"));
+    const end = asString(field(p, "end_date"));
+    const [t0, t1] = [unixOf(start), unixOf(end)];
+    const now = currentPeriod !== undefined ? currentPeriod === id : t0 !== null && t1 !== null && t0 <= nowAt && nowAt <= t1;
+    periods.push(compact<GradePeriod>({ title, start, end, weight: asNumber(field(p, "weight")), current: sum.current, final: sum.final, now: now ? true : undefined }));
+  }
+  if (periods.length) out.periods = periods;
   return out;
 }
 
-function gradeItemFrom(v: unknown, groups: Map<string, string>): GradeItem | null {
+/** The grade so far and the final grade from one enrollment (`grades.current_score`…), the final only when it differs. */
+function enrollmentGrades(e: unknown): { current: GradeSummary; final?: GradeSummary } {
+  const g = field(e, "grades");
+  const num = (k: string) => asNumber(field(g, k)) ?? asNumber(field(e, `computed_${k}`));
+  const letter = (k: string) => {
+    const raw = asString(field(g, k)) ?? asString(field(e, `computed_${k}`));
+    const t = raw !== undefined ? rustTrim(raw) : "";
+    return t !== "" ? t : undefined;
+  };
+  const current = compact<GradeSummary>({ percent: num("current_score"), letter: letter("current_grade"), points: asNumber(field(g, "current_points")) });
+  const fin = compact<GradeSummary>({ percent: num("final_score"), letter: letter("final_grade") });
+  // Only worth saying when it differs from the grade so far (work still ungraded counts as zero).
+  if (!summaryIsEmpty(fin) && (fin.percent !== current.percent || fin.letter !== current.letter)) return { current, final: fin };
+  return { current };
+}
+
+function gradeItemFrom(s: Session, cid: string, v: unknown, groups: Map<string, string>, downloads: SubmittedDownload[]): GradeItem | null {
   const a = field(v, "assignment");
   const nameRaw = asString(field(a, "name"));
   if (nameRaw === undefined) return null;
@@ -1096,8 +1257,12 @@ function gradeItemFrom(v: unknown, groups: Map<string, string>): GradeItem | nul
     .map((t) => splitWhitespace(t).join(" "))
     .filter((t) => t !== "");
   const groupId = idStr(field(a, "assignment_group_id"));
+  const id = idStr(field(a, "id")) ?? idStr(field(v, "assignment_id"));
   return compact(
     gradeItem(title, {
+      id,
+      url: onSite(s, asString(field(a, "html_url")))?.href,
+      submission: submissionFrom(s, cid, v, a, id ?? title, title, downloads),
       group: groupId !== undefined ? groups.get(groupId) : undefined,
       score,
       possible,
@@ -1113,6 +1278,164 @@ function gradeItemFrom(v: unknown, groups: Map<string, string>): GradeItem | nul
       comments,
     }),
   );
+}
+
+/** A date the site gave, kept only when it reads as one. */
+function when(v: unknown): string | undefined {
+  const t = asString(v);
+  return t !== undefined && unix(t) !== null ? t : undefined;
+}
+
+/** Text as the person wrote it: line ends normalised, blank runs collapsed, capped. */
+function prose(raw: string | undefined): string {
+  const t = (raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(/[ \t]+$/, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return [...t].length > MAX_TEXT ? [...t].slice(0, MAX_TEXT).join("") + "…" : t;
+}
+
+/** A link to keep in the vault: http(s) only, without the one-time tokens Canvas puts on file addresses. */
+function keptLink(s: Session, raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw, s.site.base);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return undefined;
+  for (const k of ["verifier", "token", "access_token", "sf_verifier"]) u.searchParams.delete(k);
+  return u.href;
+}
+
+/**
+ * The person's work on one assignment: every attempt (`submission_history`),
+ * the files, text or address handed in, the graders' comments with what they
+ * attached, and the rubric as marked (`rubric_assessment` against the
+ * assignment's `rubric`). Undefined when the site has nothing beyond the score.
+ */
+function submissionFrom(s: Session, cid: string, v: unknown, a: unknown, item: string, title: string, downloads: SubmittedDownload[]): Submission | undefined {
+  const userId = idStr(field(v, "user_id"));
+  const history = asArray(field(v, "submission_history"));
+  const versions = history && history.length ? history : [v];
+  const attempts: SubmissionAttempt[] = [];
+  const queued = new Set(downloads.map((d) => d.id));
+  versions.forEach((h) => {
+    const submittedAt = when(field(h, "submitted_at"));
+    const n = asNumber(field(h, "attempt"));
+    // A grade entered with nothing handed in (a paper quiz) is not an attempt.
+    if (submittedAt === undefined && !(n !== undefined && n > 0)) return;
+    const type = asString(field(h, "submission_type"));
+    const files: SubmittedFile[] = [];
+    for (const att of asArray(field(h, "attachments")) ?? []) {
+      const one = new Files();
+      one.add(s, cid, att, new Map(), []);
+      const f = one.list[0];
+      const id = idStr(field(att, "id"));
+      if (!f || id === undefined) continue;
+      files.push(compact<SubmittedFile>({ id, name: f.name, size: f.size ?? undefined, mime: f.mime ?? undefined }));
+      if (!queued.has(id)) {
+        queued.add(id);
+        downloads.push({ item, title, attempt: n !== undefined && n > 0 ? n : attempts.length + 1, id, file: f });
+      }
+    }
+    const body = type === "online_text_entry" ? asString(field(h, "body")) : undefined;
+    const text = body ? prose(toMarkdown(body, s.site.base, (u) => u.href)) : "";
+    const gradeRaw = rustTrim(asString(field(h, "grade")) ?? "");
+    attempts.push(
+      compact<SubmissionAttempt>({
+        attempt: n !== undefined && n > 0 ? n : attempts.length + 1,
+        submittedAt,
+        state: asString(field(h, "workflow_state")),
+        type,
+        score: asNumber(field(h, "score")),
+        grade: gradeRaw !== "" && !parsesAsF64(gradeRaw) ? gradeRaw : undefined,
+        gradedAt: when(field(h, "graded_at")),
+        late: field(h, "late") === true ? true : undefined,
+        missing: field(h, "missing") === true ? true : undefined,
+        excused: field(h, "excused") === true ? true : undefined,
+        text: text !== "" ? text : undefined,
+        url: type === "online_url" ? keptLink(s, asString(field(h, "url"))) : undefined,
+        files,
+      }),
+    );
+  });
+  attempts.sort((x, y) => x.attempt - y.attempt);
+
+  const comments: SubmissionComment[] = [];
+  for (const c of asArray(field(v, "submission_comments")) ?? []) {
+    const links: { name: string; url: string }[] = [];
+    for (const att of asArray(field(c, "attachments")) ?? []) {
+      const url = keptLink(s, asString(field(att, "url")));
+      const name = rustTrim(asString(field(att, "display_name")) ?? asString(field(att, "filename")) ?? "");
+      if (url && name) links.push({ name, url });
+    }
+    const media = field(c, "media_comment");
+    const mediaUrl = keptLink(s, asString(field(media, "url")));
+    if (mediaUrl) links.push({ name: rustTrim(asString(field(media, "display_name")) ?? "") || "Recorded comment", url: mediaUrl });
+    const text = prose(asString(field(c, "comment")));
+    if (text === "" && !links.length) continue;
+    const authorId = idStr(field(c, "author_id"));
+    const author = rustTrim(asString(field(c, "author_name")) ?? asString(field(field(c, "author"), "display_name")) ?? "");
+    const n = asNumber(field(c, "attempt"));
+    comments.push(
+      compact<SubmissionComment>({
+        author: author !== "" ? author : undefined,
+        mine: authorId !== undefined && authorId === userId ? true : undefined,
+        at: when(field(c, "created_at")),
+        attempt: n !== undefined && n > 0 ? n : undefined,
+        text,
+        links,
+      }),
+    );
+  }
+
+  const assessed = asObject(field(v, "rubric_assessment")) ?? {};
+  const rubric: RubricRow[] = [];
+  for (const c of asArray(field(a, "rubric")) ?? []) {
+    const id = idStr(field(c, "id"));
+    const criterion = splitWhitespace(asString(field(c, "description")) ?? "").join(" ");
+    if (!criterion) continue;
+    const ratings = (asArray(field(c, "ratings")) ?? []).map((r) => ({ id: idStr(field(r, "id")), label: splitWhitespace(asString(field(r, "description")) ?? "").join(" "), points: asNumber(field(r, "points")), description: prose(asString(field(r, "long_description"))) || undefined }));
+    const mark = id !== undefined ? assessed[id] : undefined;
+    const picked = ratings.find((r) => r.id !== undefined && r.id === idStr(field(mark, "rating_id")));
+    rubric.push(
+      compact<RubricRow>({
+        criterion,
+        description: prose(asString(field(c, "long_description"))) || undefined,
+        possible: asNumber(field(c, "points")),
+        points: asNumber(field(mark, "points")),
+        rating: picked && picked.label ? picked.label : undefined,
+        comment: prose(asString(field(mark, "comments"))) || undefined,
+        ratings: ratings.filter((r) => r.label !== "").map((r) => compact({ label: r.label, points: r.points, description: r.description })),
+      }),
+    );
+  }
+
+  const secondsLate = asNumber(field(v, "seconds_late"));
+  const pointsDeducted = asNumber(field(v, "points_deducted"));
+  const policy = asString(field(v, "late_policy_status"));
+  const latePolicy = policy !== undefined && policy !== "" && policy !== "none" ? policy : undefined;
+  if (!attempts.length && !comments.length && !rubric.length && !(secondsLate && secondsLate > 0) && !(pointsDeducted && pointsDeducted > 0) && latePolicy === undefined) return undefined;
+  const latest = asNumber(field(v, "attempt"));
+  return compact<Submission>({
+    state: asString(field(v, "workflow_state")),
+    submittedAt: when(field(v, "submitted_at")),
+    gradedAt: when(field(v, "graded_at")),
+    postedAt: when(field(v, "posted_at")),
+    attempt: latest !== undefined && latest > 0 ? latest : attempts.length ? attempts[attempts.length - 1].attempt : undefined,
+    type: asString(field(v, "submission_type")),
+    secondsLate: secondsLate && secondsLate > 0 ? secondsLate : undefined,
+    pointsDeducted: pointsDeducted && pointsDeducted > 0 ? pointsDeducted : undefined,
+    latePolicy,
+    attempts,
+    comments,
+    rubric,
+  });
 }
 
 export const canvas: Adapter = { loginUrl, loginResult, courses, content, grades, account };

@@ -1,0 +1,5 @@
+[
+  { "id": 77, "name": "Gradescope", "description": "Submit and view graded\n  work.", "domain": "www.gradescope.com", "url": "https://www.gradescope.com/auth/lti/callback", "consumer_key": "SHOULD-NEVER-BE-KEPT", "privacy_level": "public", "workflow_state": "public", "course_navigation": { "label": "Gradescope" } },
+  { "id": 78, "name": "Piazza", "description": "Class discussion.", "domain": null, "url": "https://piazza.com/connect", "consumer_key": "SHOULD-NEVER-BE-KEPT", "privacy_level": "public" },
+  { "id": 79, "name": "Panopto Recordings", "description": null, "domain": "school.hosted.panopto.com", "url": null, "consumer_key": "SHOULD-NEVER-BE-KEPT" }
+]

@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { APPS_MD, appNames, appsMarkdown } from "./apps.ts";
+import { FEEDBACK_MD, feedbackMarkdown, SUBMISSIONS_DIR } from "./feedback.ts";
 import { fileHexAsync } from "./hash.ts";
+import { appendHistory, HISTORY_FILE } from "./history.ts";
 import { pageTitle, scan, toMarkdown, type FoundLink } from "./html.ts";
 import type { HttpResponse } from "./http.ts";
 import { assessCourse, type Report } from "./material.ts";
@@ -10,7 +13,7 @@ import { MAX_DOWNLOAD, type Session } from "./session.ts";
 import { displayTime, gradeWords, nowMs, nowSecs, num, parseTime, type CourseState, type Due, type FileRec, type LinkRec } from "./store.ts";
 import { copyIsStale, extract, kindOf, pdfLayers } from "./text/index.ts";
 import { isbns as findIsbns, isTextbook, pdfLinkOnPage, type Isbn } from "./textbooks.ts";
-import { CANCELLED, isCancelled, isLmsError, oneLine, rustTrim, type Assignment, type Course, type CourseContent, type CourseGrades, type GradeItem, type LmsError, type RemoteFile } from "./types.ts";
+import { CANCELLED, isCancelled, isLmsError, oneLine, rustTrim, type Assignment, type Course, type CourseContent, type CourseGrades, type GradeItem, type LmsError, type RemoteFile, type SubmittedDownload } from "./types.ts";
 import { urlDecode } from "./csrf.ts";
 
 /**
@@ -55,7 +58,9 @@ export type Progress = (step: Step, done: number, total: number) => void;
 
 const README = "README.md";
 const GRADES_MD = "grades.md";
-const FIXED = [README, GRADES_MD, "syllabus.md", "assignments.md", "announcements.md", "modules.md", "links.md", "pages", "files", "readings"];
+const FIXED = [README, GRADES_MD, HISTORY_FILE, FEEDBACK_MD, APPS_MD, SUBMISSIONS_DIR, "syllabus.md", "assignments.md", "announcements.md", "modules.md", "links.md", "pages", "files", "readings"];
+/** Handed-in files downloaded for one course. */
+const MAX_SUBMITTED = 500;
 const MAX_PAGE = 2 * 1024 * 1024;
 const INDEX_LIST_MAX = 200;
 export const NO_TEXT_COPY = "(This file has no text in it: it may be scanned pages or pictures. Open the file itself to read it.)";
@@ -625,6 +630,14 @@ export async function importCourse(
   }
   progress("files", total, total);
 
+  // ---- The person's own handed-in files, with the session. ----
+  let submittedState = prev?.submitted ?? {};
+  if (opts.grades && !signal.aborted) {
+    const got = await fetchSubmitted(session, root, opts.grades.downloads ?? [], prev?.submitted ?? {}, opts, skipped);
+    submittedState = got.cancelled ? { ...(prev?.submitted ?? {}), ...got.state } : got.state;
+    linkSubmitted(root, opts.grades, submittedState);
+  }
+
   // ---- Links out of the course, without the session. ----
   const texts: string[] = [];
   const seen: LinkSeen[] = [];
@@ -743,6 +756,7 @@ export async function importCourse(
       lastSync: prev?.lastSync,
       material: prev?.material,
     };
+    if (Object.keys(submittedState).length) state.submitted = submittedState;
     if (!prev || prev.partial) state.partial = true;
     return { state, files: present, downloaded, unchanged, readings: Object.values(links).filter((r) => r.path !== undefined).length, links: 0, skipped, cancelled: true, written: false };
   }
@@ -815,14 +829,20 @@ export async function importCourse(
     }
     put("links.md", s);
   }
-  if (opts.grades) writeUnlessSame(root, GRADES_MD, gradesMarkdown(course.name, opts.grades));
+  if (opts.grades) {
+    writeUnlessSame(root, GRADES_MD, gradesMarkdown(course.name, opts.grades));
+    const note = writeGradeExtras(root, course.name, opts.grades);
+    if (note !== null) skipped.push(note);
+  }
+  const apps = content.apps ?? [];
+  if (apps.length) put(APPS_MD, appsMarkdown(course.name, apps));
 
   // ---- README. ----
   const said = new Set<string>();
   const uniqueSkipped = skipped.filter((k) => (said.has(k) ? false : (said.add(k), true)));
   const isbns: Isbn[] = [];
   for (const t of texts) for (const i of findIsbns(t)) if (!isbns.some((a) => a.isbn === i.isbn)) isbns.push(i);
-  const text = readme(course, session, content, assignments, seen, linksState, isbns, filesState, pagePaths, uniqueSkipped, root, opts.grades);
+  const text = readme(course, session, content, assignments, seen, linksState, isbns, filesState, pagePaths, uniqueSkipped, root, opts.grades, Object.keys(submittedState).length);
   writeUnlessSame(root, README, text);
   progress("writing", 1, 1);
 
@@ -847,6 +867,7 @@ export async function importCourse(
     lastSync: nowMs(),
     material,
   };
+  if (Object.keys(submittedState).length) state.submitted = submittedState;
   return {
     state,
     files: present,
@@ -877,6 +898,7 @@ function readme(
   skipped: string[],
   root: string,
   grades: CourseGrades | null,
+  submitted: number,
 ): string {
   let s = `# ${oneLine(course.name)}\n\n`;
   const facts = [course.code, course.term].filter((x): x is string => typeof x === "string");
@@ -952,6 +974,14 @@ function readme(
   s += content.syllabus !== null ? "- [syllabus.md](syllabus.md): the syllabus\n" : "- The course site has no syllabus for this course.\n";
   if (assignments.length) s += `- [assignments.md](assignments.md): ${count(assignments.length, "assignment", "assignments")} by due date\n`;
   if (grades || isFile(path.join(root, GRADES_MD))) s += "- [grades.md](grades.md): your grades, by group\n";
+  if (isFile(path.join(root, HISTORY_FILE))) s += `- [${HISTORY_FILE}](${HISTORY_FILE}): how your grades moved over time, one line (JSON) for each time they changed\n`;
+  if (isFile(path.join(root, FEEDBACK_MD))) s += `- [${FEEDBACK_MD}](${FEEDBACK_MD}): what your graders wrote, rubrics as marked, and each time you handed something in\n`;
+  if (submitted > 0) s += `- [${SUBMISSIONS_DIR}/](${SUBMISSIONS_DIR}): ${count(submitted, "file", "files")} you handed in, by assignment and attempt\n`;
+  const apps = content.apps ?? [];
+  if (apps.length) {
+    const names = appNames(apps);
+    s += `- [${APPS_MD}](${APPS_MD}): ${count(names.length, "outside tool", "outside tools")} the course uses (${names.slice(0, 6).map(noBrackets).join(", ")}${names.length > 6 ? ", …" : ""}); they open on the course site\n`;
+  }
   if (content.announcements.length) s += `- [announcements.md](announcements.md): ${count(content.announcements.length, "announcement", "announcements")}, newest first\n`;
   if (content.modules.length) s += `- [modules.md](modules.md): ${count(content.modules.length, "module", "modules")} in the course’s order\n`;
   const web = Object.values(links).filter((r) => r.webPage && r.path === undefined).length;
@@ -1009,6 +1039,16 @@ export function gradesMarkdown(course: string, g: CourseGrades): string {
   }
   const fw = g.final ? gradeWords(g.final) : null;
   if (fw !== null) s += `Final grade if nothing more is graded (work not graded counts as zero): ${fw}.\n\n`;
+  const periods = (g.periods ?? []).filter((p) => gradeWords(p.current) !== null);
+  if (periods.length) {
+    s += "By grading period:\n\n";
+    for (const p of periods) {
+      const pf = p.final ? gradeWords(p.final) : null;
+      const wt = p.weight !== undefined && p.weight > 0 ? `, ${num(p.weight)}% of the grade` : "";
+      s += `- ${oneLine(p.title)}${p.now ? " (now)" : ""}${wt}: ${gradeWords(p.current)}${pf !== null ? `; ${pf} if nothing more is graded` : ""}\n`;
+    }
+    s += "\n";
+  }
   const sections: { name: string; weight?: number; items: GradeItem[] }[] = g.groups.map((gr) => ({ name: gr.name, weight: gr.weight, items: [] }));
   const other: GradeItem[] = [];
   for (const it of g.items) {
@@ -1050,8 +1090,114 @@ function itemWords(it: GradeItem): string {
   return parts.join(" · ");
 }
 
-/** Write grades.md into an existing course folder (a grades refresh) and update README's grades line. */
-export function writeGrades(courseDir: string, course: string, g: CourseGrades): void {
+/**
+ * What goes with grades.md on every read of the grades: feedback.md (comments,
+ * rubrics, attempts) and a line in grades-history.jsonl when something moved.
+ * A note for the person when either couldn't be written; never an error, so
+ * the grades themselves still land.
+ */
+function writeGradeExtras(courseDir: string, course: string, g: CourseGrades): string | null {
+  let note: string | null = null;
+  try {
+    const feedback = feedbackMarkdown(course, g, itemWords);
+    if (feedback !== null) writeUnlessSame(courseDir, FEEDBACK_MD, feedback);
+  } catch (e) {
+    note = `Feedback: couldn’t be written (${(e as Error).message})`;
+  }
+  try {
+    appendHistory(courseDir, g);
+  } catch (e) {
+    note = `Grade history: couldn’t be written (${(e as Error).message})`;
+  }
+  return note;
+}
+
+/** Point each handed-in file in `g` at its copy in the course folder, where there is one. */
+export function linkSubmitted(courseDir: string, g: CourseGrades, submitted: Record<string, FileRec>): void {
+  for (const it of g.items) {
+    for (const a of it.submission?.attempts ?? []) {
+      for (const f of a.files) {
+        const rec = submitted[f.id];
+        if (rec && isPlain(rec.path) && rec.path.split("/")[0] === SUBMISSIONS_DIR && isFile(path.join(courseDir, rec.path))) f.path = rec.path;
+        else delete f.path;
+      }
+    }
+  }
+}
+
+/**
+ * Download the person's own handed-in files into
+ * `submissions/<assignment>/attempt-N/`, under the same rules as the course's
+ * files: the size limit, a copy verified by its hash is not fetched again, and
+ * a PDF or Office file gets a text copy beside it. Keyed by the site's file id.
+ */
+async function fetchSubmitted(
+  session: Session,
+  root: string,
+  downloads: SubmittedDownload[],
+  prev: Record<string, FileRec>,
+  opts: Options,
+  skipped: string[],
+): Promise<{ state: Record<string, FileRec>; cancelled: boolean }> {
+  const state: Record<string, FileRec> = {};
+  const taken = new Taken();
+  const kept = (id: string): string | null => {
+    const r = prev[id];
+    return r && isPlain(r.path) && r.path.split("/")[0] === SUBMISSIONS_DIR ? r.path : null;
+  };
+  for (const d of downloads) {
+    const p = kept(d.id);
+    if (p) taken.reserve(p);
+  }
+  // One folder per assignment; two assignments with one title don't share it.
+  const dirs = new Map<string, string>();
+  const dirUsed = new Map<string, string>();
+  const dirOf = (d: SubmittedDownload): string => {
+    const known = dirs.get(d.item);
+    if (known !== undefined) return known;
+    let name = segment(d.title);
+    const holder = dirUsed.get(name.toLowerCase());
+    if (holder !== undefined && holder !== d.item) name = segment(`${d.title} (${d.item})`);
+    dirUsed.set(name.toLowerCase(), d.item);
+    dirs.set(d.item, name);
+    return name;
+  };
+  if (downloads.length > MAX_SUBMITTED) skipped.push(`Your handed-in files: only the first ${MAX_SUBMITTED} of ${downloads.length} were downloaded`);
+  for (const d of downloads.slice(0, MAX_SUBMITTED)) {
+    if (opts.signal.aborted) return { state, cancelled: true };
+    const what = `${d.file.name} (handed in for “${oneLine(d.title)}”)`;
+    if (d.file.size !== null && d.file.size > opts.maxDownload) {
+      skipped.push(`${what}: too big to download (${mb(d.file.size)}; the limit is ${mb(opts.maxDownload)})`);
+      continue;
+    }
+    const rel = kept(d.id) ?? taken.claim(`${SUBMISSIONS_DIR}/${dirOf(d)}/attempt-${d.attempt}/${segment(d.file.name)}`);
+    taken.reserve(`${rel}.md`);
+    const got = await fetchFile(session, root, d.file, rel, prev[d.id], opts);
+    if (got.kind === "cancelled") return { state, cancelled: true };
+    if (got.kind === "skipped") {
+      skipped.push(got.why.replace(d.file.name, what));
+      continue;
+    }
+    state[d.id] = got.rec;
+    if (got.kind === "written" || copyIsStale(path.join(root, `${rel}.md`))) {
+      try {
+        await textCopy(root, rel, opts.signal);
+      } catch (e) {
+        if ((e as Error).message !== CANCELLED) skipped.push((e as Error).message);
+      }
+    }
+  }
+  return { state, cancelled: false };
+}
+
+/**
+ * Write grades.md into an existing course folder (a grades refresh), with
+ * feedback.md and the grade history, and update README's grades line.
+ * `submitted`: the handed-in files the last import downloaded, so feedback.md
+ * links to them (a refresh downloads nothing).
+ */
+export function writeGrades(courseDir: string, course: string, g: CourseGrades, submitted: Record<string, FileRec> = {}): void {
+  linkSubmitted(courseDir, g, submitted);
   const body = gradesMarkdown(course, g);
   try {
     // The visible check time must advance even when the grades are unchanged.
@@ -1059,6 +1205,12 @@ export function writeGrades(courseDir: string, course: string, g: CourseGrades):
   } catch (e) {
     throw new Error(`grades.md couldn’t be written: ${(e as Error).message.replace(/^grades\.md couldn’t be written: /, "")}`);
   }
+  const note = writeGradeExtras(courseDir, course, g);
+  updateReadmeGrades(courseDir, g);
+  if (note !== null) throw new Error(note);
+}
+
+function updateReadmeGrades(courseDir: string, g: CourseGrades): void {
   const readmePath = path.join(courseDir, README);
   let text: string;
   try {

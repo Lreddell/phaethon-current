@@ -5,6 +5,7 @@ import { spaceDir, spacesRoot, vaultRoot } from "../core/vault.ts";
 import { Refusal } from "../rpc/registry.ts";
 import { summarise, type Summary } from "./material.ts";
 import { write } from "./names.ts";
+import { ALL_PARTS, parsePart, partOf, upgradeParts, VERSION, VERSION_KEY, versionOf, type Part } from "./parts.ts";
 import { COURSES_DIR, courseDir, gradeKey, load as loadStore, loadGrades, nowSecs, prettySorted, promptIndex, STATE_DIR, type CourseState } from "./store.ts";
 
 /**
@@ -14,7 +15,12 @@ import { COURSES_DIR, courseDir, gradeKey, load as loadStore, loadGrades, nowSec
  * A space sees a course only where `<vault>/.phaethon/course-access.json`
  * allows it, part by part:
  *
- *   { "school": { "canvas-school-instructure-com/1001": ["overview", "syllabus", "files"] } }
+ *   { "_version": 2, "school": { "canvas-school-instructure-com/1001": ["overview", "syllabus", "files"] } }
+ *
+ * `_version` says which parts the file could name when it was written. A file
+ * from before "submissions" and "apps" existed is read as `upgradeParts` says
+ * (a space that saw everything still does), and is brought up to date the
+ * next time Phaethon writes it.
  *
  * Inside a space the courses it may see appear as `courses/<folder>/...`, and
  * everything that reads course material in a space goes through `Visible`, so
@@ -25,33 +31,10 @@ import { COURSES_DIR, courseDir, gradeKey, load as loadStore, loadGrades, nowSec
 export const FILE = "course-access.json";
 const MAX_BYTES = 1024 * 1024;
 
-export type Part = "overview" | "syllabus" | "assignments" | "announcements" | "files" | "grades";
-export const ALL_PARTS: readonly Part[] = ["overview", "syllabus", "assignments", "announcements", "files", "grades"];
-
-export function parsePart(s: unknown): Part | null {
-  return typeof s === "string" && (ALL_PARTS as readonly string[]).includes(s) ? (s as Part) : null;
-}
+export { ALL_PARTS, parsePart, partOf, type Part };
 
 function comps(p: string): string[] {
   return p.split(/[\\/]+/).filter((c, i) => c !== "" && !(c === "." && i > 0));
-}
-
-/**
- * The part a path inside a course folder belongs to, by its first component,
- * compared without case and without trailing dots and spaces. Anything not
- * named here is "files".
- */
-export function partOf(sub: string): Part {
-  const parts = comps(sub);
-  if (!parts.length) return "overview";
-  const name = parts[0].toLowerCase().replace(/[. ]+$/, "");
-  const only = parts.length === 1;
-  if (name === "readme.md" && only) return "overview";
-  if (name === "syllabus.md") return "syllabus";
-  if (name === "assignments.md") return "assignments";
-  if (name === "announcements.md") return "announcements";
-  if (name === "grades.md") return "grades";
-  return "files";
 }
 
 export function courseKey(connection: string, courseId: string): string {
@@ -129,7 +112,9 @@ export function load(): Loaded {
     return { map: new Map(), problems: ["course-access.json has a typing mistake, so no space can see any course. Fix it in a text editor or delete it."] };
   }
   const out: Loaded = { map: new Map(), problems: [] };
+  const version = versionOf(top);
   for (const [space, courses] of sortedEntries(top)) {
+    if (space === VERSION_KEY) continue;
     if (!spaceOk(space)) {
       out.problems.push(`“${space}” is skipped: there’s no space by that name.`);
       continue;
@@ -154,24 +139,58 @@ export function load(): Loaded {
         if (part) set.add(part);
         else out.problems.push(`In “${space}”, “${key}”: ${JSON.stringify(p)} isn’t a part of a course, so it’s ignored.`);
       }
-      if (set.size) seen.set(key, set);
+      if (set.size) seen.set(key, upgradeParts(set, version));
     }
     if (seen.size) out.map.set(space, seen);
   }
   return out;
 }
 
-/** The file as a JSON object, for editing; refuses a file it can't parse rather than overwrite it. */
+/**
+ * The file as a JSON object, for editing, already in the current layout (so a
+ * change made next is written as given); refuses a file it can't parse rather
+ * than overwrite it.
+ */
 function readDoc(): Record<string, unknown> {
   const raw = readRaw();
-  if (raw === null) return {};
+  if (raw === null) return { [VERSION_KEY]: VERSION };
   try {
     const v = JSON.parse(raw);
-    if (isObj(v)) return v;
+    if (isObj(v)) {
+      upgradeDoc(v);
+      return v;
+    }
   } catch {
     // fall through
   }
   throw new Refusal("course-access.json has a typing mistake, so Phaethon won’t change it. Fix it in a text editor or delete it, then try again.");
+}
+
+/**
+ * Bring a document from an older layout up to date in place, so what each
+ * space sees doesn't change when the file is next written: every entry gets
+ * the parts `upgradeParts` reads into it. Entries Phaethon doesn't understand
+ * are left exactly as they are.
+ */
+function upgradeDoc(doc: Record<string, unknown>): void {
+  const version = versionOf(doc);
+  if (version < VERSION) {
+    for (const [space, courses] of Object.entries(doc)) {
+      if (space === VERSION_KEY || !isObj(courses)) continue;
+      for (const [key, parts] of Object.entries(courses)) {
+        if (!Array.isArray(parts)) continue;
+        const known = new Set<Part>();
+        for (const p of parts) {
+          const part = parsePart(p);
+          if (part) known.add(part);
+        }
+        const now = upgradeParts(known, version);
+        const added = ALL_PARTS.filter((p) => now.has(p) && !known.has(p));
+        if (added.length) courses[key] = [...parts, ...added];
+      }
+    }
+  }
+  doc[VERSION_KEY] = VERSION;
 }
 
 function writeDoc(doc: Record<string, unknown>): void {
@@ -235,8 +254,8 @@ export function allowAll(spaces: string[], courses: string[]): void {
 export function forget(courses: string[]): void {
   const doc = readDoc();
   let changed = false;
-  for (const v of Object.values(doc)) {
-    if (isObj(v)) {
+  for (const [k, v] of Object.entries(doc)) {
+    if (k !== VERSION_KEY && isObj(v)) {
       for (const c of courses) {
         if (c in v) {
           delete v[c];
@@ -433,6 +452,7 @@ export function filterText(seen: Seen, sub: string, text: string): string {
     } else if (line.startsWith("# ")) skipping = false;
     if (skipping) continue;
     if ((line.startsWith("**Grades**") || line.startsWith("- Grades:")) && !seen.parts.has("grades")) continue;
+    if (line.endsWith(OUTSIDE_TOOL_NOTE) && !seen.parts.has("apps")) continue;
     if (line.startsWith("- [")) {
       const r = line.slice(3);
       const at = r.indexOf("](");
@@ -454,6 +474,9 @@ export function filterText(seen: Seen, sub: string, text: string): string {
   }
   return s;
 }
+
+/** How README's "Not imported" list names an outside tool in the course menu. */
+const OUTSIDE_TOOL_NOTE = ": an outside tool, open it on the course site";
 
 // ---- For the UI ------------------------------------------------------------------
 
