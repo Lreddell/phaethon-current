@@ -1,5 +1,5 @@
-import type { HostCookie, HostEventBody, SignInPage } from "#shared/host.ts";
-import { isDuoHost, isIuLoginHost, tryAutofillIuWindow, type AutofillAttemptState } from "../core/iu-credentials.ts";
+import type { HostCookie, HostEventBody } from "#shared/host.ts";
+import { isIuLoginHost, tryAutofillIuWindow, type AutofillAttemptState } from "../core/iu-credentials.ts";
 import {
   acquireSignInWindow,
   dataStoreId,
@@ -9,6 +9,7 @@ import {
   setSignInWindowId,
   setSignInWindowUrl,
 } from "../core/sign-in-window.ts";
+import { NeedsPersonWatch, WATCH_DEFAULTS, type InteractionReason } from "../core/sign-in-watch.ts";
 import { host } from "../host.ts";
 import { log } from "../log.ts";
 import { Refusal } from "../rpc/registry.ts";
@@ -32,19 +33,17 @@ export const CHECK_EVERY_MS = 1500;
 /** After this long the window is closed and the sign-in given up. */
 export const LIMIT_MS = 30 * 60 * 1000;
 /** In silent mode, how long to wait on Duo in case "Remember me" auto-passes. */
-export const DUO_GRACE_MS = 5_000;
+export const DUO_GRACE_MS = WATCH_DEFAULTS.duoGrace;
 /** In silent mode, how long a login form may stay up (a saved login being filled in) before it counts as waiting for the person. */
-export const FORM_GRACE_MS = 1_500;
+export const FORM_GRACE_MS = WATCH_DEFAULTS.formGrace;
 /** In silent mode, how long a page may sit without moving on before it counts as waiting for the person. */
-export const STALL_MS = 8_000;
+export const STALL_MS = WATCH_DEFAULTS.stall;
+/** In silent mode, after a saved IU login was filled in and sent: how long the page may sit still before it counts as waiting for the person. */
+export const SUBMITTED_STALL_MS = WATCH_DEFAULTS.submittedStall;
 /** Thrown in silent mode when Duo or manual login is needed. */
 export const NEEDS_INTERACTION = "needsInteraction";
 
-/**
- * Why a silent sign-in stopped: the page asks for a password, shows Duo, sat
- * still (a consent or error page), or the whole thing took too long.
- */
-export type InteractionReason = "password" | "duo" | "stalled" | "timeout";
+export type { InteractionReason };
 
 /** A silent sign-in that needs the person. Its message is `NEEDS_INTERACTION`. */
 export class NeedsInteraction extends Refusal {
@@ -73,25 +72,30 @@ export type SignInOptions = {
   duoGraceMs?: number;
 };
 
-const timing = { every: CHECK_EVERY_MS, limit: LIMIT_MS, duoGrace: DUO_GRACE_MS, formGrace: FORM_GRACE_MS, stall: STALL_MS };
+const timing = {
+  every: CHECK_EVERY_MS,
+  limit: LIMIT_MS,
+  duoGrace: DUO_GRACE_MS,
+  formGrace: FORM_GRACE_MS,
+  stall: STALL_MS,
+  submittedStall: SUBMITTED_STALL_MS,
+};
 
 /** Tests: shorter waits. */
-export function setLoginTimingForTests(every: number, limit: number, duoGrace?: number, formGrace?: number, stall?: number): void {
+export function setLoginTimingForTests(
+  every: number,
+  limit: number,
+  duoGrace?: number,
+  formGrace?: number,
+  stall?: number,
+  submittedStall?: number,
+): void {
   timing.every = every;
   timing.limit = limit;
   if (duoGrace !== undefined) timing.duoGrace = duoGrace;
   timing.formGrace = formGrace ?? FORM_GRACE_MS;
   timing.stall = stall ?? STALL_MS;
-}
-
-/** What a hidden sign-in window's page is asking for; null when the shell can't say. */
-async function inspect(windowId: number): Promise<SignInPage | null> {
-  try {
-    const page = await host().call<SignInPage | null>({ op: "windowInspect", window: windowId });
-    return page && typeof page === "object" ? page : null;
-  } catch {
-    return null;
-  }
+  timing.submittedStall = submittedStall ?? (stall !== undefined ? stall * 2.5 : SUBMITTED_STALL_MS);
 }
 
 /** The cookies a browser would send to `site`: one per name, the most specific domain winning. */
@@ -136,10 +140,11 @@ function where(u: string): string {
  * the window is closed or times out (`"cancelled"`). One window at a time.
  *
  * Silent mode (`show: false`) keeps the window hidden while the school's sign-in
- * passes by itself: the person is still signed in there, or their device is
- * remembered. Nothing is typed or approved for them. When a page asks for the
- * person instead, the window is shown for them to finish in (`reveal`), or the
- * sign-in ends with `NeedsInteraction`.
+ * passes by itself: the person is still signed in there, their device is
+ * remembered, or the IU login they saved in Settings is filled in and sent.
+ * Duo is never approved for them. When a page asks for the person instead, the
+ * window is shown for them to finish in (`reveal`), or the sign-in ends with
+ * `NeedsInteraction`.
  */
 export async function signIn(site: Site, title: string, partition: string, options: SignInOptions = {}): Promise<Credential> {
   const show = options.show ?? true;
@@ -163,9 +168,7 @@ export async function signIn(site: Site, title: string, partition: string, optio
     let started = Date.now();
     const autofillState: AutofillAttemptState = { attempted: false };
     let at: string | null = null;
-    let movedAt = Date.now();
-    let duoSince: number | null = null;
-    let formSince: number | null = null;
+    const watch = new NeedsPersonWatch(() => ({ ...timing, duoGrace: duoGraceMs }));
     let closed = false;
     let checking = false;
     /** The person is needed: show them the window, or give up. */
@@ -209,24 +212,11 @@ export async function signIn(site: Site, title: string, partition: string, optio
           throw new Refusal("The course sign-in page couldn’t load. Try signing in again.");
         }
         else if (e.kind === "windowNavigated" && e.window === windowId) {
-          if (e.url !== at) {
-            movedAt = Date.now();
-            formSince = null;
-          }
+          watch.navigated(e.url);
           at = e.url;
           setSignInWindowUrl(windowId, e.url);
           tick = true;
           log.debug("[lms-login] at", { where: where(e.url) });
-          try {
-            const navUrl = new URL(e.url);
-            if (isDuoHost(navUrl.hostname)) {
-              if (duoSince === null) duoSince = Date.now();
-            } else {
-              duoSince = null;
-            }
-          } catch {
-            // ignore unparseable URL
-          }
         }
       }
       if (closed || signal?.aborted) throw new Refusal(CANCELLED);
@@ -264,18 +254,8 @@ export async function signIn(site: Site, title: string, partition: string, optio
               await tryAutofillIuWindow(windowId, at, autofillState, forceSavedIuCredentials ? { force: true } : {});
             }
             if (silent) {
-              const page = await inspect(windowId);
-              const now = Date.now();
-              // Duo can also sit in a frame of the school's own page. A remembered device passes by itself.
-              if (page && (page.duo || page.frames.some(isDuoHost))) duoSince ??= now;
-              else if (!isDuoHost(url.hostname)) duoSince = null;
-              // A login form, waiting for someone to type.
-              if (page && (page.password || page.username)) formSince ??= now;
-              else formSince = null;
-              if (duoSince !== null && now - duoSince >= duoGraceMs) await needsPerson("duo");
-              // A saved login that was just sent gets until the page stops moving, not the short grace.
-              else if (formSince !== null && !autofillState.attempted && now - formSince >= timing.formGrace) await needsPerson("password");
-              else if (now - movedAt >= timing.stall) await needsPerson("stalled");
+              const reason = await watch.check(windowId, url, autofillState.attempted);
+              if (reason) await needsPerson(reason);
             }
           }
         } finally {

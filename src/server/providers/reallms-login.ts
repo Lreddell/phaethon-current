@@ -1,8 +1,10 @@
 import type { HostCookie, HostEventBody } from "#shared/host.ts";
 import { isIuLoginHost, tryAutofillIuWindow, type AutofillAttemptState } from "../core/iu-credentials.ts";
 import { keychainSet, providerAccount } from "../core/secrets.ts";
+import { NeedsPersonWatch, WATCH_DEFAULTS, type WatchTiming } from "../core/sign-in-watch.ts";
 import {
   acquireSignInWindow,
+  markSignInWindowShown,
   partitionFor,
   releaseSignInWindow,
   setSignInWindowId,
@@ -27,12 +29,13 @@ import { baseUrl, jwtExpiry, keyProblem, preset } from "./presets.ts";
 export const CHECK_EVERY_MS = 1500;
 export const LIMIT_MS = 30 * 60 * 1000;
 
-const timing = { every: CHECK_EVERY_MS, limit: LIMIT_MS };
+const timing: { every: number; limit: number } & WatchTiming = { every: CHECK_EVERY_MS, limit: LIMIT_MS, ...WATCH_DEFAULTS };
 
-/** Tests: shorter waits. */
-export function setReallmsLoginTimingForTests(every: number, limit: number): void {
+/** Tests: shorter waits; `watch` the hidden window's (see `core/sign-in-watch.ts`). */
+export function setReallmsLoginTimingForTests(every: number, limit: number, watch?: Partial<WatchTiming>): void {
   timing.every = every;
   timing.limit = limit;
+  Object.assign(timing, WATCH_DEFAULTS, watch);
 }
 
 /** Where the window is, for the log: no query or fragment (they can carry tokens). */
@@ -47,6 +50,7 @@ function where(u: string): string {
 
 export type ReallmsSignInOptions = {
   useSavedCredentials?: boolean;
+  /** Never shown: ends at the time limit if the school wants the person. (Otherwise the window is shown when it does.) */
   silent?: boolean;
   timeoutMs?: number;
 };
@@ -61,7 +65,10 @@ export async function signInReallms(options?: ReallmsSignInOptions): Promise<Rea
   const signInOrigin = new URL(base).origin;
   const signInUrl = `${signInOrigin}/`;
 
-  acquireSignInWindow(options?.silent);
+  // Out of sight while it signs in by itself (a session IU still knows, the
+  // saved IU login filled in and sent); shown when IU waits for the person.
+  let hidden = true;
+  acquireSignInWindow(true);
   let windowId: number | null = null;
   let unlisten = () => {};
   let timer: NodeJS.Timeout | undefined;
@@ -76,6 +83,7 @@ export async function signInReallms(options?: ReallmsSignInOptions): Promise<Rea
     const pending: HostEventBody[] = [];
     const autofillState: AutofillAttemptState = { attempted: false };
     const rejected = new Set<string>();
+    const watch = new NeedsPersonWatch(() => timing);
 
     unlisten = host().on((e) => {
       pending.push(e);
@@ -89,7 +97,7 @@ export async function signInReallms(options?: ReallmsSignInOptions): Promise<Rea
       partition: partitionFor(vaultName()),
       width: 960,
       height: 780,
-      show: options?.silent ? false : true,
+      show: false,
     });
     setSignInWindowId(windowId);
 
@@ -111,6 +119,7 @@ export async function signInReallms(options?: ReallmsSignInOptions): Promise<Rea
           log.debug("[reallms-login] page load failed", { code: e.code });
           throw new Refusal("The IU REALLMS sign-in page couldn’t load. Try signing in again.");
         } else if (e.kind === "windowNavigated" && e.window === windowId) {
+          watch.navigated(e.url);
           at = e.url;
           tick = true;
           setSignInWindowUrl(windowId, e.url);
@@ -178,6 +187,15 @@ export async function signInReallms(options?: ReallmsSignInOptions): Promise<Rea
                 if (check.problem === "rejected" || check.problem === "format") {
                   rejected.add(candidate);
                 }
+              }
+            }
+            if (hidden && !options?.silent) {
+              const reason = await watch.check(windowId, parsed, autofillState.attempted);
+              if (reason) {
+                await host().call({ op: "windowShow", window: windowId });
+                hidden = false;
+                markSignInWindowShown();
+                log.debug("[reallms-login] shown to finish signing in", { reason });
               }
             }
           }

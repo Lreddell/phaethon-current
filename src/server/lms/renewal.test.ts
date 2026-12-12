@@ -21,6 +21,10 @@ ensureVault();
 setSiteResolverForTests((c) => Site.forTest(c.kind, c.address));
 setForbiddenRetryDelaysForTests([]);
 allowLoopbackForTests(true);
+// `lms_connect` takes a plain-http 127.0.0.1 address only in tests that say so.
+const envBefore = { test: process.env.PHAETHON_TEST, loopback: process.env.PHAETHON_LMS_ALLOW_LOOPBACK };
+process.env.PHAETHON_TEST = "1";
+process.env.PHAETHON_LMS_ALLOW_LOOPBACK = "1";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PASSWORD = { username: "jstudent", password: "correct horse" };
@@ -64,6 +68,10 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  for (const [k, v] of [["PHAETHON_TEST", envBefore.test], ["PHAETHON_LMS_ALLOW_LOOPBACK", envBefore.loopback]] as const) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
   setSiteResolverForTests(null);
   home.cleanup();
 });
@@ -321,6 +329,41 @@ describe("signing back in to a course site without the person", () => {
     // Nothing is held against the connection: the next try runs.
     sso.hang = false;
     expect(await renewSession(id)).toBe("renewed");
+  });
+
+  it("connecting from the app signs in out of sight, and shows the window only when the school asks for the password", async () => {
+    // The school still knows the browser: signed in without a window coming up.
+    sso.expireCanvas();
+    const quiet = channel<{ state: string; reason: string }>();
+    const again = await call<{ id: string; signedIn: boolean }>("lms_connect", { kind: "canvas", address: sso.canvas.base, onEvent: quiet });
+    expect(again).toMatchObject({ id, signedIn: true });
+    expect(browser.ops.filter((o) => o.op === "windowOpen").at(-1)).toMatchObject({ show: false });
+    expect(browser.ops.some((o) => o.op === "windowShow")).toBe(false);
+    expect(quiet.messages).toEqual([]);
+
+    // Signed out at the school too: the window comes up for the password, and the app hears so.
+    sso.expireCanvas();
+    sso.expireIdp();
+    const told = channel<{ state: string; reason: string }>();
+    const asked = call<{ id: string }>("lms_connect", { kind: "canvas", address: sso.canvas.base, onEvent: told });
+    await browser.submit(await browser.visible(/type="password"/), PASSWORD);
+    expect((await asked).id).toBe(id);
+    expect(told.messages).toEqual([{ state: "needsYou", reason: "password" }]);
+    expect(browser.ops.filter((o) => o.op === "windowShow")).toHaveLength(1);
+    expect(isSignInWindowBusy()).toBe(false);
+  });
+
+  it("cancelling a sign-in from the app closes its window, shown or not", async () => {
+    sso.expireCanvas();
+    sso.hang = true;
+    const hidden = call("lms_connect", { kind: "canvas", address: sso.canvas.base });
+    await sleep(60);
+    expect(isSignInWindowBusy()).toBe(true);
+    await call("lms_connect_cancel", {});
+    await expect(hidden).rejects.toThrow("cancelled");
+    expect(browser.windows.size).toBe(0);
+    expect(isSignInWindowBusy()).toBe(false);
+    expect(browser.ops.some((o) => o.op === "windowShow")).toBe(false);
   });
 
   it("withSessionRenewal also covers a sign-out an adapter notices by itself", async () => {

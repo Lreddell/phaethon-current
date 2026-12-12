@@ -109,6 +109,17 @@ async function signInWindow(app: ElectronApplication, main: Page, title: RegExp)
   return app.windows().find((w) => w !== main && !w.isClosed())!;
 }
 
+/** Settings › Courses. ⌘, can land before the shell listens and it toggles, so press again only while Settings is closed. */
+async function openCourseSettings(page: Page): Promise<void> {
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  await expect(async () => {
+    if (await page.locator('[data-slot="settings-title"]').isHidden()) await page.keyboard.press("ControlOrMeta+Comma");
+    await expect(nav).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 20_000 });
+  await nav.getByRole("button", { name: /^Courses/ }).click();
+  await expect(page.getByText("Signed out")).toBeVisible({ timeout: 20_000 });
+}
+
 test("a course site's session is renewed in a hidden window, and the school's sign-in survives a restart", async () => {
   test.setTimeout(180_000);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-sign-in-again-"));
@@ -177,10 +188,39 @@ test("a course site's session is renewed in a hidden window, and the school's si
     app = undefined;
     sso.expireCanvas();
     ({ app, page } = await launch(home));
-    const after = await core<{ id: string; signedIn: boolean }>(page, "lms_connect", { kind: "canvas", address });
-    expect(after).toMatchObject({ id: connection.id, signedIn: true });
+    // The course site's session didn't survive (the keychain was in memory), so it shows as signed out.
+    await expect(core(page, "lms_courses", { connection: connection.id })).rejects.toThrow(/signed ?out/i);
+    await openCourseSettings(page);
+    const restarted = await windowCounts(app);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    // Out of sight while it signs in by itself: the dialog says so, and no window comes up.
+    await expect(page.getByRole("dialog").getByText(/^Signing in to /)).toBeVisible();
+    await expect(page.getByText(/^Connected to /)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(sso.passwords).toBe(passwords);
     expect(sso.idp.log.filter((r) => r.target.startsWith("/duo/approve"))).toHaveLength(1);
+    expect(await windowCounts(app)).toEqual({ made: restarted.made + 1, shown: restarted.shown });
+
+    // Signed out of the school too: the dialog says "Signing in…" until the school asks for the
+    // password, then the window comes up, empty, and the dialog says to finish there.
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Disconnect", exact: true }).click();
+    await expect(page.getByText("Signed out")).toBeVisible();
+    // (A school that forgets the browser forgets the device too; Duo is covered above.)
+    sso.duo = false;
+    sso.expireCanvas();
+    sso.expireIdp();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("dialog").getByText(/^Signing in to /)).toBeVisible();
+    const shown = await signInWindow(app, page, /School login/);
+    await expect(page.getByRole("dialog").getByText("Finish signing in")).toBeVisible();
+    expect(await shown.inputValue("#password")).toBe("");
+    await shown.fill("#username", "jstudent");
+    await shown.fill("#password", "correct horse");
+    await shown.click("#login-button");
+    await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByText("Signed in", { exact: true })).toBeVisible();
+    expect(await windowCounts(app)).toEqual({ made: restarted.made + 2, shown: restarted.shown + 1 });
   } finally {
     await app?.close().catch(() => {});
     await sso.close();

@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { fillActiveIuSignIn, getIuCredentials, type IuCredentialsStatus } from "@/lib/iu-credentials";
 import { cn } from "@/lib/utils";
-import { lmsConnect, lmsSchools } from "../api";
+import { lmsConnect, lmsConnectCancel, lmsSchools } from "../api";
 import { checkAddress, connectionName, hostOf, isCancelled, KINDS, kindLabel } from "../lib/sites";
 import type { LmsConnection, LmsKind, LmsSchool } from "../lib/types";
 import { useCourses } from "../store";
@@ -55,6 +55,8 @@ export function ConnectDialog({
   const [iuCreds, setIuCreds] = useState<IuCredentialsStatus | null>(null);
   const [useSavedIu, setUseSavedIu] = useState(true);
   const [fillingIu, setFillingIu] = useState(false);
+  /** The sign-in window is in front of the person (until then it signs in out of sight). */
+  const [shown, setShown] = useState(false);
   const attempt = useRef(0);
   const loadConnections = useCourses((s) => s.loadConnections);
   const connections = useCourses((s) => s.connections.data);
@@ -101,10 +103,13 @@ export function ConnectDialog({
   async function signIn(k: LmsKind, addr: string, schoolName?: string, useSavedCredentials?: boolean) {
     const mine = ++attempt.current;
     setStep("waiting");
+    setShown(false);
     setError(null);
     setNote(null);
     try {
-      const c = await lmsConnect(k, addr, schoolName, useSavedCredentials);
+      const c = await lmsConnect(k, addr, schoolName, useSavedCredentials, () => {
+        if (mine === attempt.current) setShown(true);
+      });
       void loadConnections();
       if (mine !== attempt.current) return;
       toast.success(`Connected to ${connectionName(c)}`);
@@ -145,6 +150,7 @@ export function ConnectDialog({
 
   function cancelWaiting() {
     attempt.current++;
+    void lmsConnectCancel().catch(() => {});
     if (again) onOpenChange(false);
     else setStep("address");
   }
@@ -256,13 +262,22 @@ export function ConnectDialog({
           <>
             <DialogHeader className="items-center pr-5 pt-8 text-center">
               <Spinner size="lg" tone="muted" className="mb-3" />
-              <DialogTitle>Finish signing in</DialogTitle>
-              <DialogDescription className="max-w-xs">
-                Use the window that opened for {school?.name ?? (hostOf(target) || "your school")}. This closes by itself when you’re in.
-              </DialogDescription>
+              {shown ? (
+                <>
+                  <DialogTitle>Finish signing in</DialogTitle>
+                  <DialogDescription className="max-w-xs">
+                    Use the window that opened for {school?.name ?? (hostOf(target) || "your school")}. This closes by itself when you’re in.
+                  </DialogDescription>
+                </>
+              ) : (
+                <>
+                  <DialogTitle>Signing in to {school?.name ?? (hostOf(target) || "your school")}…</DialogTitle>
+                  <DialogDescription className="max-w-xs">If your school needs you, for Duo or a password, a window opens for it.</DialogDescription>
+                </>
+              )}
             </DialogHeader>
             <DialogFooter variant="bare" className="justify-center gap-2 sm:justify-center">
-              {showSavedIu ? (
+              {showSavedIu && shown ? (
                 <Button variant="secondary" size="sm" disabled={fillingIu} onClick={() => void triggerSavedIuFill()}>
                   {fillingIu ? <Spinner size="sm" /> : null}
                   Use saved IU login

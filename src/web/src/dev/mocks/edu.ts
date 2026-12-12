@@ -633,6 +633,7 @@ export default {
     c.signedIn = true;
     return { ...c, courses: [...c.courses] };
   },
+  lms_connect_cancel: () => null,
   lms_courses: async (args: Args) => {
     await sleep(400);
     const c = connections.find((x) => x.id === args.connection);
