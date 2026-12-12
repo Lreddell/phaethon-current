@@ -54,7 +54,7 @@ const NAMES: Record<Cli, string> = { claude: "Claude Code", codex: "Codex", gemi
 const MISSING: Record<Cli, string> = {
   claude: MISSING_CLI_MESSAGE,
   codex: "Codex was not found. Install Codex, then sign in to it in Settings › AI & Models.",
-  gemini: "Antigravity was not found. Install it in Settings › AI & Models, then sign in with your Google account.",
+  gemini: "The Antigravity CLI isn’t installed. The Antigravity app doesn’t include it: install it in Settings › AI & Models, then sign in with your Google account.",
 };
 const UNSUPPORTED_REASONING = "That assistant does not support this reasoning level.";
 

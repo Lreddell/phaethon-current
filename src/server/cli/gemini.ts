@@ -655,7 +655,7 @@ export async function askOnce(q: AskOnce): Promise<string> {
   try {
     gc = await spawnInGroup(cmd.file, ["acp", ...cmd.args, ...acpArgs(gemini, [])], { cwd, env: cmd.env, cli: "gemini" });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") throw "Antigravity was not found. Install it in Settings › AI & Models, then sign in with your Google account.";
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") throw "The Antigravity CLI isn’t installed. The Antigravity app doesn’t include it: install it in Settings › AI & Models, then sign in with your Google account.";
     throw `Could not start Antigravity: ${(e as Error).message}`;
   }
   const local = new AbortController();

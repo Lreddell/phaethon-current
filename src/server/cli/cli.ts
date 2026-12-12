@@ -30,7 +30,7 @@ export function cliOfBackend(backend: unknown): CliId | null {
 
 export const MISSING_CLI_MESSAGE = "Claude Code was not found. Install it, then connect it in Settings › AI & Models.";
 export const CODEX_MISSING_MESSAGE = "Codex was not found. Install Codex, then sign in to it in Settings › AI & Models.";
-export const GEMINI_MISSING_MESSAGE = "Antigravity was not found. Install it in Settings › AI & Models, then sign in with your Google account.";
+export const GEMINI_MISSING_MESSAGE = "The Antigravity CLI isn’t installed. The Antigravity app doesn’t include it: install it in Settings › AI & Models, then sign in with your Google account.";
 export const NOT_LOGGED_IN_MESSAGE = "Claude Code isn’t signed in. Sign in to this connection in Settings › AI & Models, then retry.";
 export const OWN_SETTINGS_MESSAGE =
   "This space has its own Antigravity settings folder (.agents, .agent or .gemini), whose rules, hooks or tools could let Antigravity change files or reach beyond the space. Move or delete that folder to use Antigravity here, turn on full access for this space, or choose another assistant in Settings.";

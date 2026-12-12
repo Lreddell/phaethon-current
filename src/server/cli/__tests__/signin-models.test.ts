@@ -185,7 +185,7 @@ describe("model catalogs", () => {
 
   it("say when a CLI isn't installed", async () => {
     await call("agent_instance_save", { instance: { id: "gemini-gone", cli: "gemini", name: "Gone", binary: path.join(env.home, "none", "gemini") } });
-    expect(await call("agent_instance_models", { id: "gemini-gone" })).toEqual({ models: [], note: "Antigravity isn’t installed." });
+    expect(await call("agent_instance_models", { id: "gemini-gone" })).toEqual({ models: [], note: "The Antigravity CLI isn’t installed." });
   });
 });
 

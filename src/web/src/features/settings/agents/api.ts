@@ -93,7 +93,7 @@ export const bindWorkspace = (id: string, token: string) => invoke<WorkspaceView
 export const clearWorkspace = (id: string) => invoke<WorkspaceView>("space_workspace_clear", { id });
 
 /** Each CLI's name, maker, install command, the site Phaethon's own install comes from (when it has one), and docs. */
-export const CLI_INFO: Readonly<Record<CliId, { name: string; company: string; install: string; installer?: string; docs: string }>> = {
+export const CLI_INFO: Readonly<Record<CliId, { name: string; company: string; install: string; installer?: string; docs: string; setupName?: string; setupBody?: string }>> = {
   claude: {
     name: "Claude Code",
     company: "Anthropic",
@@ -115,6 +115,9 @@ export const CLI_INFO: Readonly<Record<CliId, { name: string; company: string; i
     installer: "antigravity.google",
     install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     docs: "https://antigravity.google",
+    // The Antigravity app doesn't include the CLI that Phaethon (and T3 Code) drive.
+    setupName: "Antigravity CLI",
+    setupBody: "Phaethon uses the Antigravity CLI, which the Antigravity app doesn’t include. Phaethon installs it from antigravity.google, then opens Google sign-in in your browser.",
   },
 };
 export const CLI_IDS: readonly CliId[] = ["claude", "codex", "gemini"];

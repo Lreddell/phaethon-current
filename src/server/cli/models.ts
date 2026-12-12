@@ -53,7 +53,7 @@ const str = (v: unknown): string | undefined => (typeof v === "string" ? v : und
 
 export async function listModels(cli: CliId, dir: string | null): Promise<CliModels> {
   const bin = binary(cli, dir);
-  if (!bin) return { models: [], note: `${cliName(cli)} isn’t installed.` };
+  if (!bin) return { models: [], note: `${cli === "gemini" ? "The Antigravity CLI" : cliName(cli)} isn’t installed.` };
   if (cli === "codex") return codexModels(bin, dir);
   if (cli === "claude") return claudeModels(bin, dir);
   return geminiModels(bin, dir);
