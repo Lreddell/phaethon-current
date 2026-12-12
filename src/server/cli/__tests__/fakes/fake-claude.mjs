@@ -118,7 +118,8 @@ if (args[0] === "auth") {
         { name: "Bash", input: { command: "wc -l notes/week-6.md" }, result: "      42 notes/week-6.md" },
         { name: "mcp__canvas__list_announcements", input: { course: "MATH 301" }, result: "Test 1 is on Thursday." },
         { name: "mcp__canvas__list_announcements", input: { course: "CS 101" }, result: "No new announcements." },
-        { name: "mcp__lab__frobnicate_widget", input: { level: 3 }, result: "ok" },
+        // Held longer, so a test can see this one step without racing the next.
+        { name: "mcp__lab__frobnicate_widget", input: { level: 3 }, result: "ok", ms: 1500 },
         { name: "Read", input: { file_path: path.join(cwd, "notes", "missing.md") }, result: "No such file", error: true },
       ];
       const stepMs = Number(process.env.FAKE_STEP_MS ?? 40);
@@ -127,7 +128,7 @@ if (args[0] === "auth") {
         out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Let me look." } } });
         for (const [i, u] of uses.entries()) {
           out({ type: "assistant", message: { content: [{ type: "tool_use", id: `use-${i}`, name: u.name, input: u.input }] } });
-          await wait(stepMs);
+          await wait(u.ms ?? stepMs);
           out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `use-${i}`, content: u.result, ...(u.error ? { is_error: true } : {}) }] } });
           await wait(stepMs / 4);
         }
