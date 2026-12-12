@@ -9,6 +9,7 @@ import type { AppNotification, AppTarget, HostOp, TrayState } from "../shared/ho
 import { createTray } from "./tray.ts";
 import { startCore, type CoreProcess } from "./core-process.ts";
 import { loadSignInPage } from "./sign-in-load.ts";
+import { inspectSignInPage, keepSessionCookies } from "./sign-in-session.ts";
 import { updateCheck, updateDownload, updateInstall } from "./updater.ts";
 import { keepWindowState, loadWindowState } from "./window-state.ts";
 
@@ -472,7 +473,8 @@ async function handle(op: HostOp): Promise<unknown> {
         center: true,
         show: visible,
         parent: visible ? mainWindow : undefined,
-        webPreferences: { partition: op.partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
+        // A hidden window signing back in runs its redirects at full speed.
+        webPreferences: { partition: op.partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: visible },
       });
       lockPermissions(window.webContents.session, NO_PERMISSIONS);
       const id = window.id;
@@ -510,9 +512,12 @@ async function handle(op: HostOp): Promise<unknown> {
         // After the first page, never repeat a sign-in form submission or a Duo step.
         if (hasLoadedPage && isMainFrame && description !== "ERR_ABORTED") failed(description);
       });
+      const signInSession = contents.session;
       window.on("closed", () => {
         signInWindows.delete(id);
         core?.emit({ kind: "windowClosed", window: id });
+        // So the school's sign-in outlives this run of the app (see keepSessionCookies).
+        void keepSessionCookies(signInSession.cookies).catch(() => {});
       });
       void loadSignInPage(contents, op.url, () => hasLoadedPage).then((error) => {
         if (error !== null) failed(error);
@@ -613,6 +618,11 @@ async function handle(op: HostOp): Promise<unknown> {
       })(${JSON.stringify(op.username)}, ${JSON.stringify(op.password)}, ${JSON.stringify(op.submit !== false)})`;
       const result = await window.webContents.executeJavaScript(script).catch(() => ({ filled: false, submitted: false }));
       return result && typeof result === "object" && "filled" in result ? result : { filled: false, submitted: false };
+    }
+    case "windowInspect": {
+      const window = signInWindows.get(op.window);
+      if (!window) throw new Error("That sign-in window is closed.");
+      return inspectSignInPage(window.webContents);
     }
     case "windowShow": {
       const window = signInWindows.get(op.window);
