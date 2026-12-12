@@ -15,6 +15,7 @@ import { partitionFor, signIn } from "./login.ts";
 import { run as migrate } from "./migrate.ts";
 import { siteIcon } from "./icon.ts";
 import { check as probe } from "./probe.ts";
+import { subscribeRenewals, withSessionRenewal, yieldToPerson, type RenewalEvent } from "./renewal.ts";
 import {
   cancelImport,
   connections,
@@ -29,7 +30,8 @@ import {
   type GradesEvent,
   type ImportEvent,
 } from "./service.ts";
-import { isKind, Site, type Kind } from "./types.ts";
+import { siteAt } from "./site-at.ts";
+import { isKind, type Kind } from "./types.ts";
 
 /** The `lms_*` and `course_access_*` commands, as the Tauri app had them. */
 
@@ -62,7 +64,7 @@ commands({
 
   lms_connect: async (a: { kind: unknown; address: unknown; schoolName?: unknown; useSavedCredentials?: unknown }) => {
     const lmsKind = kindOf(a.kind);
-    const site = Site.create(lmsKind, str(a.address, "The address"));
+    const site = siteAt(lmsKind, str(a.address, "The address"));
     const schoolTag = isIuServiceHost(site.base.hostname) ? "iu" : "other";
     const started = performance.now();
     const given = typeof a.schoolName === "string" && a.schoolName.trim() ? a.schoolName : null;
@@ -75,6 +77,8 @@ commands({
           : a.useSavedCredentials === true
             ? { useSavedIuCredentials: true, forceSavedIuCredentials: true }
             : {};
+      // A hidden renewal mustn't hold the sign-in window against the person.
+      await yieldToPerson();
       const credential = await signIn(site, `Sign in to ${school}`, partitionFor(vaultName()), signInOpts);
       const conn = await finishSignIn(site, credential, given);
       if (isIuServiceHost(site.base.hostname) && !readSettings().school) {
@@ -128,7 +132,16 @@ commands({
 
   lms_site_icon: (a: { connection: unknown }) => siteIcon(str(a.connection, "The connection")),
 
-  lms_courses: (a: { connection: unknown }) => courses(str(a.connection, "The connection")),
+  // The person is waiting on these, so a sign-in that needs them is shown to them (see renewal.ts).
+  lms_courses: (a: { connection: unknown }) => {
+    const connection = str(a.connection, "The connection");
+    return withSessionRenewal(connection, () => courses(connection), { interactive: true });
+  },
+
+  lms_renewal_events: (a: { onEvent?: Channel<RenewalEvent> }) => {
+    if (a.onEvent) subscribeRenewals(a.onEvent);
+    return null;
+  },
 
   lms_import: async (a: { connection: unknown; courseIds: unknown; spaces: unknown; update?: unknown; onEvent?: Channel<ImportEvent> }) => {
     let importedCourses = 0;
@@ -157,7 +170,7 @@ commands({
     const target = matched?.kind ?? "canvas";
     const schoolTag = schoolOfAddress(matched?.address);
     try {
-      await importCourses(connection, ids, spaces, send, a.update === true);
+      await withSessionRenewal(connection, () => importCourses(connection, ids, spaces, send, a.update === true), { interactive: true });
     } finally {
       const durationMs = Math.min(86_400_000, Math.round(performance.now() - started));
       const outcome = sawCancel ? "cancelled" : sawError && importedCourses === 0 ? "failed" : "succeeded";
@@ -211,7 +224,7 @@ commands({
     const connId = str(a.connection, "The connection");
     const matched = connections().find((c) => c.id === connId);
     telemetry.capture("usage", "action_completed", { action: "grades_refreshed", target: matched?.kind ?? "canvas" });
-    await gradesRefresh(visible(a.space as string), connId, send);
+    await withSessionRenewal(connId, () => gradesRefresh(visible(a.space as string), connId, send), { interactive: true });
     return null;
   },
 

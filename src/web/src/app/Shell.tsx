@@ -2,6 +2,7 @@ import { animate } from "motion/react";
 import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { DotMatrix } from "@/components/art";
 import { toast } from "@/components/toast";
+import { useSignInAgainNotices } from "@/features/courses/lib/sign-in-again";
 import { ChatView } from "@/features/chat/ChatView";
 import { Channel, errorText, invoke } from "@/lib/core";
 import { cn } from "@/lib/utils";
@@ -132,6 +133,7 @@ function cycleLandmark(direction: 1 | -1): void {
 function useShortcuts() {
   useEscLeavesSettings();
   useAppEvents();
+  useSignInAgainNotices();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const m = matchShortcut(e);

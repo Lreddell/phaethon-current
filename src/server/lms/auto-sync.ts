@@ -1,15 +1,13 @@
 import { notifyLater } from "../background/background.ts";
 import { isIuServiceHost } from "../core/iu-credentials.ts";
-import { isSignInWindowBusy, partitionFor } from "../core/sign-in-window.ts";
-import { vaultName } from "../core/vault.ts";
 import { host } from "../host.ts";
 import { log } from "../log.ts";
-import { messageOf, Refusal } from "../rpc/registry.ts";
+import { Refusal } from "../rpc/registry.ts";
 import { readSettings, updateSettings } from "../settings/settings.ts";
 import { telemetry } from "../telemetry/client.ts";
-import { NEEDS_INTERACTION, signIn } from "./login.ts";
-import { cancelImport, connections, finishSignIn, importCourses, markSignedIn, SIGNED_OUT, type ImportEvent } from "./service.ts";
-import { Site } from "./types.ts";
+import { renewSession } from "./renewal.ts";
+import { cancelImport, connections, importCourses, markSignedIn, setSiteResolverForTests, SIGNED_OUT, type ImportEvent } from "./service.ts";
+import type { Site } from "./types.ts";
 
 /**
  * Automatic background syncing for imported Canvas courses, with silent
@@ -32,13 +30,9 @@ export const DEFAULT_LMS_SYNC_SETTINGS: Readonly<LmsSyncSettings> = Object.freez
 
 export const CANVAS_SYNC_JOB_ID = "canvas-sync";
 
-const SILENT_TIMEOUT_MS = 22_000;
-
-let siteResolver: (address: string) => Site = (address) => Site.create("canvas", address);
-
 /** Tests: allow an http local test server in place of an https Canvas site. */
 export function setAutoSyncSiteResolverForTests(fn: ((address: string) => Site) | null): void {
-  siteResolver = fn ?? ((address) => Site.create("canvas", address));
+  setSiteResolverForTests(fn ? (c) => fn(c.address) : null);
 }
 
 export function isSyncIntervalHours(value: unknown): value is SyncIntervalHours {
@@ -141,22 +135,13 @@ export async function runCanvasAutoSync(options: { signal?: AbortSignal; notify?
     let pass = await runImportPass(conn.id, courseIds, options.signal);
 
     if (pass.signedOut) {
-      if (host().available && !isSignInWindowBusy() && !options.signal?.aborted) {
-        let reauthed = false;
-        try {
-          const site = siteResolver(conn.address);
-          const credential = await signIn(
-            site,
-            `Refresh ${conn.schoolName || "Canvas"}`,
-            partitionFor(vaultName()),
-            { show: false, timeoutMs: SILENT_TIMEOUT_MS, useSavedIuCredentials: true },
-          );
-          await finishSignIn(site, credential, conn.schoolName ?? null);
-          reauthed = true;
-        } catch (e) {
-          const reason = messageOf(e);
-          if (isIuSite || reason === NEEDS_INTERACTION || /duo/i.test(reason)) needsDuoSignIn = true;
-          log.debug("[lms-auto-sync] silent re-auth did not complete", { connection: conn.id, reason });
+      if (host().available && !options.signal?.aborted) {
+        // The import already tried to sign back in; this says how that went (and tries once more if it didn't).
+        const outcome = await renewSession(conn.id, { signal: options.signal });
+        const reauthed = outcome === "renewed";
+        if (!reauthed) {
+          if (isIuSite || outcome === "needsInteraction") needsDuoSignIn = true;
+          log.debug("[lms-auto-sync] silent re-auth did not complete", { connection: conn.id, outcome });
           markSignedIn(conn.id, false);
         }
 

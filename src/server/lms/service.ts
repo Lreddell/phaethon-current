@@ -12,7 +12,9 @@ import { request } from "./http.ts";
 import { defaultOptions, importCourse, writeGrades, type Step } from "./import.ts";
 import { summarise, type Summary } from "./material.ts";
 import { dirIn } from "./names.ts";
+import { renewerFor } from "./renewal.ts";
 import { Session } from "./session.ts";
+import { siteAt } from "./site-at.ts";
 import {
   COURSES_DIR,
   courseDir,
@@ -187,7 +189,7 @@ export async function finishSignIn(site: Site, credential: Credential, schoolNam
 }
 
 function siteOf(c: Conn): Site {
-  return Site.create(c.kind, c.address);
+  return siteAt(c.kind, c.address);
 }
 
 /** Tests: lets a connection on a local http test server stand for a site. */
@@ -214,7 +216,23 @@ function parseCredential(s: string | null): Credential | null {
   }
 }
 
-/** The connection's session from the keychain; `signedOut` when there is none. */
+/** The connection's site. */
+export function siteOfConnection(id: string): Site {
+  const c = getConn(load(vaultRoot()), id);
+  if (!c) throw new Refusal("That course site isn’t connected.");
+  return siteFor(c);
+}
+
+/** The session kept for a connection, or null. Stays in the core. */
+export function storedCredential(id: string): Credential | null {
+  return parseCredential(keychainGet(lmsVaultAccount(id)));
+}
+
+/**
+ * The connection's session from the keychain; `signedOut` when there is none.
+ * When the site says it has ended, the session signs back in by itself if the
+ * school still knows the person (`renewal.ts`).
+ */
 export function session(id: string): Session {
   const root = vaultRoot();
   const c = getConn(load(root), id);
@@ -230,7 +248,7 @@ export function session(id: string): Session {
     markSignedIn(id, false);
     throw new Refusal(SIGNED_OUT);
   }
-  return new Session(site, credential);
+  return new Session(site, credential).withRenewal(renewerFor(id));
 }
 
 /** Keep the signed-in hint in lms.json in step with what was found. */
