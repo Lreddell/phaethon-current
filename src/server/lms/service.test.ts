@@ -220,7 +220,11 @@ describe("service (ported from service.rs)", () => {
     fs.mkdirSync(path.join(root, "spaces/s"), { recursive: true });
     setAccess("s", "canvas-x/1001", ["grades"]);
     const list = grades(visible("s"));
-    expect(list).toEqual([rec]);
+    // "grades" alone: the numbers and the trend, without attempts, comments or rubrics.
+    expect(rec.items[0].submission?.comments[0]).toMatchObject({ author: "Prof. Ada", text: "Nice proof.\n  Watch the base case." });
+    expect(list).toEqual([{ ...rec, items: rec.items.map(({ submission: _submission, ...i }) => i) }]);
+    expect(list[0].trend).toEqual([{ at: expect.any(Number), percent: 88.42, letter: "B+", points: 168 }]);
+    expect(JSON.stringify(list)).not.toContain("Prof. Ada");
     const v = JSON.parse(JSON.stringify(list[0]));
     for (const k of ["connection", "courseId", "course", "folder", "updated", "current", "final", "groups", "items"]) expect(v).toHaveProperty(k);
     expect(v.current).toEqual({ percent: 88.42, letter: "B+", points: 168 });
@@ -230,6 +234,12 @@ describe("service (ported from service.rs)", () => {
     await refreshGradesWith(canvasSession(s.base), "canvas-x", () => true, () => {});
     expect(fs.readFileSync(path.join(root, "courses/Discrete/README.md"), "utf8").split("**Grades**").length - 1).toBe(1);
     allowAll(["s"], ["canvas-x/1001"]);
+    // With "submissions" too, the details come along; a second read that changed nothing added no history.
+    const full = grades(visible("s"))[0];
+    expect(full.items[0].submission?.comments[0].author).toBe("Prof. Ada");
+    expect(full.trend?.length).toBe(1);
+    expect(fs.readFileSync(path.join(root, "courses/Discrete/grades-history.jsonl"), "utf8").trim().split("\n").length).toBe(1);
+    expect(fs.readFileSync(path.join(root, "courses/Discrete/feedback.md"), "utf8")).toContain("- **Prof. Ada**");
     const idx = promptIndex(visible("s").courses, loadGrades(root), 0)!;
     expect(idx).toContain("- Computer Science 101: courses/Discrete/ Current grade: 88.42% (B+) (grades.md).");
   });

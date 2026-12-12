@@ -1,0 +1,10 @@
+[
+  { "id": "home", "html_url": "/courses/1001", "position": 1, "visibility": "public", "label": "Home", "type": "internal" },
+  { "id": "assignments", "html_url": "/courses/1001/assignments", "position": 2, "visibility": "public", "label": "Assignments", "type": "internal" },
+  { "id": "modules", "html_url": "/courses/1001/modules", "position": 3, "visibility": "public", "label": "Modules", "type": "internal" },
+  { "id": "context_external_tool_77", "html_url": "/courses/1001/external_tools/77", "position": 4, "visibility": "public", "label": "Gradescope", "type": "external" },
+  { "id": "context_external_tool_78", "html_url": "/courses/1001/external_tools/78", "position": 5, "visibility": "public", "label": "Class Q&A", "type": "external" },
+  { "id": "context_external_tool_79", "html_url": "/courses/1001/external_tools/79", "position": 6, "visibility": "public", "label": "Lecture Capture", "type": "external" },
+  { "id": "context_external_tool_80", "html_url": "/courses/1001/external_tools/80", "position": 7, "visibility": "admins", "hidden": true, "label": "Instructor Analytics", "type": "external" },
+  { "id": "nav_menu_link_3", "html_url": "https://tutoring.example.edu", "position": 8, "visibility": "public", "label": "Tutoring", "type": "external" }
+]

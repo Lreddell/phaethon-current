@@ -93,7 +93,7 @@ function checkMoved(k: Fake): void {
   expect([...k.entries]).toEqual([[`vault/${CONN}`, SECRET]]);
   const vis = visible("school");
   expect(vis.courses.length).toBe(4);
-  expect(vis.courses.every((x) => ALL_PARTS.every((p) => x.parts.has(p)) && x.parts.size === 6)).toBe(true);
+  expect(vis.courses.every((x) => ALL_PARTS.every((p) => x.parts.has(p)) && x.parts.size === ALL_PARTS.length)).toBe(true);
   expect(visible("work").isEmpty()).toBe(true);
 }
 
