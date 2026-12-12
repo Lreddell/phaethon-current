@@ -306,30 +306,6 @@ export function segments(parts: Part[]): Segment[] {
   return out;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** "Read 3 files, searched twice" for a finished work group. */
-export function workSummary(tools: ToolRecord[]): string {
-  const count = (c: string) => tools.filter((t) => t.category === c).length;
-  const bits: string[] = [];
-  const read = count("read");
-  const list = count("list");
-  const search = count("search");
-  const write = count("write");
-  const command = count("command");
-  const other = count("other");
-  if (read) bits.push(`read ${plural(read, "file", "files")}`);
-  if (list) bits.push(`listed ${plural(list, "folder", "folders")}`);
-  if (search) bits.push(search === 1 ? "searched once" : search === 2 ? "searched twice" : `searched ${search} times`);
-  if (write) bits.push(`changed ${plural(write, "file", "files")}`);
-  if (command) bits.push(`ran ${plural(command, "command", "commands")}`);
-  if (other) bits.push(plural(other, "other step", "other steps"));
-  const failed = tools.filter((t) => t.status === "failed").length;
-  if (failed) bits.push(`${failed} failed`);
-  const s = bits.join(", ");
-  return s ? s[0].toUpperCase() + s.slice(1) : "Worked";
-}
-
 export const accessVerb: Record<AccessAnswer, string> = { once: "Allowed once", always: "Always allowed", deny: "Not allowed" };
 
 /** A record in words, as the live region says it. */

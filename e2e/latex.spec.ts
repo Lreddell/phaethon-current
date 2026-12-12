@@ -76,14 +76,17 @@ test("a LaTeX document in a reply compiles to a PDF, and shows again at once", a
   const canvas = reply.locator("canvas").first();
   await expect(canvas).toBeVisible({ timeout: 120_000 });
   await expect(reply.getByText(/Didn’t compile|No TeX on this computer|Can’t compile here/)).toHaveCount(0);
-  const inked = await canvas.evaluate((c: HTMLCanvasElement) => {
-    const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
-    let dark = 0;
-    for (let i = 0; i < d.length; i += 4) if (d[i]! < 128) dark++;
-    return { w: c.width, h: c.height, dark };
-  });
+  const ink = () =>
+    canvas.evaluate((c: HTMLCanvasElement) => {
+      const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+      let dark = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i]! < 128) dark++;
+      return { w: c.width, h: c.height, dark };
+    });
+  // The canvas is in place a moment before its page is painted on it.
+  await expect.poll(async () => (await ink()).dark).toBeGreaterThan(500);
+  const inked = await ink();
   expect(inked.w).toBeGreaterThan(200);
-  expect(inked.dark).toBeGreaterThan(500);
   const height = await reply.boundingBox().then((b) => Math.round(b!.height));
 
   // Away and back: the PDF is there at once, at its size, with nothing still drawing.

@@ -8,6 +8,8 @@ import { icons } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { usePrefs } from "@/features/settings/prefs";
 import { describeAgentError } from "../lib/agent-error";
+import { resetText, type UsageWarning, windowName } from "../lib/usage-warning";
+import type { SwitchAction } from "./UsageNotice";
 import { useNow } from "./WorkGroup";
 
 /** Failures that are about limits, not about the reply: they sit above the composer (ref fd96), not in the timeline. */
@@ -31,6 +33,8 @@ export function LimitCard({
   code,
   message,
   retryAfterSecs,
+  plan,
+  switchAction,
   onRetry,
   onSettings,
   onClose,
@@ -38,6 +42,10 @@ export function LimitCard({
   code: ErrorCode | "ipc";
   message: string;
   retryAfterSecs?: number;
+  /** The reply stopped at a coding agent's plan limit: who, and the window that ran out when its usage says. */
+  plan?: { assistant: string; warning: UsageWarning | null };
+  /** Another assistant that can answer now. */
+  switchAction?: SwitchAction;
   onRetry?: () => void;
   onSettings: () => void;
   onClose: () => void;
@@ -49,7 +57,15 @@ export function LimitCard({
   const remaining = retryAfterSecs ? Math.max(0, Math.ceil(retryAfterSecs - (now - since) / 1000)) : 0;
   const technical = usePrefs((s) => s.technicalDetails);
   const view = describeAgentError(code, remaining || undefined);
-  const title = code === "rateLimit" && retryAfterSecs && !remaining ? "Rate limited · you can retry now" : view.title;
+  const reset = plan?.warning ? resetText(plan.warning.resetsAt, Date.now()) : null;
+  const title = plan
+    ? plan.warning
+      ? `${plan.assistant} has reached its ${windowName(plan.warning.label)} limit`
+      : `${plan.assistant} has reached a usage limit`
+    : code === "rateLimit" && retryAfterSecs && !remaining
+      ? "Rate limited · you can retry now"
+      : view.title;
+  const sentence = plan ? (reset ? `It resets ${reset}.` : "Try again later.") : (SENTENCE[code as ErrorCode] ?? "Try again in a moment.");
   const retry = view.action?.kind === "retry";
   return (
     <motion.div
@@ -61,12 +77,14 @@ export function LimitCard({
       data-slot="limit-card"
     >
       <div className="flex items-center gap-2 text-base">
-        <Icon icon={code === "rateLimit" ? icons.time : icons.warning} className="size-4.5 text-foreground" />
+        <Icon icon={code === "rateLimit" ? icons.time : icons.warning} className="size-4.5 shrink-0 text-foreground" />
         <span className="min-w-0 truncate" aria-live="polite">
           <LiveFigures text={title} />
         </span>
       </div>
-      <p className="text-muted-foreground text-sm">{SENTENCE[code as ErrorCode] ?? "Try again in a moment."}</p>
+      <p className="text-muted-foreground text-sm" data-slot="limit-detail">
+        {sentence}
+      </p>
       {technical ? <ClampedText text={message} className="font-mono text-subtle-foreground text-xs" /> : null}
       <div className="mt-1.5 flex items-center justify-end gap-2">
         <Button size="xs" shape="rect" variant="outline" onClick={onClose}>
@@ -74,7 +92,7 @@ export function LimitCard({
         </Button>
         {retry ? (
           onRetry ? (
-            <Button size="xs" shape="rect" disabled={remaining > 0} onClick={onRetry}>
+            <Button size="xs" shape="rect" variant={switchAction ? "outline" : undefined} disabled={remaining > 0} onClick={onRetry}>
               <Icon icon={icons.retry} />
               Retry
             </Button>
@@ -82,6 +100,11 @@ export function LimitCard({
         ) : view.action ? (
           <Button size="xs" shape="rect" onClick={onSettings}>
             {view.action.label}
+          </Button>
+        ) : null}
+        {switchAction ? (
+          <Button size="xs" shape="rect" onClick={switchAction.run}>
+            {switchAction.label}
           </Button>
         ) : null}
       </div>

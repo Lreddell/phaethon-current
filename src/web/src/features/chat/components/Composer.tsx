@@ -21,9 +21,12 @@ import { admit, formatBytes, MAX_FILES, mediaTypeOf, toBase64 } from "../lib/att
 import type { Attachment } from "../lib/timeline";
 import { useChats, useSpaceChat } from "../store";
 import { mentionText, rankCommands, rankFiles, replaceTrigger, triggerAt } from "../lib/composer-menu";
+import { switchTarget, usageWarning, warningKey, warningLine } from "../lib/usage-warning";
+import { usePlanUsage } from "../usage";
 import { ATTACH_EVENT, FILL_EVENT, type FillDetail } from "./ChatActions";
 import { ComposerMenu, type MenuItem, useSpaceFiles } from "./ComposerMenu";
 import { EffortPicker, ModelPicker, OPEN_MODEL_PICKER } from "./ModelPicker";
+import { type SwitchAction, UsageAsk, UsageNotice } from "./UsageNotice";
 
 type Pending = { id: string; file: File; previewUrl?: string };
 export type EditTarget = { index: number; text: string; attachments: Attachment[] };
@@ -44,6 +47,10 @@ const TUTOR: { id: TutorMode; label: string; hint?: string }[] = [
   { id: "socratic", label: "Socratic", hint: "Leads with questions, never the answer" },
   { id: "cram", label: "Exam cram", hint: "Fast review of what’s on the exam" },
 ];
+
+/** Usage warnings the person hid, and those they chose to send past, until the window starts over (lib/usage-warning.ts › warningKey). */
+const hiddenWarnings = new Set<string>();
+const sentAnyway = new Set<string>();
 
 const tutorModesCache = new Map<string, TutorMode>();
 const tutorModeListeners = new Set<() => void>();
@@ -160,7 +167,24 @@ function PendingChip({ p, onRemove }: { p: Pending; onRemove: () => void }) {
   );
 }
 
-export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = false, dataControls }: { space: SpaceView; draftKey?: string; edit: EditTarget | null; onEditDone: () => void; hero?: boolean; dataControls?: ReactNode }) {
+export function Composer({
+  space,
+  draftKey = space.id,
+  edit,
+  onEditDone,
+  hero = false,
+  dataControls,
+  limitShown = false,
+}: {
+  space: SpaceView;
+  draftKey?: string;
+  edit: EditTarget | null;
+  onEditDone: () => void;
+  hero?: boolean;
+  dataControls?: ReactNode;
+  /** A limit card sits over the composer and already says the plan ran out. */
+  limitShown?: boolean;
+}) {
   const chat = useSpaceChat(space.id);
   const chats = useChats.getState;
   const status = useCoreStatus();
@@ -327,8 +351,34 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
   const busy = chat.running;
   const canSend = !busy && status === "open" && (text.trim().length > 0 || files.length > 0 || kept.length > 0);
 
+  // The plan of the coding agent that answers here: a quiet line from 80% of a window, and one question before sending from 95%.
+  const windows = usePlanUsage(pick?.backend, busy);
+  const warning = pick ? usageWarning(windows, Date.now()) : null;
+  const warnKey = warning && pick ? warningKey(pick.backend, warning) : null;
+  const warnText = warning ? warningLine(group?.name ?? "This assistant", warning, Date.now()) : "";
+  const [asking, setAsking] = useState(false);
+  const [, setHiddenTick] = useState(0);
+  useEffect(() => setAsking(false), [warnKey]);
+  const other = switchTarget(groups, group?.id);
+  const switchAction: SwitchAction = other
+    ? {
+        label: `Switch to ${other.name}`,
+        run: () => {
+          setPick(other.pick);
+          setAsking(false);
+          area.current?.focus();
+        },
+      }
+    : { label: "Add another AI", run: () => openSettings("models") };
+
   const send = async () => {
     if (!canSend) return;
+    if (warning?.level === "critical" && warnKey && !sentAnyway.has(warnKey) && !asking) {
+      setAsking(true);
+      return;
+    }
+    if (warnKey && asking) sentAnyway.add(warnKey);
+    setAsking(false);
     // Which conversation this goes to is decided now: reading the files takes a moment, and another conversation may be opened meanwhile.
     const thread = openThread;
     let uploads: Upload[];
@@ -372,6 +422,17 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
             Cancel
           </button>
         </div>
+      ) : null}
+      {asking && warning ? (
+        <UsageAsk
+          text={warnText}
+          action={switchAction}
+          onSend={() => void send()}
+          onCancel={() => {
+            setAsking(false);
+            area.current?.focus();
+          }}
+        />
       ) : null}
       <div
         className={cn("relative rounded-card border bg-card transition-[border-color,box-shadow] focus-within:border-border-strong", dragging && "border-primary/60 ring-2 ring-primary/15")}
@@ -527,6 +588,17 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
             Set up
           </button>
         </p>
+      ) : null}
+      {warning && warnKey && !asking && !problem && !limitShown && group?.ready !== false && !hiddenWarnings.has(warnKey) ? (
+        <UsageNotice
+          level={warning.level}
+          text={warnText}
+          action={switchAction}
+          onHide={() => {
+            hiddenWarnings.add(warnKey);
+            setHiddenTick((n) => n + 1);
+          }}
+        />
       ) : null}
       {chat.pickError ? <FieldError className="px-1">{chat.pickError}</FieldError> : null}
     </div>

@@ -5,7 +5,11 @@
 // unknown to it, as the real CLI says. What the message contains picks other
 // behaviour: "slow" streams "Partial" and hangs; "stubborn" also starts a
 // descendant that ignores SIGTERM and holds stderr; "notloggedin" fails as a
-// signed-out CLI does; "tool" reads a file first.
+// signed-out CLI does; "tool" reads a file first; "manytools" works through a
+// burst of files, searches, a command and a tool it has no name for, a step
+// every $FAKE_STEP_MS (default 40); "planlimit" stops at the plan's limit.
+// $FAKE_USAGE (JSON) replaces the usage windows the control protocol reports;
+// each time they are asked for is a line in $FAKE_DIR/usage.log.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -57,7 +61,9 @@ if (args[0] === "auth") {
           },
         });
       } else if (req.request.subtype === "get_usage") {
-        out({ type: "control_response", response: { subtype: "success", request_id: req.request_id, response: { rate_limits: { five_hour: { utilization: 12.5, resets_at: "2026-11-10T20:00:00Z" }, seven_day: { utilization: 140 } } } } });
+        const limits = process.env.FAKE_USAGE ? JSON.parse(process.env.FAKE_USAGE) : { five_hour: { utilization: 12.5, resets_at: "2026-11-10T20:00:00Z" }, seven_day: { utilization: 140 } };
+        fs.appendFileSync(path.join(dir, "usage.log"), "asked\n");
+        out({ type: "control_response", response: { subtype: "success", request_id: req.request_id, response: { rate_limits: limits } } });
       }
     }
   });
@@ -96,6 +102,39 @@ if (args[0] === "auth") {
     if (stdin.includes("notloggedin")) {
       out({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" });
       process.exitCode = 1;
+      return;
+    }
+    if (stdin.includes("planlimit")) {
+      out({ type: "result", subtype: "success", is_error: true, result: "You've hit your usage limit · resets 3pm" });
+      process.exitCode = 1;
+      return;
+    }
+    if (stdin.includes("manytools")) {
+      const cwd = process.cwd();
+      const uses = [
+        ...["week-1.md", "week-2.md", "week-3.md", "week-4.md", "week-5.md", "week-6.md"].map((f) => ({ name: "Read", input: { file_path: path.join(cwd, "notes", f) }, result: `# ${f}` })),
+        { name: "Grep", input: { pattern: "induction" }, result: "notes/week-6.md:3: strong induction" },
+        { name: "Grep", input: { pattern: "base case" }, result: "notes/week-2.md:9: base case" },
+        { name: "Bash", input: { command: "wc -l notes/week-6.md" }, result: "      42 notes/week-6.md" },
+        { name: "mcp__canvas__list_announcements", input: { course: "MATH 301" }, result: "Test 1 is on Thursday." },
+        { name: "mcp__canvas__list_announcements", input: { course: "CS 101" }, result: "No new announcements." },
+        { name: "mcp__lab__frobnicate_widget", input: { level: 3 }, result: "ok" },
+        { name: "Read", input: { file_path: path.join(cwd, "notes", "missing.md") }, result: "No such file", error: true },
+      ];
+      const stepMs = Number(process.env.FAKE_STEP_MS ?? 40);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      (async () => {
+        out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Let me look." } } });
+        for (const [i, u] of uses.entries()) {
+          out({ type: "assistant", message: { content: [{ type: "tool_use", id: `use-${i}`, name: u.name, input: u.input }] } });
+          await wait(stepMs);
+          out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `use-${i}`, content: u.result, ...(u.error ? { is_error: true } : {}) }] } });
+          await wait(stepMs / 4);
+        }
+        out({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } });
+        out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: `Reply ${n}.` } } });
+        out({ type: "result", subtype: "success", is_error: false, result: `Reply ${n}.`, session_id: sid });
+      })();
       return;
     }
     if (stdin.includes("tool")) {

@@ -16,7 +16,7 @@ import { useChatCourseUpdate } from "@/features/courses/components/ChatCourseUpd
 import { useDelayed } from "@/hooks/use-delayed";
 import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
-import { useCatalog } from "./catalog";
+import { groupIdOf, useCatalog } from "./catalog";
 import { Composer, type EditTarget } from "./components/Composer";
 import { HistoryRail, type RailItem } from "./components/HistoryRail";
 import { AssistantMessage, UserMessage } from "./components/Messages";
@@ -25,6 +25,8 @@ import { Welcome } from "./components/Welcome";
 import { isLimit, LimitCard } from "./components/LimitCard";
 import { firstMounted, type Mounted, mountedAll, widen } from "./lib/scroll";
 import { replyText, type UserMessage as UserMessageData } from "./lib/timeline";
+import { cliOfBackend, switchTarget, usageWarning } from "./lib/usage-warning";
+import { useUsage } from "./usage";
 import { heldPlace, useTimelineScroll } from "./timeline-scroll";
 import { useChats, useConv } from "./store";
 
@@ -159,6 +161,23 @@ export function ChatView({ space }: { space: SpaceView }) {
     return out;
   }, [chat.messages]);
 
+  // A reply that stopped at a coding agent's limit: its plan's windows say which one and when it resets.
+  const pick = chat.pick?.pick;
+  const groups = useCatalog((s) => s.groups);
+  const limitCli = limit?.error?.code === "rateLimit" ? cliOfBackend(pick?.backend) : null;
+  const limitKey = limitCli ? limit!.key : null;
+  useEffect(() => {
+    if (limitCli) void useUsage.getState().refresh(limitCli, 0);
+  }, [limitCli, limitKey]);
+  const limitUsage = useUsage((s) => (limitCli ? s.byCli[limitCli]?.usage : undefined));
+  const group = pick ? groups.find((g) => g.id === groupIdOf(pick)) : undefined;
+  const other = limit ? switchTarget(groups, group?.id) : null;
+  // The window that ran out, once its usage is read. A full window or the agent's own words make it the plan's limit
+  // rather than a moment's rate limit.
+  const fullWindow = limitCli && limitUsage?.available ? usageWarning(limitUsage.windows, Date.now()) : null;
+  const ranOut = fullWindow?.level === "critical" ? fullWindow : null;
+  const planLimit = !!limitCli && (!!ranOut || /usage limit|hit your limit|limit reached|out of credits/i.test(limit?.error?.message ?? ""));
+
   const retry = useStable(() => {
     const u = [...chat.messages].reverse().find((m) => m.role === "user");
     if (!u || u.role !== "user") return;
@@ -237,6 +256,19 @@ export function ChatView({ space }: { space: SpaceView }) {
                 code={limit.error.code}
                 message={limit.error.message}
                 retryAfterSecs={limit.error.retryAfterSecs}
+                plan={planLimit ? { assistant: group?.name ?? "This assistant", warning: ranOut } : undefined}
+                switchAction={
+                  other && limit.error.code === "rateLimit"
+                    ? {
+                        label: `Retry with ${other.name}`,
+                        run: () =>
+                          void useChats
+                            .getState()
+                            .setPick(space.id, other.pick, thread)
+                            .then(retry, (e) => toast.error("Couldn’t change the model", errorText(e))),
+                      }
+                    : undefined
+                }
                 onRetry={retry}
                 onSettings={() => openSettings("providers")}
                 onClose={() => setClosedLimit(limit.key)}
@@ -246,7 +278,7 @@ export function ChatView({ space }: { space: SpaceView }) {
         </AnimatePresence>
         {/* Above the limit card, whose bottom edge tucks under the composer (ref fd96). */}
         <div className="relative z-10">
-          <Composer key={composer.current.key} draftKey={key} space={space} edit={edit} onEditDone={() => setEdit(null)} hero={empty} dataControls={canvas?.control} />
+          <Composer key={composer.current.key} draftKey={key} space={space} edit={edit} onEditDone={() => setEdit(null)} hero={empty} dataControls={canvas?.control} limitShown={planLimit} />
         </div>
       </div>
       {empty ? <Welcome space={space} draftKey={key} /> : null}

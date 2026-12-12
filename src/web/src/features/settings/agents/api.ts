@@ -71,7 +71,8 @@ export type InstallOutcome = { status: "installed" | "failed" | "cancelled" | "b
 export const installCli = (cli: CliId) => invoke<InstallOutcome>("agent_cli_install", { cli });
 export const cancelCliInstall = (cli: CliId) => invoke<boolean>("agent_cli_install_cancel", { cli });
 export const signOutInstance = (id: string) => invoke<void>("agent_instance_sign_out", { id });
-export const instanceUsage = (id: string) => invoke<Usage>("agent_instance_usage", { id });
+/** The core reuses a reading for five minutes; `fresh` asks the CLI again (Refresh usage). */
+export const instanceUsage = (id: string, fresh = false) => invoke<Usage>("agent_instance_usage", fresh ? { id, maxAgeSecs: 0 } : { id });
 export const instanceModels = (id: string) => invoke<CliModels>("agent_instance_models", { id });
 
 export const getSpaceModel = (space: string) => invoke<string | null>("space_model_get", { space });
