@@ -245,7 +245,7 @@ describe("open and reveal", () => {
     fs.writeFileSync(shot, "png");
     const script = path.join(desktop, "run.command");
     fs.writeFileSync(script, "#!/bin/sh\n");
-    const realShot = fs.realpathSync(shot);
+    const realShot = fs.realpathSync.native(shot);
     expect(() => target("school", school, shot)).toThrow("only files inside this space");
     setFullAccess("school", true);
     try {
