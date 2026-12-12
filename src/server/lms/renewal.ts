@@ -173,6 +173,15 @@ export function renewerFor(id: string): Renewer {
   };
 }
 
+/** Whether connection `id` is being signed back in right now. */
+export function isRenewing(id: string): boolean {
+  try {
+    return flights.has(`${vaultRoot()}\0${id}`);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Sign connection `id` back in. Callers at the same time share one renewal.
  * Never throws; never opens a window for a site that was signed out on purpose.

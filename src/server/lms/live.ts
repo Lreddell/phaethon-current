@@ -7,6 +7,7 @@ import { can, courseKey, load as loadAccess, seesDue, visible, type Seen } from 
 import { toMarkdown } from "./html.ts";
 import { write } from "./names.ts";
 import { markSignedIn, session as sessionFor } from "./service.ts";
+import { isRenewing, renewSession } from "./renewal.ts";
 import type { Session } from "./session.ts";
 import { courseDir, displayTime, load as loadStore, parseTime, upcoming } from "./store.ts";
 import { asArray, asNumber, asObject, asString, isLmsError, kindName, LmsError, oneLine, rustTrim, type Kind } from "./types.ts";
@@ -489,6 +490,8 @@ async function refreshConnection(root: string, connection: string, ann: CourseRe
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
+    // A silent sign-in takes longer than a live check waits: keep it going in the background (joined before this check lets go of it).
+    if (isRenewing(connection)) void renewSession(connection);
     stop.abort();
   }, o.timeoutMs ?? LIVE_TIMEOUT_MS);
   const cancel = () => stop.abort();
@@ -501,6 +504,8 @@ async function refreshConnection(root: string, connection: string, ann: CourseRe
     if (o.signal?.aborted) throw e;
     const why: Failure = timedOut ? { kind: "timeout", text: "the course site took too long to answer" } : failureOf(e);
     if (why.kind === "signedOut") markSignedIn(connection, false);
+    // Signed out with no sign-in under way: start one in the background, so the next check is live.
+    if (why.kind === "signedOut" && !isRenewing(connection)) void renewSession(connection);
     if (lasting(why)) failures.set(connKey(root, connection), { at: o.now, why });
     return why;
   };

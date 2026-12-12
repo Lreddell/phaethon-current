@@ -9,7 +9,7 @@ import path from "node:path";
 import "./commands.ts";
 import { setForbiddenRetryDelaysForTests } from "./adapters/canvas.ts";
 import { DUO_GRACE_MS, setLoginTimingForTests, signIn } from "./login.ts";
-import { MAX_RENEWALS_IN_WINDOW, renewSession, setRenewalTimingForTests, withSessionRenewal, yieldToPerson, type RenewalEvent } from "./renewal.ts";
+import { isRenewing, MAX_RENEWALS_IN_WINDOW, renewSession, setRenewalTimingForTests, withSessionRenewal, yieldToPerson, type RenewalEvent } from "./renewal.ts";
 import { connections, courses, disconnect, finishSignIn, importCourses, session, setSiteResolverForTests, SIGNED_OUT, storedCredential, type ImportEvent } from "./service.ts";
 import { allowLoopbackForTests } from "./session.ts";
 import { FakeBrowser } from "./testing/fake-browser.ts";
@@ -69,6 +69,19 @@ afterAll(() => {
 });
 
 describe("signing back in to a course site without the person", () => {
+  it("says a sign-in is under way, so a caller that has to stop waiting can join it and let it finish", async () => {
+    sso.expireCanvas();
+    const stop = new AbortController();
+    const first = renewSession(id, { signal: stop.signal });
+    expect(isRenewing(id)).toBe(true);
+    // What a live check does at its timeout: join first, then let go of its own wait.
+    const background = renewSession(id);
+    stop.abort();
+    expect(await first).toBe("cancelled");
+    expect(await background).toBe("renewed");
+    expect(isRenewing(id)).toBe(false);
+  });
+
   it("renews an ended session in a hidden window while the school still knows them, and sends the request again", async () => {
     const before = storedCredential(id)!;
     sso.expireCanvas();
