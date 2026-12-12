@@ -140,7 +140,7 @@ describe("model", () => {
     expect(() => parseOtherOutput("codex", '{"type":"turn.failed","error":{"message":"nope"}}')).toThrow("Codex said: nope");
     expect(() => parseOtherOutput("codex", "")).toThrow("Codex didn’t answer.");
     expect(parseOtherOutput("gemini", 'noise\n{"response":"hi","stats":{}}')).toBe("hi");
-    expect(() => parseOtherOutput("gemini", '{"error":{"message":"bad"}}')).toThrow("Gemini CLI said: bad");
+    expect(() => parseOtherOutput("gemini", '{"error":{"message":"bad"}}')).toThrow("Antigravity said: bad");
     expect(stderrSummary("boom\n\n")).toBe("boom");
     expect(stderrSummary("x\nTypeError: y\n    at z (f.js:1)\n")).toBe("TypeError: y");
   });
@@ -236,8 +236,8 @@ printf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"
     const m = new CliModel({ bin, cwd: root, configDir: null, model: "claude-opus-5-5", reasoning: "ultra" });
     await expect(m.complete("s", "u")).rejects.toContain("does not support");
     expect(fs.existsSync(path.join(root, "called"))).toBe(false);
-    const other = new OtherCliModel("gemini", { bin, cwd: root, configDir: null, model: "pro", reasoning: "high" });
-    expect(() => other.invocation("s", "u")).toThrow("does not support");
+    const other = new OtherCliModel("gemini", { bin, cwd: root, configDir: null, model: "gemini-4-neon", reasoning: "ultra" });
+    await expect(other.complete("s", "u")).rejects.toContain("does not support");
     expect(fs.existsSync(path.join(root, "called"))).toBe(false);
   });
 

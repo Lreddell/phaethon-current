@@ -6,7 +6,7 @@ import { call, tempHome } from "../../../../tests/harness.ts";
 import { ensureVault, vaultStateDir } from "../../core/vault.ts";
 import { readSettings, updateSettings } from "../../settings/settings.ts";
 import "../commands.ts";
-import { account, cliCommand, configDirFor, geminiLoggedIn, home, launch, list, parseUsage, remove, requireHome, save, select, selected, sessionTag, usage, validate, type Instance } from "../instances.ts";
+import { account, cliCommand, configDirFor, home, launch, list, parseAntigravityStatus, parseAntigravityUsage, parseUsage, remove, requireHome, save, select, selected, sessionTag, usage, validate, type Instance } from "../instances.ts";
 import { statusOf } from "../commands.ts";
 import { wallBreakingArg } from "../walls.ts";
 import { errors, FakeLog, fakeBin, request, send, THREAD } from "./helpers.ts";
@@ -32,7 +32,7 @@ describe("instances", () => {
     fs.mkdirSync(path.join(env.home, ".gemini"));
     const entries = list();
     for (const id of ["codex", "gemini", "codex-system", "gemini-system"]) expect(entries.filter((e) => e.id === id)).toHaveLength(1);
-    expect(entries.find((e) => e.id === "gemini-system")?.name).toBe("Gemini CLI · System");
+    expect(entries.find((e) => e.id === "gemini-system")?.name).toBe("Antigravity · System");
     expect(selected("codex").id).toBe("codex");
     expect(fs.existsSync(settingsFile())).toBe(false);
     expect(fs.existsSync(path.join(env.home, ".codex", "phaethon-instance.json"))).toBe(false);
@@ -125,40 +125,29 @@ describe("instances", () => {
     expect(statusOf(env.home).installed).toBe(false);
   });
 
-  it("detects Gemini CLI sign-in from credential file presence or built-in env keys only", () => {
-    const dir = path.join(env.home, "gemini-auth-check");
-    fs.mkdirSync(path.join(dir, ".gemini"), { recursive: true });
-    const prevGemini = process.env.GEMINI_API_KEY;
-    const prevGoogle = process.env.GOOGLE_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-    delete process.env.GOOGLE_API_KEY;
+  it("reads Antigravity's sign-in from `agy login --status` and its limits from `agy usage`, never a credential file", async () => {
+    expect(parseAntigravityStatus("Signed in as student@example.edu (Google OAuth).\n")).toBe("student@example.edu");
+    expect(parseAntigravityStatus("Signed in as student@example.edu.\n")).toBe("student@example.edu");
+    expect(parseAntigravityStatus("Error: not signed in; run 'antigravity login' to sign in")).toBeNull();
+    expect(parseAntigravityUsage("Gemini Models\tWeekly Limit Remaining\t43%\t2026-12-13T02:42:58Z\nGemini Models\tFive Hour Limit Remaining\t91%\t2026-12-12T06:24:43Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nnoise\n")).toEqual([
+      { label: "Gemini Models · 7 days", usedPercent: 57, resetsAt: "2026-12-13T02:42:58Z" },
+      { label: "Gemini Models · 5 hours", usedPercent: 9, resetsAt: "2026-12-12T06:24:43Z" },
+      { label: "Claude and GPT models · 7 days", usedPercent: 0, resetsAt: null },
+    ]);
+    const log = new FakeLog(path.join(env.home, "fake-agy-status"));
+    fs.mkdirSync(log.dir, { recursive: true });
+    process.env.FAKE_DIR = log.dir;
+    process.env.PHAETHON_GEMINI_BIN = fakeBin(path.join(env.home, "bin"), "gemini");
     try {
-      expect(geminiLoggedIn(dir, true)).toBe(false);
-      expect(geminiLoggedIn(dir, false)).toBe(false);
-
-      process.env.GEMINI_API_KEY = "AIza-test";
-      expect(geminiLoggedIn(dir, true)).toBe(true);
-      expect(geminiLoggedIn(dir, false)).toBe(false);
-      delete process.env.GEMINI_API_KEY;
-
-      process.env.GOOGLE_API_KEY = "AIza-test-google";
-      expect(geminiLoggedIn(dir, true)).toBe(true);
-      expect(geminiLoggedIn(dir, false)).toBe(false);
-      delete process.env.GOOGLE_API_KEY;
-
-      fs.writeFileSync(path.join(dir, ".gemini", "oauth_creds.json"), "{}");
-      expect(geminiLoggedIn(dir, true)).toBe(true);
-      expect(geminiLoggedIn(dir, false)).toBe(true);
-      fs.rmSync(path.join(dir, ".gemini", "oauth_creds.json"));
-
-      fs.writeFileSync(path.join(dir, ".gemini", "google_accounts.json"), "{}");
-      expect(geminiLoggedIn(dir, false)).toBe(true);
+      const dir = path.join(root(), "default-gemini");
+      expect(await account("gemini", dir)).toEqual({ loggedIn: true, email: "student@example.edu", plan: null });
+      expect(log.args(1)).toEqual(["login", "--status"]);
+      fs.writeFileSync(path.join(log.dir, "signed-out"), "");
+      expect(await account("gemini", dir)).toEqual({ loggedIn: false, email: null, plan: null });
+      fs.rmSync(path.join(log.dir, "signed-out"));
+      expect((await usage("gemini", dir)).windows.map((w) => w.label)).toEqual(["Gemini Models · 7 days", "Gemini Models · 5 hours", "Claude and GPT models · 7 days"]);
     } finally {
-      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
-      else process.env.GEMINI_API_KEY = prevGemini;
-      if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
-      else process.env.GOOGLE_API_KEY = prevGoogle;
-      fs.rmSync(dir, { recursive: true, force: true });
+      delete process.env.PHAETHON_GEMINI_BIN;
     }
   });
 });
@@ -216,7 +205,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     expect((await usage("claude", dir)).reason).toBe("Assistant executable not found.");
     fs.renameSync(`${bin}.unavailable`, bin);
     expect(await call("agent_instance_usage", { id: "claude-work" })).toMatchObject({ available: true });
-    expect(await usage("gemini", null)).toEqual({ available: false, windows: [], reason: "Gemini CLI does not expose account limits." });
+    process.env.PHAETHON_GEMINI_BIN = path.join(env.home, "no-agy");
+    try {
+      expect(await usage("gemini", null)).toEqual({ available: false, windows: [], reason: "Assistant executable not found." });
+    } finally {
+      delete process.env.PHAETHON_GEMINI_BIN;
+    }
   });
 
   it("can't switch off the read-only walls with its own arguments; full access lets them through", async () => {
@@ -229,6 +223,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     expect(wallBreakingArg("codex", ["-c", 'sandbox_mode="danger-full-access"'])).toBe('-c sandbox_mode="danger-full-access"');
     expect(wallBreakingArg("codex", ["--config=default_permissions=x"])).toBe("--config default_permissions=x");
     expect(wallBreakingArg("codex", ["--enable", "hooks"])).toBe("--enable");
+    expect(wallBreakingArg("gemini", ["--sandbox", "--log-file", "/tmp/agy.log"])).toBeNull();
+    expect(wallBreakingArg("gemini", ["--dangerously-skip-permissions"])).toBe("--dangerously-skip-permissions");
+    expect(wallBreakingArg("gemini", ["--gemini-dir=/"])).toBe("--gemini-dir=/");
     expect(wallBreakingArg("gemini", ["--yolo"])).toBe("--yolo");
     expect(wallBreakingArg("gemini", ["stray"])).toBe("stray");
 

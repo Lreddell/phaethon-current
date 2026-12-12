@@ -177,6 +177,16 @@ export function modelSemantics(input: {
     };
   }
 
+  // Antigravity's orchestrators run a team of agents, not one model.
+  if (/\borchestrator\b/.test(hay)) {
+    return {
+      title,
+      badge: null,
+      summary: "Splits big multi-step tasks across several agents",
+      keywords: "agents orchestrator team multi-step projects",
+    };
+  }
+
   // Gemini family
   if (/\bgemini\b/.test(hay) && /flash-lite|lite/.test(hay)) {
     return {

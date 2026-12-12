@@ -371,6 +371,7 @@ function BrandRow({
             </TabsList>
           </Tabs>
           <p className="text-muted-foreground text-xs leading-relaxed">{mode === "subscription" ? copy.subscriptionBody : copy.apiBody}</p>
+          {mode === "subscription" && "subscriptionWarning" in copy ? <p className="text-warning-foreground text-xs leading-relaxed">{copy.subscriptionWarning}</p> : null}
         </div>
         {mode === "subscription" ? (
           !cliInstalled ? (

@@ -59,7 +59,7 @@ export function sightFor(space: string, thread?: string | null): Sight {
     case "codex-cli":
       return { sees: "yes", model: "Codex", shown: true };
     case "gemini-cli":
-      return { sees: "yes", model: "Gemini CLI", shown: false };
+      return { sees: "yes", model: "Antigravity", shown: false };
     default:
       break;
   }

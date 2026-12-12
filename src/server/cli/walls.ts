@@ -36,13 +36,10 @@ const CODEX: Flags = {
 /** Codex `-c key=value` overrides that choose a model or provider; none of them loosens the sandbox. */
 const CODEX_CONFIG_KEYS = [/^model_provider$/, /^model_providers\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_]+)*$/, /^model_reasoning_summary$/, /^model_verbosity$/, /^service_tier$/, /^model_context_window$/, /^model_auto_compact_token_limit$/];
 
+/** Antigravity options (valid for `acp` and its other commands) that neither loosen its permissions nor load other settings. */
 const GEMINI: Flags = {
-  "--debug": "flag",
-  "-d": "flag",
-  "--proxy": "value",
   "--sandbox": "flag",
-  "-s": "flag",
-  "--screen-reader": "flag",
+  "--log-file": "value",
 };
 
 const ALLOWED: Record<CliId, Flags> = { claude: CLAUDE, codex: CODEX, gemini: GEMINI };

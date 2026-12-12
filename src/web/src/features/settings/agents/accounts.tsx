@@ -31,7 +31,7 @@ import { instanceStatus } from "./logic";
 
 /**
  * A coding agent's accounts, as Settings › AI & Models shows them under a
- * plan (Claude Code, Codex, Gemini CLI): each account with its sign-in state
+ * plan (Claude Code, Codex, Antigravity): each account with its sign-in state
  * and usage limits, and adding, choosing or removing one. Signing in runs the
  * CLI's own login; Phaethon never sees the credentials.
  */

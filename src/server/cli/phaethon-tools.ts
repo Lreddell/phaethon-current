@@ -9,7 +9,7 @@ import { LIFE_TOOL_NAMES, lifeDetail, lifeLabel, lifeTarget, lifeTools, runLifeT
  * Shortcuts and schedules, the same ones Phaethon's own agent has and run by
  * the same code, scoped to the turn's space and conversation. Codex gets them
  * as dynamic tools (its app-server calls back to run one); Claude Code and
- * Gemini CLI through a local MCP endpoint that only answers for one turn
+ * Antigravity through a local MCP endpoint that only answers for one turn
  * (mcp-http.ts). What a tool does that the person should see (a memory saved,
  * a person added, an email card) comes back as records for the conversation.
  */

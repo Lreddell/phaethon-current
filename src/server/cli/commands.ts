@@ -68,7 +68,7 @@ commands({
   agent_clis_status: () => clisInfo(),
 
   agent_cli_sign_in: async ({ cli }: { cli: unknown }) => {
-    if (cli !== "codex" && cli !== "gemini") throw new Refusal("Phaethon signs in only to Codex and Gemini CLI.");
+    if (cli !== "codex" && cli !== "gemini") throw new Refusal("Phaethon signs in only to Codex and Antigravity.");
     const home = instances.configDirFor(cli);
     if (!home) throw new Refusal(`Phaethon couldn’t find a folder for ${cliName(cli)}’s own setup.`);
     const started = performance.now();

@@ -1,8 +1,6 @@
 // Adapted from T3 Code (https://github.com/pingdotgg/t3code), MIT License, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
 // (Claude's initialize-only capability probe, Codex's model/list paging, and the fallback projected from T3's model manifest.)
-import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { cliName, isValidCliModel, validReasoning, type CliId } from "./cli.ts";
 import { CLIENT_INFO } from "./codex.ts";
 import { binary, cliCommand, collect, probeLines } from "./instances.ts";
@@ -58,7 +56,7 @@ export async function listModels(cli: CliId, dir: string | null): Promise<CliMod
   if (!bin) return { models: [], note: `${cliName(cli)} isn’t installed.` };
   if (cli === "codex") return codexModels(bin, dir);
   if (cli === "claude") return claudeModels(bin, dir);
-  return geminiModels(bin);
+  return geminiModels(bin, dir);
 }
 
 // ---- Claude Code ----
@@ -276,58 +274,59 @@ async function codexModels(bin: string, dir: string | null): Promise<CliModels> 
   return listed?.length ? { models: listed } : { models: [], note: RETRY_NOTE };
 }
 
-// ---- Gemini CLI ----
+// ---- Antigravity (the "gemini" assistant) ----
 
-/** "flash-lite" → "Flash-Lite". */
-function capitalized(id: string): string {
-  return id
-    .split("-")
-    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
-    .join("-");
+const LEVEL_WORDS: Record<string, string> = { none: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", extra: "xhigh", max: "max" };
+
+/**
+ * `agy models`: one `id\tName` line per model and thinking level
+ * ("gemini-4-neon-high\tGemini 4 Neon (High)"). Grouped into models, each with
+ * the levels it lists, in Antigravity's order; the first listed level is the
+ * model's default, and the first model is Antigravity's default. A line without
+ * a level ("gemini-pro-orchestrator\tOrchestrator (Carbon)") is a model of its own.
+ */
+export function parseAntigravityModels(said: string): CliModels | null {
+  const models: CliModel[] = [];
+  const efforts = new Map<string, string[]>();
+  let any = false;
+  for (const raw of said.split(/\r?\n/).slice(0, 2000)) {
+    const [idCell, nameCell] = raw.split("\t");
+    const id = idCell?.trim() ?? "";
+    const name = nameCell?.trim() ?? "";
+    if (!id || !name || !isValidCliModel(id)) continue;
+    any = true;
+    const level = /^(.*\S)\s+\(([A-Za-z]+)\)$/.exec(name);
+    const word = level ? LEVEL_WORDS[level[2].toLowerCase()] : undefined;
+    const suffix = word ? [`-${level![2].toLowerCase()}`, `-${word}`].find((sfx) => id.endsWith(sfx)) : undefined;
+    const family = suffix ? id.slice(0, -suffix.length) : id;
+    if (!isValidCliModel(family)) continue;
+    let entry = models.find((m) => m.id === family);
+    if (!entry) {
+      entry = { id: family, name: suffix ? level![1] : name };
+      models.push(entry);
+    }
+    if (suffix && word && validReasoning("gemini", word)) {
+      const list = efforts.get(family) ?? [];
+      if (!list.includes(word)) list.push(word);
+      efforts.set(family, list);
+    }
+  }
+  if (!any) return null;
+  const order = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+  for (const m of models) {
+    const listed = efforts.get(m.id);
+    if (!listed?.length) continue;
+    m.defaultReasoningEffort = listed[0];
+    m.reasoningEfforts = [...listed].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  }
+  return { models: models.map(model), ...(models[0] ? { defaultModel: models[0].id } : {}) };
 }
 
-/** The aliases in Gemini CLI's bundled source (`var GEMINI_MODEL_ALIAS_PRO = "pro";`). */
-export function geminiAliases(dir: string): CliModel[] {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const out: CliModel[] = [];
-  for (const e of entries) {
-    const p = path.join(dir, e.name);
-    if (path.extname(e.name) !== ".js") continue;
-    try {
-      if (fs.statSync(p).size > 64 * 1024 * 1024) continue;
-    } catch {
-      continue;
-    }
-    let text: string;
-    try {
-      text = fs.readFileSync(p, "utf8");
-    } catch {
-      continue;
-    }
-    let at = text.indexOf("var GEMINI_MODEL_ALIAS_");
-    while (at >= 0) {
-      const eol = text.indexOf("\n", at);
-      const line = eol < 0 ? text.slice(at) : text.slice(at, eol);
-      const value = line.split('"')[1];
-      if (value !== undefined && isValidCliModel(value) && !out.some((m) => m.id === value)) out.push({ id: value, name: capitalized(value) });
-      at = text.indexOf("var GEMINI_MODEL_ALIAS_", at + 1);
-    }
-    if (out.length) break;
-  }
-  return out;
-}
-
-function geminiModels(bin: string): CliModels {
-  let models: CliModel[] = [];
-  try {
-    models = geminiAliases(path.dirname(fs.realpathSync.native(bin)));
-  } catch {
-    models = [];
-  }
-  return models.length ? { models } : { models, note: RETRY_NOTE };
+async function geminiModels(bin: string, dir: string | null): Promise<CliModels> {
+  const out = await collect(cliCommand("gemini", bin, os.tmpdir(), dir), ["models"], WAIT_MS);
+  if (!out || out.timedOut) return { models: [], note: RETRY_NOTE };
+  const said = out.stdout + out.stderr;
+  if (/sign in/i.test(said) && !/\t/.test(out.stdout)) return { models: [], note: "Sign in to Antigravity to see its models." };
+  const listed = parseAntigravityModels(out.stdout);
+  return listed?.models.length ? listed : { models: [], note: RETRY_NOTE };
 }

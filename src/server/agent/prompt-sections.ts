@@ -7,7 +7,7 @@ import { tutorSectionFor } from "./tutor.ts";
 
 /**
  * The pieces of Phaethon's system prompt that CLI backends (Claude Code,
- * Codex, Gemini CLI) also get, appended to their own system prompt.
+ * Codex, Antigravity) also get, appended to their own system prompt.
  */
 
 /** How to reason and explain: the same accuracy, method and voice rules Phaethon's own agent follows. */

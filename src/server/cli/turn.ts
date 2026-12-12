@@ -154,7 +154,7 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
     emit(error("cli", (e as Error).message));
     return null;
   }
-  if (cli === "gemini" && gemini.hasOwnSettings(workingDir)) {
+  if (cli === "gemini" && !req.fullAccess && gemini.hasOwnSettings(workingDir)) {
     emit(error("cli", OWN_SETTINGS_MESSAGE));
     return null;
   }
@@ -223,7 +223,7 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
       emit({ kind: "record", record: r as UiRecord });
     },
   });
-  // Claude Code and Gemini CLI reach the same tools over local MCP, open for this turn only.
+  // Claude Code and Antigravity reach the same tools over local MCP, open for this turn only.
   const mcp = cli === "codex" ? undefined : await openMcpForTurn(tools).catch((e) => (coreLog.warn("Phaethon's tools couldn't be offered over MCP", { error: String(e) }), undefined));
   try {
   for (;;) {
@@ -306,7 +306,7 @@ async function drive(
   const ctx: DriveContext = { ...partial, cli, cmd, bin };
   let inv: Invocation;
   try {
-    if (partial.reasoning !== null && (cli === "gemini" || !validReasoning(cli, partial.reasoning))) throw new Error(REASONING_UNSUPPORTED);
+    if (partial.reasoning !== null && !validReasoning(cli, partial.reasoning)) throw new Error(REASONING_UNSUPPORTED);
     if (!req.fullAccess) {
       const breaking = wallBreakingArg(cli, cmd.args);
       if (breaking !== null) throw new Error(wallBreakingMessage(cli, breaking));
@@ -324,7 +324,7 @@ async function drive(
     // A binary that isn't there (or isn't executable) is reported before the group shell starts.
     if (!fs.existsSync(cmd.file)) throw Object.assign(new Error(`spawn ${cmd.file} ENOENT`), { code: "ENOENT" });
     if (!isExecutable(cmd.file)) throw Object.assign(new Error(`spawn ${cmd.file} EACCES`), { code: "EACCES" });
-    gc = await spawnInGroup(cmd.file, [...cmd.args, ...inv.args], { cwd: partial.workingDir, env: { ...cmd.env, ...inv.env }, run: partial.run, input: inv.input });
+    gc = await spawnInGroup(cmd.file, [...(inv.subcommand ? [inv.subcommand] : []), ...cmd.args, ...inv.args], { cwd: partial.workingDir, env: { ...cmd.env, ...inv.env }, run: partial.run, input: inv.input });
   } catch (e) {
     try {
       workingDirectory(req);

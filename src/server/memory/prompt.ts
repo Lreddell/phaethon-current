@@ -50,7 +50,7 @@ export function memoryPromptSection(space: string, ctx: TurnContext | undefined,
   const now = ctx?.now ?? Date.now();
   const s = memorySettings();
   const parts: string[] = [];
-  // Coding agents get the same tools (Codex as its own tools, Claude Code and Gemini CLI as the "phaethon" MCP server).
+  // Coding agents get the same tools (Codex as its own tools, Claude Code and Antigravity as the "phaethon" MCP server).
   parts.push(s.capture ? (opts.cli ? `${HOW}\n\nThe tools are Phaethon's, offered to you in this conversation (with Claude Code they are named mcp__phaethon__<tool>).` : HOW) : "# Memory\n\nMemory capture is turned off by the user; don't offer to remember things. You can still use recall and person.");
   parts.push(nowLine(now));
 

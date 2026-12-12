@@ -67,7 +67,7 @@ export const removeInstance = (id: string) => invoke<void>("agent_instance_remov
 export const signInInstance = (id: string, opts: { sso?: boolean } = {}) => invoke<SignInOutcome>("agent_instance_sign_in", { id, ...opts });
 export const cancelInstanceSignIn = (id: string) => invoke<boolean>("agent_instance_sign_in_cancel", { id });
 export type InstallOutcome = { status: "installed" | "failed" | "cancelled" | "busy" | "unsupported"; message: string };
-/** Runs the maker's own installer (claude.ai/install.sh, chatgpt.com/codex/install.sh); resolves when it finishes or is stopped. */
+/** Runs the maker's own installer (claude.ai/install.sh, chatgpt.com/codex/install.sh, antigravity.google/cli/install.sh); resolves when it finishes or is stopped. */
 export const installCli = (cli: CliId) => invoke<InstallOutcome>("agent_cli_install", { cli });
 export const cancelCliInstall = (cli: CliId) => invoke<boolean>("agent_cli_install_cancel", { cli });
 export const signOutInstance = (id: string) => invoke<void>("agent_instance_sign_out", { id });
@@ -108,11 +108,13 @@ export const CLI_INFO: Readonly<Record<CliId, { name: string; company: string; i
     install: "npm install -g @openai/codex",
     docs: "https://developers.openai.com/codex/cli",
   },
+  // Google's Antigravity CLI (`agy`): Gemini CLI no longer answers for personal Google accounts.
   gemini: {
-    name: "Gemini CLI",
+    name: "Antigravity",
     company: "Google",
-    install: "npm install -g @google/gemini-cli",
-    docs: "https://github.com/google-gemini/gemini-cli",
+    installer: "antigravity.google",
+    install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    docs: "https://antigravity.google",
   },
 };
 export const CLI_IDS: readonly CliId[] = ["claude", "codex", "gemini"];

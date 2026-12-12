@@ -4,9 +4,9 @@
  * `scenario=` in the URL hash (`#mock&scenario=fresh`):
  *  - configured (default): Anthropic default with a key, OpenRouter and Ollama
  *    added; Claude Code signed in plus a signed-out "Work" account; Codex
- *    signed in; Gemini CLI missing; grants both ways; full access off.
+ *    signed in; Antigravity missing; grants both ways; full access off.
  *  - fresh: nothing added; Claude Code installed but signed out; Codex
- *    missing; Gemini CLI installed (can't tell sign-in).
+ *    missing; Antigravity installed (can't tell sign-in).
  *  - cli: Codex answers; this space has its own Codex model and reasoning;
  *    a bound workspace folder that is unavailable; full access on.
  *  - notready: OpenAI is the default but has no model chosen.
@@ -107,7 +107,7 @@ function builtIns() {
   instances.push(
     { config: { id: "claude", cli: "claude", name: "Claude Code", binary: "", args: [] }, state: { installed: installed.claude, loggedIn: false, account: null, plan: null, managedHome: false } },
     { config: { id: "codex", cli: "codex", name: "Codex", binary: "", args: [] }, state: { installed: installed.codex, loggedIn: false, account: null, plan: null, managedHome: true } },
-    { config: { id: "gemini", cli: "gemini", name: "Gemini CLI", binary: "", args: [] }, state: { installed: installed.gemini, loggedIn: null, account: null, plan: null, managedHome: true } },
+    { config: { id: "gemini", cli: "gemini", name: "Antigravity", binary: "", args: [] }, state: { installed: installed.gemini, loggedIn: null, account: null, plan: null, managedHome: true } },
   );
 }
 
@@ -204,7 +204,15 @@ const CLI_CATALOG: Record<string, { models: unknown[]; defaultModel?: string; no
       { id: "gpt-6-codex", name: "GPT-6 Codex", reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "high" },
     ],
   },
-  gemini: { models: [{ id: "auto", name: "Auto" }, { id: "pro", name: "Pro" }, { id: "flash", name: "Flash" }, { id: "flash-lite", name: "Flash-Lite" }] },
+  gemini: {
+    defaultModel: "gemini-4-neon",
+    models: [
+      { id: "gemini-4-neon", name: "Gemini 4 Neon", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "high" },
+      { id: "gemini-4-carbon", name: "Gemini 4 Carbon", reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium" },
+      { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+      { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium" },
+    ],
+  },
 };
 
 const installs = new Map<string, () => void>();
@@ -389,7 +397,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   async agent_clis_status() {
     await wait(400);
     if (scenario === "broken") throw "Phaethon couldn’t check the coding agents: spawn failed";
-    const names = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" } as const;
+    const names = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity" } as const;
     return [
       ...(["claude", "codex", "gemini"] as const).map((id) => ({
         id,
@@ -446,7 +454,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   async agent_cli_install({ cli }) {
     const id = String(cli) as keyof typeof installed;
-    if (id !== "claude" && id !== "codex") return { status: "unsupported", message: "Gemini CLI has no installer Phaethon can run. Install it with npm, then check again." };
+    if (id !== "claude" && id !== "codex" && id !== "gemini") return { status: "unsupported", message: "That assistant has no installer Phaethon can run. Install it yourself, then check again." };
     const name = id === "claude" ? "Claude Code" : "Codex";
     if (installed[id]) return { status: "installed", message: `${name} is already installed.` };
     const cancelled = await new Promise<boolean>((resolve) => {
@@ -473,13 +481,13 @@ const handlers: Record<string, (args: Args) => unknown> = {
     await wait(300);
     const i = inst(String(id));
     if (!i) throw "Assistant instance not found.";
-    if (i.config.cli === "gemini") throw "Use Gemini CLI to sign out of this account.";
+    if (i.config.cli === "gemini") throw "Sign out in Antigravity itself (agy logout): it signs this Google account out of Antigravity everywhere on this computer.";
     Object.assign(i.state, { loggedIn: false, account: null, plan: null });
   },
   async agent_instance_usage({ id }) {
     await wait(600);
     const i = inst(String(id));
-    if (i?.config.cli === "gemini") return { available: false, windows: [], reason: "Gemini CLI does not expose account limits." };
+    if (i?.config.cli === "gemini") return { available: true, windows: [{ label: "Gemini Models · 7 days", usedPercent: 57, resetsAt: "2026-12-13T02:42:58Z" }, { label: "Gemini Models · 5 hours", usedPercent: 9, resetsAt: "2026-12-12T06:24:43Z" }], reason: null };
     if (!i?.state.loggedIn) return { available: false, windows: [], reason: "Usage is unavailable. Refresh to try again." };
     return {
       available: true,
