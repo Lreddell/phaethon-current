@@ -11,6 +11,7 @@ import { today } from "../attachments/attachments.ts";
 import { addToSpace } from "./add.ts";
 import { exportSpace, suggestedName } from "./export.ts";
 import { isRunnable, openFile, target } from "./open.ts";
+import { setFullAccess } from "../fullaccess/fullaccess.ts";
 import { MAX_BYTES, MAX_TEXT, fileBytes, viewFile } from "./viewer.ts";
 
 /** Course access stands in for the lms module: `courses/Calculus/...` is visible to school, README filtered. */
@@ -233,6 +234,36 @@ describe("open and reveal", () => {
       { op: "openPath", path: real },
       { op: "revealPath", path: real },
     ]);
+  });
+
+  it("a space with full access opens and views any file on this computer, but still never runs one or names another space", async () => {
+    ensureVault();
+    const school = spaceDir("school");
+    const desktop = path.join(env.home, "Desktop");
+    fs.mkdirSync(desktop, { recursive: true });
+    const shot = path.join(desktop, "Screenshot 2026-11-18 at 2.58.47 PM.png");
+    fs.writeFileSync(shot, "png");
+    const script = path.join(desktop, "run.command");
+    fs.writeFileSync(script, "#!/bin/sh\n");
+    const realShot = fs.realpathSync(shot);
+    expect(() => target("school", school, shot)).toThrow("only files inside this space");
+    setFullAccess("school", true);
+    try {
+      expect(target("school", school, shot)).toBe(realShot);
+      expect(target("school", school, "~/Desktop/Screenshot 2026-11-18 at 2.58.47 PM.png")).toBe(realShot);
+      expect(viewFile("school", school, shot)).toMatchObject({ name: path.basename(shot), kind: "image" });
+      expect(fileBytes("school", school, shot).toString()).toBe("png");
+      const host = fakeHost(() => null);
+      setHost(host);
+      await call("file_open", { space: "school", path: shot });
+      await expect(openFile("school", school, script, false)).rejects.toThrow("can run a program");
+      expect(host.ops).toEqual([{ op: "openPath", path: realShot }]);
+      expect(() => target("school", school, "@work/secret.md")).toThrow("Only files in this space can be opened from here.");
+      expect(() => target("school", school, path.join(desktop, "missing.png"))).toThrow();
+    } finally {
+      setFullAccess("school", false);
+    }
+    expect(() => target("school", school, shot)).toThrow("only files inside this space");
   });
 
   it("show_space takes only a space id", async () => {
