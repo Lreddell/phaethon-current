@@ -1,13 +1,29 @@
 import net from "node:net";
 import { HttpError, lookupAll, request, type HttpResponse } from "./http.ts";
-import { Cancelled, LmsError, type Credential, type Site } from "./types.ts";
+import { Cancelled, isLmsError, LmsError, type Credential, type Site } from "./types.ts";
 
 /**
  * A signed-in site: the only way adapters talk to the network. The credential
  * only ever goes to the site's own origin; redirects are followed by hand and
  * the cookie is dropped on any hop off the origin. Links out of a course are
  * fetched without it, and only to public addresses.
+ *
+ * A session can be given a way to sign back in (`withRenewal`). Then a request
+ * the site answers as signed out is sent once more with the new sign-in, so an
+ * import or a lookup carries on instead of stopping. See `renewal.ts`.
  */
+
+/**
+ * Signs back in after the site refused `stale`: resolves with the new
+ * credential, or null when that needs the person. Must not throw.
+ */
+export type Renewer = (stale: Credential, signal?: AbortSignal) => Promise<Credential | null>;
+
+/** A session signs back in at most this many times, so a site that keeps refusing can't loop it. */
+export const MAX_RENEWALS = 2;
+
+/** What a session and its `withSignal` copies have in common. */
+type Shared = { credential: Credential; renew?: Renewer; renewals: number; renewing?: Promise<boolean> };
 
 /** Largest single download (a file from the site or a linked textbook). */
 // Course archives can exceed 300 MiB. Downloads stream to disk; document
@@ -29,24 +45,90 @@ function isLoopbackHost(u: URL): boolean {
 }
 
 export class Session {
+  private shared: Shared;
+
   constructor(
     readonly site: Site,
-    private readonly credential: Credential,
+    credential: Credential,
     /** Aborts every request this session makes (an import's cancel). */
     readonly signal?: AbortSignal,
-  ) {}
-
-  getCredential(): Credential {
-    return this.credential;
+  ) {
+    this.shared = { credential, renewals: 0 };
   }
 
-  /** A copy of this session whose requests also stop on `signal`. */
+  /** The sign-in in use now: the one given, or the latest one renewed. */
+  getCredential(): Credential {
+    return this.shared.credential;
+  }
+
+  /** A copy of this session whose requests also stop on `signal`. It shares the sign-in, renewed or not. */
   withSignal(signal: AbortSignal | undefined): Session {
-    return new Session(this.site, this.credential, signal);
+    const copy = new Session(this.site, this.shared.credential, signal);
+    copy.shared = this.shared;
+    return copy;
+  }
+
+  /** This session, signing back in with `renew` when the site says it is signed out. */
+  withRenewal(renew: Renewer): Session {
+    this.shared.renew = renew;
+    return this;
+  }
+
+  /**
+   * Runs a request; if the site answers that `used` is signed out, signs back
+   * in (once for all the requests waiting on it) and runs the request again,
+   * once. Without a renewer, or when signing back in needs the person, the
+   * signed-out error stands.
+   */
+  private async renewing<T>(run: () => Promise<T>): Promise<T> {
+    const used = this.shared.credential;
+    try {
+      return await run();
+    } catch (e) {
+      if (!isLmsError(e, "signedOut") || !(await this.renewed(used))) throw e;
+      return run();
+    }
+  }
+
+  private async renewed(used: Credential): Promise<boolean> {
+    const shared = this.shared;
+    // Another request already signed back in while this one was on its way.
+    if (shared.credential !== used) return true;
+    if (shared.renewing) return this.waitFor(shared.renewing);
+    const renew = shared.renew;
+    if (!renew || shared.renewals >= MAX_RENEWALS || this.signal?.aborted) return false;
+    shared.renewals++;
+    const renewing = (async () => {
+      let next: Credential | null;
+      try {
+        next = await renew(used, this.signal);
+      } catch {
+        next = null;
+      }
+      if (next === null || next === used) return false;
+      shared.credential = next;
+      return true;
+    })().finally(() => {
+      if (shared.renewing === renewing) shared.renewing = undefined;
+    });
+    shared.renewing = renewing;
+    return this.waitFor(renewing);
+  }
+
+  /** `p`, or `Cancelled` as soon as this session's signal fires. */
+  private waitFor(p: Promise<boolean>): Promise<boolean> {
+    const signal = this.signal;
+    if (!signal) return p;
+    if (signal.aborted) return Promise.reject(new Cancelled());
+    return new Promise<boolean>((resolve, reject) => {
+      const onAbort = () => reject(new Cancelled());
+      signal.addEventListener("abort", onAbort, { once: true });
+      p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    });
   }
 
   private cookieHeader(): string {
-    return this.credential.cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+    return this.shared.credential.cookies.map((c) => `${c.name}=${c.value}`).join("; ");
   }
 
   private async send(url: URL, init: Parameters<typeof request>[1]): Promise<HttpResponse> {
@@ -63,11 +145,16 @@ export class Session {
    * POST a JSON body to a path on the site with the session (Moodle's read-only
    * AJAX service). Never follows redirects: any 3xx or 401 means signed out.
    */
-  async postJson<T = unknown>(pathAndQuery: string, body: unknown, csrfHeader?: string): Promise<T> {
+  postJson<T = unknown>(pathAndQuery: string, body: unknown, csrfHeader?: string): Promise<T> {
+    return this.renewing(() => this.postJsonOnce<T>(pathAndQuery, body, csrfHeader));
+  }
+
+  private async postJsonOnce<T>(pathAndQuery: string, body: unknown, csrfHeader?: string): Promise<T> {
     const url = this.joinPath(pathAndQuery);
     if (!this.site.owns(url)) throw LmsError.other("Refused to send your sign-in to another site.");
     const headers: Record<string, string> = { cookie: this.cookieHeader(), "content-type": "application/json" };
-    if (csrfHeader && this.credential.csrf) headers[csrfHeader.toLowerCase()] = this.credential.csrf;
+    const csrf = this.shared.credential.csrf;
+    if (csrfHeader && csrf) headers[csrfHeader.toLowerCase()] = csrf;
     const res = await this.send(url, { method: "POST", headers, body: JSON.stringify(body) });
     const s = res.status;
     if (s < 200 || s > 299) {
@@ -84,12 +171,12 @@ export class Session {
    * the origin. 401 → SignedOut, 403 → Forbidden, 404 → NotFound.
    */
   get(url: URL): Promise<HttpResponse> {
-    return this.getWith(url, null, null);
+    return this.renewing(() => this.getWith(url, null, null));
   }
 
   /** A conditional GET; a 304 comes back as is when a validator was sent. Validators go on every hop. */
   getConditional(url: URL, etag: string | null, modified: string | null): Promise<HttpResponse> {
-    return this.getWith(url, etag, modified);
+    return this.renewing(() => this.getWith(url, etag, modified));
   }
 
   private async getWith(url: URL, etag: string | null, modified: string | null): Promise<HttpResponse> {
@@ -150,13 +237,15 @@ export class Session {
   }
 
   /** GET a path on the site and parse JSON. A sign-in page (text/html) instead of JSON means signed out. */
-  async getJson<T = unknown>(pathAndQuery: string): Promise<T> {
-    const res = await this.get(this.joinPath(pathAndQuery));
-    if ((res.header("content-type") ?? "").startsWith("text/html")) {
-      res.discard();
-      throw LmsError.signedOut();
-    }
-    return parseJson<T>(await res.text());
+  getJson<T = unknown>(pathAndQuery: string): Promise<T> {
+    return this.renewing(async () => {
+      const res = await this.get(this.joinPath(pathAndQuery));
+      if ((res.header("content-type") ?? "").startsWith("text/html")) {
+        res.discard();
+        throw LmsError.signedOut();
+      }
+      return parseJson<T>(await res.text());
+    });
   }
 
   /** A link out of the course, fetched without the credential. See `fetchExternal`. */
