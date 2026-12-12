@@ -276,7 +276,9 @@ export function Shell() {
   const peek = useNav((s) => s.peek);
   const toggleSidebar = useNav((s) => s.toggleSidebar);
   const setCompact = useNav((s) => s.setCompact);
-  const viewer = useNav((s) => s.viewer);
+  const viewer = useNav((s) => s.viewer !== null);
+  // Settings is its own place: the file panel is put away while it is open, and is as it was after.
+  const settings = useNav((s) => s.settings !== null);
   return (
     <div className="h-full bg-background">
       <SidebarProvider
@@ -298,7 +300,7 @@ export function Shell() {
                 </main>
                 {viewer ? (
                   <Suspense fallback={null}>
-                    <FileViewer />
+                    <FileViewer hidden={settings} />
                   </Suspense>
                 ) : null}
               </div>

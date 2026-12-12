@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { errorText } from "@/lib/core";
 import { api, type SpaceView, type ThreadListed } from "./api";
+import { closeIn, closeOthersIn, type FileTabs, NO_TABS, openIn, parseTabs, showIn, type SpaceTabs, withSpace } from "@/features/viewer/tabs";
 import { mergeRefresh } from "./sidebar/paging";
 
 /**
@@ -81,9 +82,11 @@ type Nav = {
   paletteOpen: boolean;
   /** What the palette starts with when it opens (the sidebar's search hands its text over). */
   paletteQuery: string;
-  /** The files open in the viewer, as tabs, in order. */
+  /** Each space's viewer tabs and the one on show (features/viewer/tabs.ts). Saved, so they outlast leaving the space and closing the app. */
+  fileTabs: FileTabs;
+  /** The active space's files open in the viewer, as tabs, in order. Follows `fileTabs` and `activeSpace`. */
   files: ViewerFile[];
-  /** The file on show (one of `files`), or null when the viewer is shut. */
+  /** The active space's file on show (one of `files`), or null when its viewer is shut. */
   viewer: ViewerFile | null;
   /** Conversations (by `chatKey`) that got a reply while they weren't on screen. */
   unread: Record<string, true>;
@@ -152,16 +155,31 @@ type Nav = {
   closeFile(file?: ViewerFile): void;
   /** Closes every file but `file`. */
   closeOtherFiles(file: ViewerFile): void;
-  /** Shuts the viewer and all its tabs. */
+  /** Shuts the active space's viewer and all its tabs. */
   closeAllFiles(): void;
 };
 
 const LAST_SPACE = "phaethon.lastSpace";
 
 export type ViewerFile = { space: string; path: string };
-/** The most file tabs kept open; past it the oldest one not on show closes. */
-export const MAX_FILES = 12;
-const sameFile = (a: ViewerFile, b: ViewerFile) => a.space === b.space && a.path === b.path;
+export { MAX_FILES } from "@/features/viewer/tabs";
+const FILE_TABS = "phaethon.fileTabs";
+/** One object per open file, so a tab is the same `ViewerFile` for as long as it is open. */
+const viewerFiles = new Map<string, ViewerFile>();
+function viewerFile(space: string, path: string): ViewerFile {
+  const key = `${space}\n${path}`;
+  let f = viewerFiles.get(key);
+  if (!f) viewerFiles.set(key, (f = { space, path }));
+  return f;
+}
+/** `files` and `viewer` for `space`, reusing `prev` when nothing changed. */
+function shownFiles(fileTabs: FileTabs, space: string | null, prev: { files: ViewerFile[]; viewer: ViewerFile | null }): { files: ViewerFile[]; viewer: ViewerFile | null } {
+  const tabs = (space && fileTabs[space]) || NO_TABS;
+  const files = tabs.files.map((p) => viewerFile(space!, p));
+  const viewer = tabs.active === null ? null : viewerFile(space!, tabs.active);
+  const same = files.length === prev.files.length && files.every((f, i) => f === prev.files[i]);
+  return { files: same ? prev.files : files, viewer };
+}
 const COLLAPSED = "phaethon.collapsed";
 const SIDEBAR = "phaethon.sidebar";
 const OPEN = "phaethon.openThreads";
@@ -209,6 +227,16 @@ export const useNav = create<Nav>((set, get) => {
     const open = { ...get().open, [space]: id };
     set({ open });
     writeJson(OPEN, open);
+  };
+
+  const setFileTabs = (fileTabs: FileTabs) => {
+    if (fileTabs === get().fileTabs) return;
+    set({ fileTabs });
+    writeJson(FILE_TABS, fileTabs);
+  };
+  const setSpaceTabs = (space: string, f: (tabs: SpaceTabs) => SpaceTabs) => {
+    const all = get().fileTabs;
+    setFileTabs(withSpace(all, space, f(all[space] ?? NO_TABS)));
   };
 
   const saveTabs = () => writeJson(TABS, { tabs: get().tabs, active: get().activeTab });
@@ -269,6 +297,7 @@ export const useNav = create<Nav>((set, get) => {
     settingsTarget: null,
     paletteOpen: false,
     paletteQuery: "",
+    fileTabs: parseTabs(readJson<unknown>(FILE_TABS, null)),
     files: [],
     viewer: null,
     unread: {},
@@ -381,6 +410,10 @@ export const useNav = create<Nav>((set, get) => {
         const last = readJson<string | null>(LAST_SPACE, null);
         const pick = [keep, last].find((id) => id && list.some((s) => s.id === id)) ?? [...list].sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0))[0]?.id ?? null;
         set({ spaces: { data: list, loading: false }, activeSpace: pick });
+        // Tabs of a space that is gone go with it.
+        if (Object.keys(get().fileTabs).some((id) => !list.some((s) => s.id === id))) {
+          setFileTabs(parseTabs(get().fileTabs, list.map((s) => s.id)));
+        }
         if (!get().tabs.length) {
           const saved = readJson<{ tabs: OpenTab[]; active: string | null }>(TABS, { tabs: [], active: null });
           // A settings tab saved by an older version is dropped: Settings is no longer a tab.
@@ -404,7 +437,7 @@ export const useNav = create<Nav>((set, get) => {
       const current = get();
       const spaces = (current.spaces.data ?? []).filter((space) => space.id !== id);
       const tabs = current.tabs.filter((tab) => tab.space !== id);
-      const files = current.files.filter((file) => file.space !== id);
+      const { [id]: _f, ...fileTabs } = current.fileTabs;
       generation[id] = (generation[id] ?? 0) + 1;
       const { [id]: _t, ...threads } = current.threads;
       const { [id]: _o, ...open } = current.open;
@@ -414,9 +447,8 @@ export const useNav = create<Nav>((set, get) => {
         open,
         tabs,
         closedTabs: current.closedTabs.filter((tab) => tab.space !== id),
-        files,
-        viewer: current.viewer?.space === id ? null : current.viewer,
       });
+      setFileTabs(fileTabs);
       if (current.activeSpace === id || !tabs.some((tab) => tab.id === current.activeTab)) {
         const next = tabs[0];
         const fallback = spaces[0];
@@ -660,42 +692,34 @@ export const useNav = create<Nav>((set, get) => {
       set({ paletteOpen: open, paletteQuery: open ? query : "", ...(open ? { peek: false } : {}) });
     },
     openFile(space, path) {
-      const file = { space, path };
-      const { files, viewer } = get();
-      const had = files.find((f) => sameFile(f, file));
-      if (had) return set({ viewer: had });
-      const at = viewer ? files.findIndex((f) => sameFile(f, viewer)) + 1 : files.length;
-      let next = [...files.slice(0, at), file, ...files.slice(at)];
-      while (next.length > MAX_FILES) {
-        const drop = next.findIndex((f) => f !== file && !(viewer && sameFile(f, viewer)));
-        next = next.filter((_, i) => i !== drop);
-      }
-      set({ files: next, viewer: file });
+      setSpaceTabs(space, (tabs) => openIn(tabs, path));
     },
     showFile(file) {
-      const had = get().files.find((f) => sameFile(f, file));
-      if (had) set({ viewer: had });
+      setSpaceTabs(file.space, (tabs) => showIn(tabs, file.path));
     },
     closeFile(file) {
-      const { files, viewer } = get();
-      const target = file ?? viewer;
-      if (!target) return;
-      const at = files.findIndex((f) => sameFile(f, target));
-      if (at === -1) return;
-      const next = files.filter((_, i) => i !== at);
-      // Closing the one on show shows its neighbour (the next, else the previous), as a browser does.
-      const showing = viewer && !sameFile(viewer, target) ? viewer : (next[at] ?? next[at - 1] ?? null);
-      set({ files: next, viewer: showing });
+      const target = file ?? get().viewer;
+      if (target) setSpaceTabs(target.space, (tabs) => closeIn(tabs, target.path));
     },
     closeOtherFiles(file) {
-      const had = get().files.find((f) => sameFile(f, file));
-      if (had) set({ files: [had], viewer: had });
+      setSpaceTabs(file.space, (tabs) => closeOthersIn(tabs, file.path));
     },
     closeAllFiles() {
-      set({ files: [], viewer: null });
+      const space = get().activeSpace;
+      if (space) setSpaceTabs(space, () => NO_TABS);
     },
   };
 });
+
+// The viewer's `files` and `viewer` follow the active space's saved tabs.
+function syncViewer(s: Nav) {
+  const next = shownFiles(s.fileTabs, s.activeSpace, s);
+  if (next.files !== s.files || next.viewer !== s.viewer) useNav.setState(next);
+}
+useNav.subscribe((s, prev) => {
+  if (s.fileTabs !== prev.fileTabs || s.activeSpace !== prev.activeSpace) syncViewer(s);
+});
+syncViewer(useNav.getState());
 
 export const NO_SPACES: SpaceView[] = [];
 
