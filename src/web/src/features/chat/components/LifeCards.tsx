@@ -11,6 +11,7 @@ import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { setScheduleEnabled, updateMemory } from "@/features/life/api";
 import { EmailCard } from "./EmailCard";
+import { MailActionCard } from "./MailActionCard";
 
 /**
  * What the agent did for the person's life outside the files, in chat: a quiet
@@ -20,10 +21,10 @@ import { EmailCard } from "./EmailCard";
  * counts down before anything is sent.
  */
 
-type LifeRecord = Extract<UiRecord, { kind: "memory" | "person" | "profile" | "mailDraft" | "schedule" }>;
+type LifeRecord = Extract<UiRecord, { kind: "memory" | "person" | "profile" | "mailDraft" | "mailAction" | "schedule" }>;
 
 export function isLifeRecord(r: UiRecord): r is LifeRecord {
-  return r.kind === "memory" || r.kind === "person" || r.kind === "profile" || r.kind === "mailDraft" || r.kind === "schedule";
+  return r.kind === "memory" || r.kind === "person" || r.kind === "profile" || r.kind === "mailDraft" || r.kind === "mailAction" || r.kind === "schedule";
 }
 
 function Line({ icon, children }: { icon: IconData; children: React.ReactNode }) {
@@ -136,6 +137,8 @@ export function LifeRecordView({ record, space }: { record: LifeRecord; space: s
       return <ScheduleCard record={record} />;
     case "mailDraft":
       return <EmailCard space={space} id={record.id} intent={record.intent} />;
+    case "mailAction":
+      return <MailActionCard space={space} id={record.id} />;
   }
 }
 
