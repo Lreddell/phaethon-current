@@ -85,6 +85,7 @@ function agentEnv(extra: Record<string, string> = {}): Record<string, string> {
 }
 
 /** Claude's plan windows as the fake reports them: the 5-hour one `used` percent full, resetting in a little over two hours. */
+// The 5-hour window resets about two hours from now, which near midnight is tomorrow: "resets Tuesday at 12:03 AM".
 const usage = (used: number) => JSON.stringify({ five_hour: { utilization: used, resets_at: new Date(Date.now() + 2.2 * 3_600_000).toISOString() }, seven_day: { utilization: 41, resets_at: new Date(Date.now() + 4 * 86_400_000).toISOString() } });
 
 /** Records everything the work group's live region says, so a test can count the announcements. */
@@ -225,13 +226,13 @@ test("at 80% of a plan window a quiet line says so, with when it resets and a sw
   core = await startCore({ setup: (home) => agents(home, { codex: true }), env: agentEnv({ FAKE_USAGE: usage(82) }) });
   await core.open(page);
   const notice = page.locator('[data-slot="usage-notice"]');
-  await expect(notice).toContainText(/Claude has used 82% of its 5-hour limit · resets at \d/);
+  await expect(notice).toContainText(/Claude has used 82% of its 5-hour limit · resets (?:[A-Z][a-z]+ )?at \d/);
   await expect(notice).toHaveAttribute("data-level", "near");
   expect(await contrast(notice)).toBeGreaterThanOrEqual(4.5);
   await shot(page, "warning-80");
   await scale2(page);
   // Twice the size, the line wraps: which limit and when it resets are never cut off.
-  await expect(notice).toContainText(/5-hour limit · resets at \d/);
+  await expect(notice).toContainText(/5-hour limit · resets (?:[A-Z][a-z]+ )?at \d/);
   expect(await notice.locator("span").first().evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await shot(page, "warning-80-scale-2");
   await page.evaluate(() => (document.documentElement.style.zoom = ""));
@@ -334,7 +335,7 @@ test("a reply that stops at the plan's limit says when it resets and retries wit
 
   const card = page.locator('[data-slot="limit-card"]');
   await expect(card).toContainText("Claude has reached its 5-hour limit");
-  await expect(card.locator('[data-slot="limit-detail"]')).toHaveText(/^It resets at \d{1,2}:\d{2}/);
+  await expect(card.locator('[data-slot="limit-detail"]')).toHaveText(/^It resets (?:[A-Z][a-z]+ )?at \d{1,2}:\d{2}/);
   // The card says it; the line under the composer doesn't say it again.
   await expect(page.locator('[data-slot="usage-notice"]')).toHaveCount(0);
   await shot(page, "limit-reached");
