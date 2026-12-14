@@ -313,6 +313,8 @@ test("at 95% sending asks once first, and Enter again sends", async ({ page }) =
   await page.keyboard.press("Enter");
   await expect(page.getByText("Reply 1.")).toBeVisible();
   await expect(ask).toHaveCount(0);
+  // The reply shows before its turn ends, and Enter sends nothing while a turn runs.
+  await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
   // Asked once: the next message goes straight out.
   await composer(page).fill("again");
   await page.keyboard.press("Enter");
