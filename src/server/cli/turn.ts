@@ -8,6 +8,7 @@ import { claim, release, turnKey, type Run } from "../core/runs.ts";
 import { load, recordBlock, save, stamped, userMessage, type Block, type Message, type Record_ } from "../core/thread.ts";
 import { toolHost, type ToolHost } from "./phaethon-tools.ts";
 import { openTurnTools } from "./mcp-http.ts";
+import { approver, toolsFor, willStart } from "../mcp/manager.ts";
 import { realpath } from "../core/fsx.ts";
 import { cutAt } from "../threads/store.ts";
 import { BUSY_MESSAGE, CLI, cliName, INELIGIBLE_MESSAGE, isGeminiIneligible, isValidCliModel, lastLine, notLoggedInMessage, OWN_SETTINGS_MESSAGE, REASONING_UNSUPPORTED, stderrSummary, validReasoning, type CliId, type Outcome } from "./cli.ts";
@@ -219,6 +220,9 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   let session: string | null = null;
   // What Phaethon's tools did in this turn (a memory saved, a person added, an email card), shown now and saved with the reply.
   const lifeRecords: Record_[] = [];
+  // The vault's MCP servers come with Phaethon's tools; a call that needs the person waits on a card in this conversation.
+  if (willStart(req.space)) emit({ kind: "tool", label: "Starting MCP servers" });
+  const servers = await toolsFor(req.space).catch(() => []);
   const tools = toolHost({
     space: req.space,
     thread: req.thread,
@@ -227,7 +231,8 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
       lifeRecords.push(r);
       emit({ kind: "record", record: r as UiRecord });
     },
-  });
+    approve: approver(emit, turnKey(req.space, req.thread), run.abort.signal),
+  }, servers);
   // Claude Code and Antigravity reach the same tools over local MCP, open for this turn only.
   const mcp = cli === "codex" ? undefined : await openMcpForTurn(tools).catch((e) => (coreLog.warn("Phaethon's tools couldn't be offered over MCP", { error: String(e) }), undefined));
   try {

@@ -20,7 +20,7 @@ import { useChats } from "../store";
 import { CopyButton } from "./CodeBlock";
 import { isLimit } from "./LimitCard";
 import { Markdown } from "./Markdown";
-import { AccessCard, ApprovalCard, QuestionCard, RecordLine } from "./PendingCards";
+import { AccessCard, ApprovalCard, QuestionCard, RecordLine, ToolApprovalCard } from "./PendingCards";
 import { useSmoothText } from "./smooth";
 import { ProgressLine, trackSpan, useNow, WorkGroup } from "./WorkGroup";
 
@@ -300,7 +300,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // Work at the end of a live reply has its own line, which also says what happens between steps.
   const workLast = lastSeg?.type === "work";
   // An approval or access card is open: the work above it is waiting on the person, not running.
-  const waiting = !!m.approval || !!m.access;
+  const waiting = !!m.approval || !!m.access || !!m.toolApproval;
   return (
     <MessageMenu
       items={
@@ -376,6 +376,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         {streaming && m.toolStatus && !workLast ? <ProgressLine text={m.toolStatus} since={startedAt} waiting={waiting} /> : null}
         {m.approval ? <ApprovalCard approval={m.approval} onAnswer={(allow) => chats().approve(space, m.approval!.id, allow)} /> : null}
         {m.access ? <AccessCard access={m.access} spaceName={spaceName} onAnswer={(a) => chats().answerAccess(space, m.access!.id, a)} /> : null}
+        {m.toolApproval ? <ToolApprovalCard key={m.toolApproval.id} approval={m.toolApproval} onAnswer={(a) => chats().answerTool(space, m.toolApproval!.id, a)} /> : null}
         {m.question && last ? <QuestionCard question={m.question} space={space} disabled={running} onAnswer={(a) => chats().answerLesson(space, m.question!.question.id, a)} /> : null}
         {/* The newest reply's limit errors sit over the composer (LimitCard); older ones stay where they happened. */}
         {err && m.error && !(last && isLimit(m.error.code)) ? (

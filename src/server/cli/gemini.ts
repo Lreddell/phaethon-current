@@ -182,6 +182,18 @@ export function isPhaethonTool(call: ToolCall): boolean {
   return /^Run mcp_phaethon_[A-Za-z0-9_]+\??$/.test(title);
 }
 
+/** The name of the Phaethon tool a call runs (`memory_save`, or an MCP server's `github__create_issue`), and its arguments. */
+export function phaethonCall(call: ToolCall): { name: string; args: unknown } | undefined {
+  if (!isPhaethonTool(call)) return undefined;
+  const title = typeof call.title === "string" ? call.title.trim() : "";
+  const name = /^MCP Tool ([A-Za-z0-9_]+)\??$/.exec(title)?.[1] ?? /^Run mcp_phaethon_([A-Za-z0-9_]+)\??$/.exec(title)?.[1];
+  if (!name) return undefined;
+  const input = inputOf(call);
+  const given = input.Arguments ?? input.arguments ?? input.args;
+  const rest = Object.fromEntries(Object.entries(input).filter(([k]) => !["ServerName", "ToolName", "Arguments", "arguments", "args"].includes(k)));
+  return { name, args: given && typeof given === "object" ? given : rest };
+}
+
 /** Allow reads inside the folders the turn may see and Phaethon's own tools; deny everything else (allow everything with full access). */
 export function permissionDecision(call: ToolCall, roots: string[], fullAccess: boolean): "allow" | "deny" {
   if (fullAccess) return "allow";
@@ -319,6 +331,9 @@ export class GeminiUpdates {
           return [];
         }
         this.#afterTool = true;
+        // Phaethon's tools (and the MCP servers' behind them) show by name, as they do for the other agents.
+        const own = phaethonCall(call);
+        if (own) return [...this.#tools.startNamed(String(call.toolCallId ?? ""), own.name, own.args), ...this.#end(call)];
         const target = category === "command" ? this.#command(call) : file ? { path: file } : input;
         return [...this.#tools.start(String(call.toolCallId ?? ""), category, target, this.#label(call, category, file)), ...this.#end(call)];
       }

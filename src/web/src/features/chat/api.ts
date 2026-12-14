@@ -29,6 +29,9 @@ export function agentSend(args: {
 export const agentCancel = (space: string, thread: string) => invoke<boolean>("agent_cancel", { space, thread });
 /** "conversation" or "space" with `allow` also lets later writes there go ahead without asking. */
 export type Remember = "conversation" | "space";
+export type ToolApprovalAnswer = "once" | "always" | "deny";
+/** The answer to an MCP server tool's approval card. */
+export const agentToolApprove = (space: string, thread: string, id: string, answer: ToolApprovalAnswer) => invoke<boolean>("agent_tool_approve", { space, thread, id, answer });
 export const agentApprove = (space: string, thread: string, id: string, allow: boolean, remember?: Remember) =>
   invoke<boolean>("agent_approve", { space, thread, id, allow, ...(remember ? { remember } : {}) });
 export const agentAccessAnswer = (space: string, thread: string, id: string, answer: AccessAnswer) =>

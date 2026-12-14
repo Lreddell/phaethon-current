@@ -14,6 +14,7 @@ An open-source, desktop-first life OS: a workspace where an AI agent helps you r
 - **Vaults.** Each person has a vault: a plain folder of files (`MANUAL.md`, `memory/`, `skills/`, `spaces/<name>/`). The files are the database. You can read, edit, back up and sync them with tools you already use.
 - **Spaces.** Isolated compartments inside a vault (for example `school`, `work`). An agent working in one space cannot see another.
 - **Bring your own agent backend.** Either the official `claude` CLI that you logged into yourself, or your own API key stored in the OS keychain. Phaethon never reads, stores or relays a subscription OAuth token.
+- **MCP servers.** Add Model Context Protocol servers (a command or a streamable HTTP address, or paste an `mcpServers` JSON) in Settings › MCP servers and choose the spaces they reach. Every agent in those spaces gets their tools, Phaethon's own and the coding agents alike, and a call asks you first unless you say otherwise.
 
 ## Stack
 

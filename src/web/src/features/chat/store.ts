@@ -63,6 +63,7 @@ type Chats = {
   stop(space: string, thread?: string): Promise<void>;
   approve(space: string, id: string, allow: boolean, remember?: chat.Remember, thread?: string): Promise<void>;
   answerAccess(space: string, id: string, answer: AccessAnswer, thread?: string): Promise<void>;
+  answerTool(space: string, id: string, answer: chat.ToolApprovalAnswer, thread?: string): Promise<void>;
   answerLesson(space: string, id: string, answer: LessonAnswer, thread?: string): Promise<void>;
   setPick(space: string, pick: chat.ModelPick, thread?: string): Promise<void>;
   dismissError(space: string, key: string, thread?: string): void;
@@ -271,6 +272,10 @@ export const useChats = create<Chats>((set, get) => {
 
     async answerAccess(space, id, answer, thread = openOf(space)) {
       await chat.agentAccessAnswer(space, thread, id, answer);
+    },
+
+    async answerTool(space, id, answer, thread = openOf(space)) {
+      await chat.agentToolApprove(space, thread, id, answer);
     },
 
     async answerLesson(space, id, answer, thread = openOf(space)) {

@@ -26,6 +26,7 @@ export type Part =
 
 export type PendingApproval = Omit<Extract<AgentEvent, { kind: "approval" }>, "kind">;
 export type PendingAccess = Omit<Extract<AgentEvent, { kind: "accessRequest" }>, "kind">;
+export type PendingToolApproval = Omit<Extract<AgentEvent, { kind: "toolApproval" }>, "kind">;
 export type PendingQuestion = { kind: "check"; question: CheckQuestion } | { kind: "explainBack"; question: ExplainBackQuestion };
 
 export type UserMessage = {
@@ -51,6 +52,8 @@ export type AssistantMessage = {
   toolStatus?: string;
   approval?: PendingApproval;
   access?: PendingAccess;
+  /** An MCP server's tool waiting for the person. */
+  toolApproval?: PendingToolApproval;
   question?: PendingQuestion;
   /** A continued reply: how many characters of text it had before. */
   continuedAfter?: number;
@@ -178,6 +181,12 @@ export function applyEvent(m: AssistantMessage, e: AgentEvent, now: number = Dat
     }
     case "accessRequestDone":
       return m.access?.id === e.id ? { ...m, access: undefined, toolStatus: isWaitingLine(m.toolStatus) ? undefined : m.toolStatus } : m;
+    case "toolApproval": {
+      const { kind: _k, ...toolApproval } = e;
+      return { ...m, toolApproval };
+    }
+    case "toolApprovalDone":
+      return m.toolApproval?.id === e.id ? { ...m, toolApproval: undefined } : m;
     case "check":
       return { ...m, question: { kind: "check", question: e.question } };
     case "explainBack":
@@ -191,9 +200,10 @@ export function applyEvent(m: AssistantMessage, e: AgentEvent, now: number = Dat
         toolStatus: undefined,
         approval: undefined,
         access: undefined,
+        toolApproval: undefined,
       };
     case "cancelled":
-      return { ...m, parts: settleTools(m.parts, "cancelled"), status: "stopped", toolStatus: undefined, approval: undefined, access: undefined };
+      return { ...m, parts: settleTools(m.parts, "cancelled"), status: "stopped", toolStatus: undefined, approval: undefined, access: undefined, toolApproval: undefined };
     case "modelSwitch":
       return m;
     case "end":
@@ -204,6 +214,7 @@ export function applyEvent(m: AssistantMessage, e: AgentEvent, now: number = Dat
         toolStatus: undefined,
         approval: undefined,
         access: undefined,
+        toolApproval: undefined,
         at: now,
       };
   }
@@ -352,5 +363,5 @@ export function recordText(r: UiRecord, spaceName: (id: string) => string = (id)
 
 /** True while the turn waits on the person: a write, an access request or a question. */
 export function needsYou(m: Message | undefined): boolean {
-  return !!m && m.role === "assistant" && !!(m.approval || m.access || m.question);
+  return !!m && m.role === "assistant" && !!(m.approval || m.access || m.toolApproval || m.question);
 }

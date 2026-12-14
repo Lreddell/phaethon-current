@@ -5,7 +5,7 @@ import { tempHome } from "../../../../tests/harness.ts";
 import { cancel, turnKey } from "../../core/runs.ts";
 import { load } from "../../core/thread.ts";
 import { INELIGIBLE_MESSAGE, OWN_SETTINGS_MESSAGE } from "../cli.ts";
-import { acpArgs, acpArgsFull, askOnce, GeminiUpdates, geminiPrompt, isPhaethonTool, modelPlan, permissionDecision, WALLED_NOTE } from "../gemini.ts";
+import { acpArgs, acpArgsFull, askOnce, GeminiUpdates, geminiPrompt, isPhaethonTool, modelPlan, permissionDecision, phaethonCall, WALLED_NOTE } from "../gemini.ts";
 import { HISTORY_INTRO } from "../prompt.ts";
 import { readCliSession, writeCliSession } from "../session.ts";
 import { alive, errors, FakeLog, fakeBin, request, send, setup, shown, waitFor, THREAD } from "./helpers.ts";
@@ -55,6 +55,9 @@ describe("Antigravity arguments", () => {
     expect(isPhaethonTool({ title: "MCP Tool memory_save", rawInput: { ServerName: "phaethon", ToolName: "memory_save" } })).toBe(true);
     expect(isPhaethonTool({ title: "MCP Tool memory_save", rawInput: { ServerName: "other", ToolName: "memory_save" } })).toBe(false);
     expect(isPhaethonTool({ title: "Run mcp_phaethon_x", rawInput: { CommandLine: "rm -rf ~" } })).toBe(false);
+    expect(phaethonCall({ title: "MCP Tool recall", rawInput: { ServerName: "phaethon", ToolName: "recall", Arguments: { query: "Dana" } } })).toEqual({ name: "recall", args: { query: "Dana" } });
+    expect(phaethonCall({ title: "Run mcp_phaethon_recall", rawInput: { query: "Dana" } })).toEqual({ name: "recall", args: { query: "Dana" } });
+    expect(phaethonCall({ title: "MCP Tool recall", rawInput: { ServerName: "other", ToolName: "recall" } })).toBeUndefined();
     expect(isPhaethonTool({ title: "Run mcp_other_x" })).toBe(false);
   });
 
