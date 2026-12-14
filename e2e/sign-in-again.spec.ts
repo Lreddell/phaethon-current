@@ -38,8 +38,19 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
     (globalThis as { signInWindows?: Main }).signInWindows = seen;
     electronApp.on("browser-window-created", (_e, w) => {
       seen.made++;
-      if (w.isVisible()) seen.shown.push(w.id);
-      w.on("show", () => seen.shown.push(w.id));
+      // Not the "show" event: on macOS it follows the window onto the screen, so it never comes
+      // while the screen is locked. A window made visible is visible once its constructor returns;
+      // a hidden one is shown through show() or showInactive().
+      setImmediate(() => {
+        if (!w.isDestroyed() && w.isVisible()) seen.shown.push(w.id);
+      });
+      for (const method of ["show", "showInactive"] as const) {
+        const original = w[method].bind(w);
+        w[method] = () => {
+          seen.shown.push(w.id);
+          original();
+        };
+      }
     });
   });
   const page = await app.firstWindow();
