@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { persistedPath } from "../src/server/fullaccess/fullaccess.ts";
 import { expect, startCore, test, type Core } from "./core";
 
 /**
@@ -10,6 +11,9 @@ import { expect, startCore, test, type Core } from "./core";
  */
 
 const FAKE = path.resolve(import.meta.dirname, "../src/server/mcp/testing/fake-server.mjs");
+
+/** The vault's key in mcp.json, made the way the app makes it (on Windows, the long `\\?\` form). */
+const vaultKey = (vault: string) => persistedPath(fs.realpathSync.native(vault));
 
 let core: Core | undefined;
 test.afterEach(async () => {
@@ -56,7 +60,7 @@ test("a server added in Settings starts and lists its tools; pasted JSON adds an
   await tools.getByRole("combobox", { name: "boom" }).click();
   await page.getByRole("option", { name: "Off" }).click();
   await expect(row.getByText("6 tools")).toBeVisible();
-  expect(JSON.parse(fs.readFileSync(path.join(core.home, "appdata", "mcp.json"), "utf8")).vaults).toMatchObject({ [fs.realpathSync(path.join(core.home, "Phaethon", "default"))]: [{ id: "fake", disabled: ["boom"] }] });
+  expect(JSON.parse(fs.readFileSync(path.join(core.home, "appdata", "mcp.json"), "utf8")).vaults).toMatchObject({ [vaultKey(path.join(core.home, "Phaethon", "default"))]: [{ id: "fake", disabled: ["boom"] }] });
 
   await page.getByRole("button", { name: "Import JSON" }).click();
   const imp = page.getByRole("dialog", { name: "Import MCP servers" });
@@ -78,7 +82,7 @@ test("the agent's call of a server tool waits on a card; Always allow runs it an
       fs.mkdirSync(path.join(home, "appdata"), { recursive: true });
       fs.writeFileSync(
         path.join(home, "appdata", "mcp.json"),
-        JSON.stringify({ version: 1, vaults: { [fs.realpathSync(vault)]: [{ id: "fake", transport: "stdio", command: process.execPath, args: [FAKE], spaces: ["*"], approval: "ask" }] } }),
+        JSON.stringify({ version: 1, vaults: { [vaultKey(vault)]: [{ id: "fake", transport: "stdio", command: process.execPath, args: [FAKE], spaces: ["*"], approval: "ask" }] } }),
       );
     },
     env: { FAKE_MCP_LOG: "__HOME__/calls.jsonl" },
