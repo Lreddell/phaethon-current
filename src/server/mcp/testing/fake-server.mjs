@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import readline from "node:readline";
+import { pathToFileURL } from "node:url";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
@@ -142,7 +143,7 @@ function startStdio() {
   rl.on("close", () => process.exit(0));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === "--http") {
     const { port } = await startHttp(0);
     if (process.argv[3]) fs.writeFileSync(process.argv[3], String(port));
