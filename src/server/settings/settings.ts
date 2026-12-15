@@ -89,9 +89,17 @@ export function readSettings(): VaultSettings {
   let stamp: string;
   let text: string;
   try {
-    stamp = fileStamp(fs.statSync(file, { bigint: true }));
+    // On Windows changing a file in place and restoring its mtime can
+    // preserve every stat field. Reuse the parsed value only for equal bytes.
+    if (process.platform === "win32") {
+      text = fs.readFileSync(file, "utf8");
+      stamp = text;
+    } else {
+      stamp = fileStamp(fs.statSync(file, { bigint: true }));
+      if (settingsCache?.file === file && settingsCache.stamp === stamp) return { ...settingsCache.value };
+      text = fs.readFileSync(file, "utf8");
+    }
     if (settingsCache?.file === file && settingsCache.stamp === stamp) return { ...settingsCache.value };
-    text = fs.readFileSync(file, "utf8");
   } catch {
     if (settingsCache?.file === file) settingsCache = undefined;
     return out;

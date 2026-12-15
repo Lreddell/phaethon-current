@@ -64,7 +64,7 @@ test("calendar settings require review before creating and deleting events", asy
   expect(applied).toBe(1);
 
   await page.getByRole("button", { name: "Busy times" }).click();
-  await expect(page.getByText("Busy times (UTC)", { exact: true })).toBeVisible();
+  await expect(page.getByText("Busy times (local time)", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Details" }).click();
   await page.getByRole("button", { name: "Review deletion" }).click();
   await expect(page.getByRole("heading", { name: "Delete this calendar event?" })).toBeVisible();
