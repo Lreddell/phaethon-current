@@ -238,6 +238,7 @@ function TabStrip() {
   return (
     <PageTabList
       aria-label="Open pages"
+      onReorder={useNav.getState().reorderTab}
       onKeyDown={(e) => {
         if (e.key === "ArrowRight") cycle(1);
         else if (e.key === "ArrowLeft") cycle(-1);
