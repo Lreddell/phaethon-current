@@ -164,6 +164,8 @@ describe("system prompt", () => {
     expect(a.stable).toBe(b.stable);
     expect(a.stable).toBe(stablePrompt(true));
     expect(stablePrompt(false)).not.toContain("send_to_user");
+    // What the user sends as their own is written in their voice, not from a template.
+    for (const claude of [true, false]) expect(stablePrompt(claude)).toContain("Something the user will send as their own");
     expect(a.stable).toContain("# Explaining something");
     expect(a.stable).toContain("Length follows the material");
     expect(a.stable).not.toContain("keep replies short");
