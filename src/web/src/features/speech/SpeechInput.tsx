@@ -46,28 +46,32 @@ function DictationControls() {
   const duration = useRecording((s) => s.elapsed);
   const bytes = useRecording((s) => s.progress);
   const recording = phase === "recording" || phase === "paused";
+  if (!recording) {
+    const saving = phase === "saving";
+    const status = saving ? "Transcribing…" : bytes ? `Preparing voice · ${formatBytes(bytes)}` : "Opening microphone…";
+    return (
+      <div className="flex h-7 min-w-0 items-center gap-1">
+        <Button size="icon-xs" variant="ghost-muted" aria-label="Cancel dictation" title="Cancel dictation" onClick={cancelRecording}>
+          {saving ? <Spinner aria-hidden size="sm" /> : <Icon icon={icons.mic} />}
+        </Button>
+        <span role="status" className="truncate text-xs text-muted-foreground">{status}</span>
+      </div>
+    );
+  }
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
+    <div className="flex h-7 min-w-0 flex-1 items-center gap-2">
       <Button variant="outline" size="icon-xs" aria-label="Cancel dictation" title="Cancel dictation" onClick={cancelRecording}>
         <Icon icon={icons.close} />
       </Button>
-      {recording ? (
-        <>
-          <Waveform />
-          <span role="timer" className="text-muted-foreground text-xs tabular-nums">{clock(duration)}</span>
-          <Button size="icon-xs" variant="ghost-muted" onClick={pauseRecording}
-            aria-label={phase === "paused" ? "Resume dictation" : "Pause dictation"} title={phase === "paused" ? "Resume" : "Pause"}>
-            <Icon icon={phase === "paused" ? icons.play : icons.pause} />
-          </Button>
-          <Button size="icon-xs" aria-label="Stop recording" title="Stop and insert text" onClick={stopRecording}>
-            <Icon icon={icons.stop} />
-          </Button>
-        </>
-      ) : (
-        <span role="status" className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <Spinner />{phase === "saving" ? "Transcribing locally…" : bytes ? `Preparing voice · ${formatBytes(bytes)}` : "Opening microphone…"}
-        </span>
-      )}
+      <Waveform />
+      <span role="timer" className="text-muted-foreground text-xs tabular-nums">{clock(duration)}</span>
+      <Button size="icon-xs" variant="ghost-muted" onClick={pauseRecording}
+        aria-label={phase === "paused" ? "Resume dictation" : "Pause dictation"} title={phase === "paused" ? "Resume" : "Pause"}>
+        <Icon icon={phase === "paused" ? icons.play : icons.pause} />
+      </Button>
+      <Button size="icon-xs" aria-label="Stop recording" title="Stop and insert text" onClick={stopRecording}>
+        <Icon icon={icons.stop} />
+      </Button>
     </div>
   );
 }
