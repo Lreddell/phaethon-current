@@ -17,7 +17,7 @@ import { Loader, Row, SettingsGroup, SwitchRow, useLoad } from "./ui";
  * after the window closes, at login, automations paused).
  */
 
-type Kind = "reply" | "schedule" | "mail" | "reminder" | "digest" | "job";
+type Kind = import("#shared/host.ts").NotificationKind;
 type NotifySettings = { enabled: boolean; kinds: Record<Kind, boolean>; reminderMinutes: number; quiet: { from: string; to: string } | null };
 type BackgroundSettings = { keepRunning: boolean; openAtLogin: boolean; pausedUntil?: number };
 
@@ -27,6 +27,7 @@ const KINDS: { id: Kind; label: string; description?: string }[] = [
   { id: "schedule", label: "Scheduled tasks", description: "When one of your scheduled tasks runs." },
   { id: "mail", label: "Mail and messages", description: "When an email or a text is sent while you’re away, or fails to send." },
   { id: "digest", label: "Daily digest", description: "Your daily summary of upcoming events and tasks." },
+  { id: "canvas", label: "Canvas sync", description: "When your courses finish syncing while you’re away from Phaethon." },
   { id: "job", label: "Problems with automations", description: "When a scheduled task or daily review couldn’t run." },
 ];
 const LEADS = [5, 10, 15, 30, 60];
