@@ -1,4 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { FolderDialogs } from "@/features/record/FolderControls";
+import { useFeature } from "./experiments";
+import { useRecording } from "@/features/record/session";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { cleanMessage, FieldError, RowError } from "@/components/errors";
@@ -174,13 +177,15 @@ function ViewNav() {
   const view = useNav((s) => s.view);
   const settings = useNav((s) => s.settings !== null);
   const setView = useNav((s) => s.setView);
+  const record = useFeature("record");
+  const live = useRecording((s) => s.phase);
   const retap = useNav((s) => s.retapView);
   if (!space) return null;
   return (
     <RowHighlightGroup className="mt-1.5">
       <SidebarMenu aria-label="Views">
-        {VIEWS.filter((v) => v.id !== "chat" && (!v.edu || space.educationEnabled)).map((v) => {
-          const i = VIEWS.findIndex((x) => x.id === v.id);
+        {VIEWS.filter((v) => v.id !== "chat" && (!v.edu || space.educationEnabled) && (v.id !== "record" || record || live !== "idle")).map((v, pos) => {
+          const i = pos + 1;
           const active = !settings && view === v.id;
           return (
             <SidebarMenuItem key={v.id}>
@@ -193,7 +198,9 @@ function ViewNav() {
               >
                 <Icon icon={v.icon} />
                 <span className="flex-1">{v.label}</span>
-                <Keys keys={viewKeys(i).keys} className="opacity-0 transition-opacity group-hover/view:opacity-100" />
+                {v.id === "record" && live !== "idle"
+                  ? <span className="mr-1 size-2 rounded-full bg-destructive" aria-label="Recording session open" />
+                  : <Keys keys={viewKeys(i).keys} className="opacity-0 transition-opacity group-hover/view:opacity-100" />}
               </SidebarMenuButton>
             </SidebarMenuItem>
           );
@@ -281,6 +288,7 @@ export function Sidebar() {
         </SidebarMenuButton>
       </SidebarFooter>
       <NewSpaceDialog open={creating} onOpenChange={setCreating} />
+      <FolderDialogs />
       <ConfirmDeleteThread target={deleting} onClose={() => setDeleting(null)} onDeleted={filter.drop} refocus={() => listRef.current?.focusDeleted() ?? false} />
     </Panel>
   );

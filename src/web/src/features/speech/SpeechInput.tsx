@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useFeature } from "@/app/experiments";
+import { useRecording } from "@/features/record/session";
 import { SPEECH_MAX_SECONDS } from "#shared/speech";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -38,6 +40,8 @@ export function SpeechInput({ disabled, onTranscript, focusComposer, openSetup }
   focusComposer: () => void;
   openSetup: () => void;
 }) {
+  const enabled = useFeature("voice");
+  const occupied = useRecording((s) => s.phase !== "idle");
   const state = useQuery(window.phaethonDesktop ? SPEECH_STATUS : null, speechStatus);
   const [phase, setPhase] = useState<Phase | null>(null);
   const [modelBytes, setModelBytes] = useState<number | null>(null);
@@ -123,7 +127,7 @@ export function SpeechInput({ disabled, onTranscript, focusComposer, openSetup }
     } catch (e) { fail(e); }
   };
 
-  if (!state.data?.desktop) return null;
+  if (!state.data?.desktop || ((!enabled || occupied) && !phase)) return null;
   if (phase) return (
     <>
       {phase === "recording" ? <Button size="xs" variant="outline" onClick={stop}><Icon icon={icons.stop} />Stop recording</Button> : null}

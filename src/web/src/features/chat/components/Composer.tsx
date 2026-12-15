@@ -2,7 +2,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SpaceView } from "@/app/api";
 import { useViewActive } from "@/app/Header";
-import { chatKey, useNav, useOpenThread } from "@/app/store";
+import { useFiling } from "@/features/record/folders";
+import { DRAFT, chatKey, useNav, useOpenThread } from "@/app/store";
 import { ConnectionLost, FieldError } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -245,6 +246,13 @@ export function Composer({
     setText(next);
     setCaret(at);
   };
+  const ask = useFiling((s) => s.ask[space.id]);
+  useEffect(() => {
+    if (!ask || draftKey !== chatKey(space.id, DRAFT) || useFiling.getState().ask[space.id] !== ask) return;
+    useFiling.setState((s) => ({ ask: { ...s.ask, [space.id]: "" } }));
+    const next = [text.trimEnd(), "Read " + JSON.stringify(ask) + " and summarize the key points, decisions and next steps."].filter(Boolean).join("\n\n");
+    putText(next, next.length);
+  }, [ask, draftKey, space.id]);
   useLayoutEffect(() => {
     const at = caretAfter.current;
     const el = area.current;
