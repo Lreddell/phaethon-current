@@ -15,6 +15,8 @@ import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { threadLoad } from "../api";
 import { describeAgentError } from "../lib/agent-error";
+import { MentionText } from "@/features/people/MentionText";
+import { plainMentions } from "@/features/people/mentions";
 import { replyText, segments, type AssistantMessage as Reply, type Attachment, type UserMessage as Ask } from "../lib/timeline";
 import { useChats } from "../store";
 import { CopyButton } from "./CodeBlock";
@@ -157,7 +159,7 @@ export const UserMessage = memo(function UserMessage({ m, space, onEdit, canEdit
     <MessageMenu
       items={
         <>
-          <ContextMenuItem onClick={() => void copyText(m.text, "Message copied")}>
+          <ContextMenuItem onClick={() => void copyText(plainMentions(m.text), "Message copied")}>
             <Icon icon={icons.copy} />
             Copy
           </ContextMenuItem>
@@ -183,7 +185,7 @@ export const UserMessage = memo(function UserMessage({ m, space, onEdit, canEdit
           {m.attachments.length ? <Attachments list={m.attachments} space={space} /> : null}
           {m.text.trim() ? (
             <div className="max-w-full rounded-2xl bg-message px-3.5 py-2 text-base text-message-foreground">
-              <ClampedText text={m.text} lines={12} />
+              <ClampedText text={m.text} lines={12} render={(t) => <MentionText text={t} space={space} />} />
             </div>
           ) : null}
           {/* Under the bubble, out of the flow, so a hover row never pushes the reply down. */}
@@ -194,7 +196,7 @@ export const UserMessage = memo(function UserMessage({ m, space, onEdit, canEdit
                 <Icon icon={icons.edit} />
               </MessageAction>
             ) : null}
-            <CopyButton text={m.text} label="Copy message" />
+            <CopyButton text={plainMentions(m.text)} label="Copy message" />
           </div>
         </div>
       </motion.div>

@@ -94,6 +94,14 @@ test("an email the agent was asked to send counts down; Stop, Edit and Send work
   expect(sent[0]).toMatchObject({ to: ["dana@example.edu"], subject: "Out sick today (back tomorrow)", sender: "Alex Morgan <me@example.edu>" });
   const dana = JSON.parse(fs.readFileSync(path.join(core.home, "Phaethon/default/memory/people/dana-reyes.json"), "utf8"));
   expect(dana.interactions.at(-1)).toMatchObject({ channel: "email", direction: "out", summary: "Sent “Out sick today (back tomorrow)”" });
+
+  // Her name on the sent card opens her card beside the chat, with the email just sent in her history.
+  await card.getByRole("button", { name: "Show Dana Reyes" }).click();
+  const panel = page.getByRole("complementary", { name: "People" });
+  await expect(panel.getByRole("heading", { name: "Dana Reyes" })).toBeVisible();
+  await expect(panel.getByText("manager")).toBeVisible();
+  await expect(panel.getByText("dana@example.edu")).toBeVisible();
+  await expect(panel.locator('[data-slot="person-history"]')).toContainText("Sent “Out sick today (back tomorrow)”");
 });
 
 test("a draft never sends by itself; the agent's memory shows under the reply with Undo", async ({ page }) => {
@@ -247,12 +255,26 @@ test("an email can carry files from the space: each opens in the viewer before i
   await attached.getByRole("button", { name: "Remove draft-old.txt" }).click();
   await expect(attached.getByRole("button", { name: /^draft-old\.txt/ })).toHaveCount(0);
 
+  // One more from the computer, with the paperclip: saved in the space's attachments, then on the email.
+  const chooser = page.waitForEvent("filechooser");
+  await card.getByRole("button", { name: "Attach files" }).click();
+  await (await chooser).setFiles({ name: "budget.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("cells") });
+  await expect(attached.getByRole("button", { name: /^budget\.xlsx/ })).toBeVisible();
+
+  // Cc and Bcc open beside To; an address typed there becomes a recipient.
+  await card.getByRole("button", { name: "Bcc", exact: true }).click();
+  await card.getByRole("textbox", { name: "Add a Bcc recipient" }).fill("records@example.edu");
+  await card.getByRole("textbox", { name: "Add a Bcc recipient" }).press("Enter");
+  await expect(card.locator('[data-slot="recipient"]', { hasText: "records@example.edu" })).toBeVisible();
+
   await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
   await expect(card.locator('[data-slot="draft-status"]')).toHaveText(/^Sent/, { timeout: 15_000 });
   const sent = sentLines(mailFile);
   expect(sent).toHaveLength(1);
-  expect(sent[0].attachments).toHaveLength(1);
+  expect(sent[0].bcc).toEqual(["records@example.edu"]);
+  expect(sent[0].attachments).toHaveLength(2);
   expect(sent[0].attachments[0]).toMatch(/essay-notes\.md$/);
+  expect(sent[0].attachments[1]).toMatch(/attachments\/\d{4}-\d{2}-\d{2}\/budget\.xlsx$/);
 });
 
 test("moving mail and saving an attachment only happen after Approve on their cards; Decline changes nothing", async ({ page }) => {

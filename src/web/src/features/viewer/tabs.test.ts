@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeIn, closeOthersIn, MAX_FILES, NO_TABS, openIn, parseTabs, showIn, withSpace } from "./tabs";
+import { closeIn, closeOthersIn, MAX_FILES, NO_TABS, openIn, parseTabs, personOfTab, personTab, showIn, withSpace } from "./tabs";
 
 describe("a space's file tabs", () => {
   it("opens a file after the one on show, and shows one already open instead of adding it", () => {
@@ -69,5 +69,14 @@ describe("saved tabs read back", () => {
   it("keeps only the spaces that still exist", () => {
     const saved = { school: { files: ["a"], active: "a" }, old: { files: ["b"], active: "b" } };
     expect(parseTabs(saved, ["school", "work"])).toEqual({ school: { files: ["a"], active: "a" } });
+  });
+
+  it("a person's card is a tab beside the files, told apart by its form", () => {
+    const tabs = openIn(openIn(NO_TABS, "notes/a.md"), personTab("morgan-lee"));
+    expect(tabs).toEqual({ files: ["notes/a.md", "person:morgan-lee"], active: "person:morgan-lee" });
+    expect(personOfTab("person:morgan-lee")).toBe("morgan-lee");
+    expect(personOfTab("notes/a.md")).toBeNull();
+    expect(personOfTab("person:notes/a.md")).toBeNull();
+    expect(personOfTab("person:")).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useNav, useOpenThread } from "@/app/store";
-import { copyText, FileChip } from "@/components/file-chip";
+import { copyText } from "@/components/file-chip";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { MailMark, appLabel } from "@/components/mail-mark";
@@ -16,11 +16,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/core";
 import { fetchQuery, getQueryData, setQueryData } from "@/lib/query";
+import { seenIn } from "@/features/people/labels";
 import { cn } from "@/lib/utils";
-import { formatBytes } from "@/features/chat/lib/attachments";
-import { ActionBar, Chip, Countdown, Line, clock, inlineField, mmss, useNow } from "./ComposeParts";
+import { ActionBar, AttachButton, Countdown, DraftFiles, Line, Token, clock, inlineField, mmss, useNow } from "./ComposeParts";
 import {
   accountsFor,
+  attachToDraft,
   discardDraft,
   draftForBlock,
   getDraft,
@@ -51,9 +52,10 @@ import {
 const PEOPLE_KEY = ["people:list"] as const;
 const draftKey = (space: string, id: string) => ["mail:draft", space, id] as const;
 
-function namesFrom(list: PersonListed[] | undefined): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const p of list ?? []) for (const e of p.emails) m.set(e.toLowerCase(), p.name);
+type Known = { name: string; id: string; spaces: string[] };
+function namesFrom(list: PersonListed[] | undefined): Map<string, Known> {
+  const m = new Map<string, Known>();
+  for (const p of list ?? []) for (const e of p.emails) m.set(e.toLowerCase(), { name: p.name, id: p.id, spaces: p.spaces });
   return m;
 }
 
@@ -83,14 +85,15 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<MailAccount[]>(() => getQueryData<MailAccount[]>(["mail:accounts", space]) ?? []);
-  const [names, setNames] = useState<Map<string, string>>(() => namesFrom(getQueryData<PersonListed[]>(PEOPLE_KEY)));
-  const [adding, setAdding] = useState("");
+  const [names, setNames] = useState<Map<string, Known>>(() => namesFrom(getQueryData<PersonListed[]>(PEOPLE_KEY)));
   const [subject, setSubject] = useState(initial?.subject ?? "");
   const [body, setBody] = useState(initial?.body ?? "");
   const [showCc, setShowCc] = useState(false);
+  const [showBcc, setShowBcc] = useState(false);
   const [custom, setCustom] = useState<string | null>(null);
   const spaceName = useNav((s) => s.spaces.data?.find((x) => x.id === space));
   const openSettings = useNav((s) => s.openSettings);
+  const openPerson = useNav((s) => s.openPerson);
   const draftId = d?.id ?? id;
   const now = useNow(d?.status === "scheduled" ? 250 : null);
   const left = d?.sendAt !== undefined ? d.sendAt - now : 0;
@@ -123,7 +126,8 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
     if (!d || editingRef.current) return;
     setSubject(d.subject);
     setBody(d.body);
-    if (d.cc.length || d.bcc.length) setShowCc(true);
+    if (d.cc.length) setShowCc(true);
+    if (d.bcc.length) setShowBcc(true);
   }, [d?.updated]);
 
   // The core owns the countdown; follow it, faster near the end.
@@ -170,11 +174,24 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
   const flush = async () => {
     if (dirty) await updateDraft(space, draftId, { subject, body }).then(setD);
   };
-  const addRecipients = (field: "to" | "cc", text: string) => {
-    const add = splitList(text);
-    if (!add.length) return;
-    void save({ [field]: [...d[field], ...add] });
-    setAdding("");
+  const addRecipients = (field: "to" | "cc" | "bcc", text: string) => {
+    const add = splitList(text).filter((a) => !d[field].includes(a));
+    if (add.length) void save({ [field]: [...d[field], ...add] });
+  };
+  /** A recipient as a token: the name from People, else the address marked as someone Phaethon doesn't know. */
+  const tokenFor = (field: "to" | "cc" | "bcc", a: string) => {
+    const p = names.get(a.toLowerCase());
+    const open = p && seenIn(p, space) ? () => openPerson(space, p.id) : undefined;
+    return (
+      <Token
+        key={a}
+        text={p?.name ?? a}
+        detail={p ? a : "not in People"}
+        warn={!p}
+        onOpen={open}
+        onRemove={editable ? () => void save({ [field]: d[field].filter((x) => x !== a) }) : undefined}
+      />
+    );
   };
   const send = () =>
     run(
@@ -224,7 +241,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           {announce}
         </span>
         {/* Where it belongs: status, the space, and the account it goes from. */}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {d.status === "scheduled" ? (
               <Countdown left={left} total={total} />
@@ -232,7 +249,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
               <Spinner size="sm" className="text-muted-foreground" />
             ) : (
               // The account's own mark is on the right, beside its address; here, only what state it's in.
-              <Icon icon={d.status === "sent" ? icons.done : d.status === "failed" ? icons.failed : icons.mail} className={cn("size-4.5 shrink-0", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground")} />
+              <Icon icon={d.status === "sent" ? icons.done : d.status === "failed" ? icons.failed : icons.mail} className={cn("size-4 shrink-0", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground")} />
             )}
             <span className={cn("shrink-0 font-medium text-sm", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : d.status === "scheduled" ? "text-primary" : "text-foreground")} data-slot="draft-status">
               {d.status === "scheduled" ? <LiveFigures text={status} /> : status}
@@ -246,7 +263,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           </div>
           {editable && accounts.length > 1 ? (
             <Menu>
-              <MenuTrigger render={<Button size="xs" variant="ghost-muted" className="min-w-0 gap-1.5" aria-label={`From ${d.sender}. Change account`} />}>
+              <MenuTrigger render={<Button size="xs" variant="ghost-muted" className="-me-1.5 min-w-0 gap-1.5" aria-label={`From ${d.sender}. Change account`} />}>
                 <MailMark provider={d.provider} className="size-4" />
                 <span className="min-w-0 truncate">{fromAddress}</span>
                 <Icon icon={icons.chevronsUpDown} />
@@ -269,81 +286,53 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           )}
         </div>
 
-        <Line label="To" htmlFor={`to-${draftId}`}>
-          {d.to.map((a) => {
-            const name = names.get(a.toLowerCase());
-            return (
-              <Chip key={a} text={name ?? a} sub={name ? a : "not in People"} warn={!name} onRemove={editable ? () => void save({ to: d.to.filter((x) => x !== a) }) : undefined} />
-            );
-          })}
+        <Line
+          label="To"
+          htmlFor={`to-${draftId}`}
+          end={
+            editable && (!showCc || !showBcc) ? (
+              <>
+                {!showCc ? (
+                  <button type="button" onClick={() => setShowCc(true)} className="flex h-6 items-center rounded-md px-1.5 text-muted-foreground text-xs hover:bg-accent hover:text-foreground">
+                    Cc
+                  </button>
+                ) : null}
+                {!showBcc ? (
+                  <button type="button" onClick={() => setShowBcc(true)} className="flex h-6 items-center rounded-md px-1.5 text-muted-foreground text-xs hover:bg-accent hover:text-foreground">
+                    Bcc
+                  </button>
+                ) : null}
+              </>
+            ) : undefined
+          }
+        >
+          {d.to.map((a) => tokenFor("to", a))}
           {(d.missing ?? []).map((n) => (
-            <Chip key={n} text={n} sub="add their address" warn />
+            <Token key={`missing:${n}`} text={n} detail="add their address" warn />
           ))}
-          {editable ? (
-            <Input
-              id={`to-${draftId}`}
-              unstyled
-              nativeInput
-              value={adding}
-              placeholder={d.missing?.length ? "Type their address" : d.to.length ? "Add" : "Add a recipient"}
-              aria-label="Add a recipient"
-              onChange={(e) => setAdding(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === "," || e.key === "Tab") {
-                  if (adding.trim()) {
-                    e.preventDefault();
-                    addRecipients("to", adding);
-                  }
-                } else if (e.key === "Backspace" && !adding && d.to.length) void save({ to: d.to.slice(0, -1) });
-              }}
-              onBlur={() => addRecipients("to", adding)}
-              className={cn(inlineField, "flex-1", d.to.length || d.missing?.length ? "min-w-20" : "min-w-32")}
-            />
-          ) : null}
-          {editable && !showCc ? (
-            <button type="button" onClick={() => setShowCc(true)} className="ms-auto flex h-7 shrink-0 items-center rounded-md px-1.5 text-muted-foreground text-xs hover:bg-accent hover:text-foreground">
-              Cc
-            </button>
-          ) : null}
+          {editable ? <AddRecipient id={`to-${draftId}`} label="Add a recipient" placeholder={d.missing?.length ? "Type their address" : d.to.length ? "" : "Name or address"} onAdd={(t) => addRecipients("to", t)} onBackspace={d.to.length ? () => void save({ to: d.to.slice(0, -1) }) : undefined} /> : null}
         </Line>
         {showCc ? (
-          <Line label="Cc">
-            {d.cc.map((a) => {
-              const name = names.get(a.toLowerCase());
-              return (
-                <Chip key={a} text={name ?? a} sub={name ? a : undefined} onRemove={editable ? () => void save({ cc: d.cc.filter((x) => x !== a) }) : undefined} />
-              );
-            })}
-            {editable ? (
-              <Input
-                unstyled
-                nativeInput
-                aria-label="Add a Cc recipient"
-                placeholder="Add"
-                onKeyDown={(e) => {
-                  const t = e.currentTarget;
-                  if ((e.key === "Enter" || e.key === ",") && t.value.trim()) {
-                    e.preventDefault();
-                    addRecipients("cc", t.value);
-                    t.value = "";
-                  }
-                }}
-                onBlur={(e) => {
-                  addRecipients("cc", e.currentTarget.value);
-                  e.currentTarget.value = "";
-                }}
-                className={cn(inlineField, "min-w-20 flex-1")}
-              />
-            ) : null}
+          <Line label="Cc" htmlFor={`cc-${draftId}`}>
+            {d.cc.map((a) => tokenFor("cc", a))}
+            {editable ? <AddRecipient id={`cc-${draftId}`} label="Add a Cc recipient" onAdd={(t) => addRecipients("cc", t)} onBackspace={d.cc.length ? () => void save({ cc: d.cc.slice(0, -1) }) : undefined} /> : null}
           </Line>
         ) : null}
-        <Line label="Subject" htmlFor={`subject-${draftId}`}>
+        {showBcc ? (
+          <Line label="Bcc" htmlFor={`bcc-${draftId}`}>
+            {d.bcc.map((a) => tokenFor("bcc", a))}
+            {editable ? <AddRecipient id={`bcc-${draftId}`} label="Add a Bcc recipient" onAdd={(t) => addRecipients("bcc", t)} onBackspace={d.bcc.length ? () => void save({ bcc: d.bcc.slice(0, -1) }) : undefined} /> : null}
+          </Line>
+        ) : null}
+        {/* The subject reads as the email's title, with no label of its own. */}
+        <Line>
           {editable ? (
             <Input
               id={`subject-${draftId}`}
               unstyled
               nativeInput
               value={subject}
+              placeholder="Subject"
               aria-label="Subject"
               onFocus={() => (editingRef.current = true)}
               onChange={(e) => setSubject(e.target.value)}
@@ -357,7 +346,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
             <span className="min-w-0 py-1 font-medium text-sm leading-5 wrap-anywhere">{d.subject || "(no subject)"}</span>
           )}
         </Line>
-        <div className="border-t px-4 py-3" data-slot="draft-body">
+        <div className="flex flex-col gap-3 border-t px-4 py-3" data-slot="draft-body">
           {editable ? (
             <Textarea
               unstyled
@@ -374,38 +363,8 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           ) : (
             <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">{d.body}</p>
           )}
+          <DraftFiles space={space} files={d.attachments ?? []} busy={!!busy} onRemove={editable ? (path) => void save({ attachments: d.attachments!.filter((x) => x.path !== path).map((x) => x.path) }) : undefined} />
         </div>
-
-        {d.attachments?.length ? (
-          <div role="group" aria-label="Attachments" className="flex min-w-0 flex-wrap items-center gap-1.5 border-t px-4 py-2.5" data-slot="draft-attachments">
-            {d.attachments.map((a) => (
-              <span key={a.path} className="inline-flex h-7 max-w-full min-w-0 items-center overflow-hidden rounded-lg border bg-background">
-                {/* Opens in Phaethon's viewer, so what goes out can be checked first. */}
-                <FileChip
-                  space={space}
-                  path={a.path}
-                  className={cn("h-full min-w-0 rounded-none border-0 bg-transparent", !editable && "pe-2.5")}
-                  label={
-                    <>
-                      {a.name} <span className="text-subtle-foreground">{formatBytes(a.size)}</span>
-                    </>
-                  }
-                />
-                {editable ? (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${a.name}`}
-                    disabled={!!busy}
-                    onClick={() => void save({ attachments: d.attachments!.filter((x) => x.path !== a.path).map((x) => x.path) })}
-                    className="flex h-full w-7 shrink-0 items-center justify-center border-s text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                  >
-                    <Icon icon={icons.close} className="size-3.5" />
-                  </button>
-                ) : null}
-              </span>
-            ))}
-          </div>
-        ) : null}
 
         {d.review && editable ? (
           <div className="flex flex-col gap-1 border-t px-4 py-2.5 text-xs" data-slot="draft-review">
@@ -449,7 +408,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
             </>
           ) : editable ? (
             <>
-              <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a) ?? a).join(", ")}` : "Send (add a recipient first)"}>
+              <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a.toLowerCase())?.name ?? a).join(", ")}` : "Send (add a recipient first)"}>
                 <Icon icon={icons.mailSend} />
                 {d.status === "failed" ? "Try again" : "Send"}
               </Button>
@@ -492,9 +451,12 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
                   </Button>
                 </form>
               )}
-              <Button size="icon-sm" variant="ghost-destructive" className="ml-auto" aria-label="Discard this email" pending={busy === "discard"} onClick={() => void run("discard", () => discardDraft(space, draftId), "Couldn’t discard it")}>
-                <Icon icon={icons.delete} />
-              </Button>
+              <span className="ms-auto flex items-center gap-0.5">
+                <AttachButton disabled={!!busy} onFiles={(files) => run("save", () => attachToDraft(space, draftId, files), "Couldn’t attach it")} />
+                <Button size="icon-sm" variant="ghost-destructive" aria-label="Discard this email" pending={busy === "discard"} onClick={() => void run("discard", () => discardDraft(space, draftId), "Couldn’t discard it")}>
+                  <Icon icon={icons.delete} />
+                </Button>
+              </span>
             </>
           ) : d.status === "sent" ? (
             <span className="text-muted-foreground text-xs">
@@ -511,6 +473,36 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
         </ActionBar>
       </Surface>
     </motion.div>
+  );
+}
+
+/** The field at the end of a line of recipients: Enter, a comma or leaving it adds what was typed; Backspace in it, empty, takes the last one off. */
+function AddRecipient({ id, label, placeholder = "", onAdd, onBackspace }: { id: string; label: string; placeholder?: string; onAdd: (text: string) => void; onBackspace?: () => void }) {
+  // Beside recipients it takes only the room left on their last line (none needed until it's focused), so it never adds an empty line (its gap goes too); alone, it shows its hint.
+  const [value, setValue] = useState("");
+  const add = () => {
+    if (!value.trim()) return;
+    onAdd(value);
+    setValue("");
+  };
+  return (
+    <Input
+      id={id}
+      unstyled
+      nativeInput
+      value={value}
+      placeholder={placeholder}
+      aria-label={label}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        if ((e.key === "Enter" || e.key === "," || e.key === "Tab") && value.trim()) {
+          e.preventDefault();
+          add();
+        } else if (e.key === "Backspace" && !value) onBackspace?.();
+      }}
+      onBlur={add}
+      className={cn(inlineField, "flex-1", placeholder ? "min-w-32" : "-ms-1 w-0 focus-within:ms-0 focus-within:min-w-24")}
+    />
   );
 }
 

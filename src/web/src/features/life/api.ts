@@ -89,8 +89,14 @@ export type Person = {
 };
 export type PersonListed = Person & { interactionCount: number };
 
+/** A Messages conversation, verified for the space, that the person is in. */
+export type PersonConversation = { ref: string; name: string; group: boolean; members: number; last: number; service: string };
+export type PersonView = { person: Person; conversations: PersonConversation[] };
+
 export const listPeople = (space?: string) => invoke<PersonListed[]>("people_list", space ? { space } : {});
 export const getPerson = (id: string) => invoke<Person>("person_get", { id });
+/** A person as `space` sees them; refused when the space may not. */
+export const viewPerson = (id: string, space: string) => invoke<PersonView>("person_view", { id, space });
 export const createPerson = (name: string, space: string) => write("people:", invoke<Person>("person_create", { name, space }));
 export const savePerson = (person: Person) => write("people:", invoke<Person>("person_save", { person }));
 export const deletePerson = (id: string) => write("people:", invoke<boolean>("person_delete", { id }));
@@ -156,6 +162,8 @@ export const getDraft = (space: string, id: string) => invoke<Draft>("mail_draft
 export const draftForBlock = (space: string, code: string, thread?: string) => invoke<Draft>("mail_draft_for_block", { space, code, ...(thread ? { thread } : {}) });
 export const accountsFor = (space: string) => invoke<MailAccount[]>("mail_accounts_for", { space });
 export const updateDraft = (space: string, id: string, patch: DraftPatch) => invoke<Draft>("mail_draft_update", { space, id, patch });
+/** Files picked on the card: saved in the space and attached. */
+export const attachToDraft = (space: string, id: string, files: { name: string; data: string }[]) => invoke<Draft>("mail_draft_attach", { space, id, files });
 export const sendDraft = (space: string, id: string, now = false) => invoke<Draft>("mail_draft_send", { space, id, now });
 /** A move or a saved attachment the agent asked for; nothing happens until it is approved. */
 export type MailAction = {

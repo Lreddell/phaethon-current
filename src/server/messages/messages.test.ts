@@ -11,6 +11,8 @@ import { decodeAttributedBody, listChats, readMessages } from "./db.ts";
 import { attributedBody, writeFakeContacts, writeFakeMessages } from "./fake.ts";
 import { createText, disarmAllTexts, discardText, readText, recoverTexts, sendTextDraft, stopText, updateText } from "./outbox.ts";
 import { runMessagesTool, messagesDetail } from "./tools.ts";
+import { handlerFor } from "../rpc/registry.ts";
+import "../people/commands.ts";
 
 const env = tempHome();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-messages-"));
@@ -260,4 +262,52 @@ describe("texting", () => {
     expect(readText("work", future.id).status).toBe("scheduled");
   });
 
+  it("files from the space go with a text, alone or before its words, and are confirmed from chat.db", async () => {
+    const files = path.join(spaceDir("work"), "files");
+    fs.mkdirSync(files, { recursive: true });
+    fs.writeFileSync(path.join(files, "photo.jpg"), "jpeg bytes");
+    fs.writeFileSync(path.join(files, "notes.pdf"), "pdf bytes");
+    const r = await runMessagesTool("draft_message", { to: "Dana", text: "", attachments: ["files/photo.jpg"], intent: "draft" }, ctx("work"));
+    expect(r.text).toMatch(/text to Dana Reyes with photo\.jpg/);
+    const alone = readText("work", (r.records[0] as { id: string }).id);
+    expect(alone).toMatchObject({ text: "", attachments: [{ path: "files/photo.jpg", name: "photo.jpg", size: 10 }] });
+    // Taking the last file off a text with no words leaves nothing to send: refused.
+    expect(() => updateText("work", alone.id, { attachments: [] })).toThrow(/empty/);
+    const both = updateText("work", alone.id, { text: "From today", attachments: ["files/photo.jpg", "files/notes.pdf"] });
+    expect(both.attachments?.map((a) => a.name)).toEqual(["photo.jpg", "notes.pdf"]);
+    expect((await sendTextDraft("work", both.id, 0)).status).toBe("sent");
+    expect(sent()).toEqual([expect.objectContaining({ chat: DANA_CHAT, text: "From today", files: ["photo.jpg", "notes.pdf"] })]);
+    expect(readText("work", both.id).note).toBeUndefined();
+    expect(readPerson("dana-reyes")!.interactions.at(-1)).toMatchObject({ summary: "Texted: “From today” with 2 files" });
+  });
+
+  it("a file outside the space or moved away before sending stops the send with its name", async () => {
+    expect(() => createText("work", { to: "Dana", text: "x", attachments: ["../school/files/a.txt"] }, { intent: "draft" })).toThrow(/inside this space/);
+    expect(() => createText("work", { to: "Dana", text: "x", attachments: Array.from({ length: 11 }, (_, i) => `files/${i}.txt`) }, { intent: "draft" })).toThrow("Attach at most 10 files to one text.");
+    const file = path.join(spaceDir("work"), "files", "gone.txt");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "soon gone");
+    const d = createText("work", { to: "Dana", text: "here it is", attachments: ["files/gone.txt"] }, { intent: "draft" });
+    fs.rmSync(file);
+    const out = await sendTextDraft("work", d.id, 0);
+    expect(out).toMatchObject({ status: "failed", error: "“gone.txt” isn’t at files/gone.txt anymore, so nothing was sent. Remove it or put it back, then send again." });
+    expect(sent()).toEqual([]);
+  });
+
+});
+
+describe("a person's panel", () => {
+  const view = (id: string, space: string) => handlerFor("person_view")!({ id, space }, {} as never) as { person: { name: string }; conversations: { name: string; group: boolean }[] };
+
+  it("shows the card and the conversations, verified for the space, that they're in", () => {
+    const v = view("dana-reyes", "work");
+    expect(v.person.name).toBe("Dana Reyes");
+    // Dana is in the group too, but it is verified only for school.
+    expect(v.conversations.map((c) => c.group)).toEqual([false]);
+  });
+
+  it("refuses a space that may not see them", () => {
+    expect(() => view("dana-reyes", "school")).toThrow(/isn’t in People for this space/);
+    expect(() => view("nobody", "work")).toThrow(/isn’t in People for this space/);
+  });
 });

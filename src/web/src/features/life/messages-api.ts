@@ -61,7 +61,9 @@ export type TextDraft = {
   group: boolean;
   members: Who[];
   service: string;
+  /** May be empty when files go alone. */
   text: string;
+  attachments?: { path: string; name: string; size: number }[];
   intent: "draft" | "send";
   status: TextStatus;
   sendAt?: number;
@@ -73,7 +75,10 @@ export type TextDraft = {
 };
 
 export const getText = (space: string, id: string) => invoke<TextDraft>("message_draft_get", { space, id });
-export const updateText = (space: string, id: string, text?: string) => invoke<TextDraft>("message_draft_update", { space, id, ...(text === undefined ? {} : { text }) });
+/** `attachments`: the files to keep, by their place in the space. */
+export const updateText = (space: string, id: string, patch: { text?: string; attachments?: string[] } = {}) => invoke<TextDraft>("message_draft_update", { space, id, ...patch });
+/** Files picked on the card: saved in the space and added. */
+export const attachToText = (space: string, id: string, files: { name: string; data: string }[]) => invoke<TextDraft>("message_draft_attach", { space, id, files });
 export const sendText = (space: string, id: string, now = false) => invoke<TextDraft>("message_draft_send", { space, id, now });
 export const stopText = (space: string, id: string) => invoke<TextDraft>("message_draft_stop", { space, id });
 export const discardText = (space: string, id: string) => invoke<TextDraft>("message_draft_discard", { space, id });

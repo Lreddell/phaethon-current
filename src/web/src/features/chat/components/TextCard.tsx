@@ -9,32 +9,72 @@ import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { Card as Surface } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { errorText } from "@/lib/core";
 import { getQueryData, setQueryData } from "@/lib/query";
 import { cn } from "@/lib/utils";
-import { discardText, formatHandle, getText, sendText, stopText, updateText, type TextDraft, type Who } from "@/features/life/messages-api";
-import { ActionBar, Chip, Countdown, Line, clock, mmss, useNow } from "./ComposeParts";
+import { initials } from "@/features/settings/life/shared";
+import { attachToText, discardText, formatHandle, getText, sendText, stopText, updateText, type TextDraft, type Who } from "@/features/life/messages-api";
+import { ActionBar, AttachButton, Countdown, DraftFiles, clock, mmss, useNow } from "./ComposeParts";
 
 /**
  * The text card: a message for one of the space's verified Messages
- * conversations, made by the agent's `draft_message`. It shows exactly where it
- * goes (the person, or the group and everyone in it, each as Phaethon knows
- * them) and what it says. A text the agent was asked to send counts down here
- * (Stop, Edit, Send now) and nothing goes before the count ends; a draft goes
- * only when the person presses Send.
+ * conversations, made by the agent's `draft_message`. It reads like the
+ * conversation in Messages: who it goes to at the top (the person, or the
+ * group with everyone in it, each marked as Phaethon knows them), and the
+ * message as the person's own bubble, edited in place, with any files above
+ * it. A text the agent was asked to send counts down (Stop, Edit, Send now)
+ * and nothing goes before the count ends; a draft goes only when the person
+ * presses Send.
  */
 
 const textKey = (space: string, id: string) => ["messages:text", space, id] as const;
-const SHOWN_MEMBERS = 6;
+/** Members named in a group's line before the rest are summed up. */
+const SHOWN_MEMBERS = 7;
 
-/** A member as Phaethon knows them: in People, in Contacts, or an unknown number. */
-function MemberChip({ who, lead }: { who: Who; lead?: boolean }) {
-  const number = who.source !== "unknown" ? formatHandle(who.handle) : undefined;
-  if (who.source === "people") return <Chip text={who.name} sub={lead ? number : undefined} icon={icons.verified} iconLabel="In People" iconClass="text-primary" />;
-  if (who.source === "contacts") return <Chip text={who.name} sub={lead ? number : undefined} icon={icons.verified} iconLabel="In Contacts, not in People" iconClass="text-muted-foreground" />;
-  return <Chip text={who.name} sub="unknown number" warn icon={icons.warning} iconClass="text-warning-foreground" />;
+const sourceWord = (w: Who) => (w.source === "people" ? "In People" : w.source === "contacts" ? "In Contacts" : "Not in your contacts");
+
+/** A face for one member: initials, or a person mark for a number Phaethon can't name. */
+function Face({ who, className }: { who?: Who; className?: string }) {
+  return (
+    <span aria-hidden className={cn("flex shrink-0 items-center justify-center rounded-full font-medium", who && who.source !== "unknown" ? "bg-muted text-muted-foreground" : "bg-warning/15 text-warning-foreground", className)}>
+      {who && who.source !== "unknown" ? initials(who.name) : <Icon icon={icons.person} className="size-[55%]" />}
+    </span>
+  );
+}
+
+/** One person's face, or a group's mark. */
+function ConversationFace({ d }: { d: TextDraft }) {
+  if (!d.group) return <Face who={d.members[0]} className="size-9 text-xs" />;
+  return (
+    <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+      <Icon icon={icons.group} className="size-4.5" />
+    </span>
+  );
+}
+
+/** A member in the group's line: a check for someone known, a warning and their number for someone who isn't. */
+function MemberInline({ who, onOpen }: { who: Who; onOpen?: () => void }) {
+  const unknown = who.source === "unknown";
+  return (
+    <span className={cn("whitespace-nowrap", unknown && "text-warning-foreground")} data-slot="text-member" data-source={who.source}>
+      <Icon
+        icon={unknown ? icons.warning : icons.verified}
+        className={cn("me-0.5 inline size-3 align-[-2px]", who.source === "people" ? "text-primary" : who.source === "contacts" ? "text-subtle-foreground" : "")}
+        aria-label={sourceWord(who)}
+      />
+      {onOpen ? <PersonButton name={who.name} onOpen={onOpen} /> : who.name}
+    </span>
+  );
+}
+
+/** A name Phaethon knows from People: it opens their card beside the chat. */
+function PersonButton({ name, onOpen, className }: { name: string; onOpen: () => void; className?: string }) {
+  return (
+    <button type="button" onClick={onOpen} aria-label={`Show ${name}`} data-slot="person-link" className={cn("rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:underline", className)}>
+      {name}
+    </button>
+  );
 }
 
 export function TextCard({ space, id, intent }: { space: string; id: string; intent?: "draft" | "send" }) {
@@ -47,6 +87,7 @@ export function TextCard({ space, id, intent }: { space: string; id: string; int
   const [busy, setBusy] = useState<string | null>(null);
   const [text, setText] = useState(d?.text ?? "");
   const spaceName = useNav((s) => s.spaces.data?.find((x) => x.id === space));
+  const openPerson = useNav((s) => s.openPerson);
   const now = useNow(d?.status === "scheduled" ? 250 : null);
   const left = d?.sendAt !== undefined ? d.sendAt - now : 0;
   const live = d?.status === "scheduled" || d?.status === "sending";
@@ -111,8 +152,9 @@ export function TextCard({ space, id, intent }: { space: string; id: string; int
     return saving.current.then(go).finally(() => setBusy(null));
   };
   const flush = async () => {
-    if (text !== d.text) setD(await updateText(space, id, text));
+    if (text !== d.text) setD(await updateText(space, id, { text }));
   };
+  const files = d.attachments ?? [];
   const total = d.sendAt !== undefined ? Math.max(1, d.sendAt - d.updated) : 1;
   const status =
     d.status === "scheduled"
@@ -127,19 +169,24 @@ export function TextCard({ space, id, intent }: { space: string; id: string; int
               ? "Ready to send"
               : "Draft";
   const service = d.service === "SMS" ? "SMS" : d.service === "RCS" ? "RCS" : "iMessage";
+  // The person's own bubble, in the colour Messages gives it.
+  const bubble = service === "iMessage" ? "bg-primary text-primary-foreground placeholder:text-primary-foreground/65" : "bg-success text-white placeholder:text-white/70";
+  const nothing = !text.trim() && !files.length;
 
   if (d.status === "discarded") {
     return (
       <div className="my-1 flex min-h-8 items-center gap-3 text-muted-foreground text-sm">
         <Icon icon={icons.message} className="ml-0.5 size-4" />
         <span className="shrink-0">Discarded text to {d.chatName}</span>
-        <span className="min-w-0 truncate text-foreground">{d.text}</span>
+        <span className="min-w-0 truncate text-foreground">{d.text || (files.length === 1 ? files[0]!.name : `${files.length} files`)}</span>
       </div>
     );
   }
 
+  const one = !d.group ? d.members[0] : undefined;
   const members = d.members.slice(0, d.members.length > SHOWN_MEMBERS ? SHOWN_MEMBERS - 1 : SHOWN_MEMBERS);
   const more = d.members.slice(members.length);
+  const unknown = d.members.filter((m) => m.source === "unknown").length;
 
   return (
     <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 460, damping: 36 }} className="my-3">
@@ -147,71 +194,92 @@ export function TextCard({ space, id, intent }: { space: string; id: string; int
         <span className="sr-only" aria-live="polite">
           {announce}
         </span>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {d.status === "scheduled" ? (
-              <Countdown left={left} total={total} />
-            ) : d.status === "sending" ? (
-              <Spinner size="sm" className="text-muted-foreground" />
-            ) : (
-              <Icon icon={d.status === "sent" ? icons.done : d.status === "failed" ? icons.failed : icons.message} className={cn("size-4.5 shrink-0", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground")} />
-            )}
-            <span className={cn("shrink-0 font-medium text-sm", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : d.status === "scheduled" ? "text-primary" : "text-foreground")} data-slot="text-status">
-              {d.status === "scheduled" ? <LiveFigures text={status} /> : status}
+
+        {/* Who it goes to, as Messages heads a conversation. */}
+        <div className="flex min-w-0 items-center gap-3 px-4 py-2.5" data-slot="text-to">
+          <ConversationFace d={d} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1 font-medium text-sm">
+              <span className="sr-only">To </span>
+              {one?.personId ? (
+                <PersonButton name={d.chatName} onOpen={() => openPerson(space, one.personId!)} className="min-w-0 truncate" />
+              ) : (
+                <span className="min-w-0 truncate">{d.chatName}</span>
+              )}
+              {one && one.source !== "unknown" ? <Icon icon={icons.verified} className={cn("size-3.5 shrink-0", one.source === "people" ? "text-primary" : "text-subtle-foreground")} aria-label={sourceWord(one)} /> : null}
             </span>
+            {one ? (
+              <span className={cn("min-w-0 truncate text-xs", one.source === "unknown" ? "text-warning-foreground" : "text-muted-foreground")}>
+                {one.source === "unknown" ? `${formatHandle(one.handle)} · Not in your contacts` : `${formatHandle(one.handle)} · ${sourceWord(one)}`}
+              </span>
+            ) : d.group ? (
+              <span className="min-w-0 text-muted-foreground text-xs leading-5" data-slot="text-members">
+                <span className="sr-only">
+                  {d.members.length} people{unknown ? `, ${unknown} not in your contacts` : ""}:{" "}
+                </span>
+                {members.map((m, i) => (
+                  <span key={m.handle}>
+                    {i ? ", " : ""}
+                    <MemberInline who={m} onOpen={m.personId ? () => openPerson(space, m.personId!) : undefined} />
+                  </span>
+                ))}
+                {more.length ? (
+                  <>
+                    {", "}
+                    <Tooltip>
+                      <TooltipTrigger render={<button type="button" className="rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground" />}>{more.length} more</TooltipTrigger>
+                      <TooltipPopup className="max-w-72">{more.map((m) => m.name).join(", ")}</TooltipPopup>
+                    </Tooltip>
+                  </>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-0.5 self-start pt-0.5 text-muted-foreground text-xs">
             {spaceName ? (
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs" title="Texts here go only to conversations verified for this space">
+              <span className="flex max-w-32 items-center gap-1.5" title="Texts here go only to conversations verified for this space">
                 <SpaceAvatar hue={spaceName.hue} />
                 <span className="truncate">{spaceName.name}</span>
               </span>
             ) : null}
+            <span className="text-subtle-foreground">{service}</span>
           </div>
-          <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
-            <Icon icon={icons.message} className="size-4" />
-            {service}
-          </span>
         </div>
 
-        <Line label="To">
-          {d.group ? (
-            <>
-              <Chip text={d.chatName} icon={icons.group} iconClass="text-muted-foreground" />
-              {members.map((m) => (
-                <MemberChip key={m.handle} who={m} />
-              ))}
-              {more.length ? (
-                <Tooltip>
-                  <TooltipTrigger render={<span className="flex h-7 items-center rounded-full border px-2.5 text-muted-foreground text-sm tabular-nums" />}>+{more.length}</TooltipTrigger>
-                  <TooltipPopup className="max-w-72">{more.map((m) => m.name).join(", ")}</TooltipPopup>
-                </Tooltip>
-              ) : null}
-            </>
-          ) : d.members[0] ? (
-            <MemberChip who={d.members[0]} lead />
-          ) : (
-            <Chip text={d.chatName} />
-          )}
-        </Line>
-
-        <div className="border-t px-4 py-3" data-slot="text-body">
+        {/* The message as it will read: files first, then the person's own bubble, edited in place. */}
+        <div className="flex flex-col items-end gap-1.5 border-t bg-well/50 px-4 pt-3 pb-2" data-slot="text-body">
+          <DraftFiles
+            space={space}
+            files={files}
+            busy={!!busy}
+            className="justify-end"
+            onRemove={editable ? (path) => void run("save", () => updateText(space, id, { attachments: files.filter((f) => f.path !== path).map((f) => f.path) }), "Couldn’t remove it") : undefined}
+          />
           {editable ? (
-            <Textarea
-              unstyled
+            <textarea
               value={text}
+              rows={1}
               aria-label="Message"
-              placeholder="Message"
+              placeholder={service}
               onFocus={() => (editingRef.current = true)}
               onChange={(e) => setText(e.target.value)}
               onBlur={() => {
                 editingRef.current = false;
-                if (text !== d.text) void run("save", () => updateText(space, id, text), "Couldn’t save the change");
+                if (text !== d.text && (text.trim() || files.length)) void run("save", () => updateText(space, id, { text }), "Couldn’t save the change");
               }}
-              className="block w-full text-sm leading-relaxed [&_textarea]:max-h-none [&_textarea]:min-h-14 [&_textarea]:resize-none [&_textarea]:bg-transparent [&_textarea]:p-0"
+              className={cn(
+                "field-sizing-content block max-h-72 min-h-9 w-auto max-w-[85%] min-w-32 resize-none rounded-[1.125rem] px-3.5 py-2 text-sm leading-snug outline-none wrap-anywhere focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-well",
+                bubble,
+              )}
             />
-          ) : (
-            // How it reads in Messages: the person's own bubble, on the right.
-            <p className={cn("ms-auto w-fit max-w-[85%] rounded-[1.125rem] px-3.5 py-2 text-sm leading-snug whitespace-pre-wrap wrap-anywhere", service === "iMessage" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground")}>{d.text}</p>
-          )}
+          ) : d.text ? (
+            <p className={cn("w-fit max-w-[85%] rounded-[1.125rem] px-3.5 py-2 text-sm leading-snug whitespace-pre-wrap wrap-anywhere", bubble)}>{d.text}</p>
+          ) : null}
+          {/* Where Messages says "Delivered": what state it's in. */}
+          <span className={cn("flex items-center gap-1.5 text-xs", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : d.status === "scheduled" ? "text-primary" : "text-muted-foreground")} data-slot="text-status">
+            {d.status === "scheduled" ? <Countdown left={left} total={total} /> : d.status === "sending" ? <Spinner size="sm" /> : d.status === "sent" ? <Icon icon={icons.done} className="size-3.5" /> : d.status === "failed" ? <Icon icon={icons.failed} className="size-3.5" /> : null}
+            {d.status === "scheduled" ? <LiveFigures text={status} /> : status}
+          </span>
         </div>
 
         {(d.note && (d.status === "draft" || d.status === "sent")) || (d.status === "failed" && d.error) ? (
@@ -235,13 +303,16 @@ export function TextCard({ space, id, intent }: { space: string; id: string; int
             </>
           ) : editable ? (
             <>
-              <Button size="sm" pending={busy === "send"} disabled={!text.trim() || !!busy} onClick={() => void run("send", async () => (await flush(), sendText(space, id)), "Couldn’t send it")} aria-label={`Send to ${d.chatName}`}>
+              <Button size="sm" pending={busy === "send"} disabled={nothing || !!busy} onClick={() => void run("send", async () => (await flush(), sendText(space, id)), "Couldn’t send it")} aria-label={`Send to ${d.chatName}`}>
                 <Icon icon={icons.send} />
                 {d.status === "failed" ? "Try again" : "Send"}
               </Button>
-              <Button size="icon-sm" variant="ghost-destructive" className="ms-auto" aria-label="Discard this text" pending={busy === "discard"} onClick={() => void run("discard", () => discardText(space, id), "Couldn’t discard it")}>
-                <Icon icon={icons.delete} />
-              </Button>
+              <span className="ms-auto flex items-center gap-0.5">
+                <AttachButton disabled={!!busy} onFiles={(picked) => run("save", () => attachToText(space, id, picked), "Couldn’t attach it")} />
+                <Button size="icon-sm" variant="ghost-destructive" aria-label="Discard this text" pending={busy === "discard"} onClick={() => void run("discard", () => discardText(space, id), "Couldn’t discard it")}>
+                  <Icon icon={icons.delete} />
+                </Button>
+              </span>
             </>
           ) : d.status === "sent" ? (
             <span className="text-muted-foreground text-xs">Sent to {d.chatName} via Messages</span>

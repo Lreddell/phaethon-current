@@ -150,6 +150,13 @@ test("a text the agent was asked to send counts down; Stop stops it and Send sen
   expect(sent[0]).toMatchObject({ chat: DANA_CHAT, text: "Running 15 min late, sorry!" });
   const dana = json(path.join(core.home, "Phaethon/default/memory/people/dana-reyes.json"));
   expect(dana.interactions.at(-1)).toMatchObject({ channel: "message", direction: "out", summary: "Texted: “Running 15 min late, sorry!”" });
+
+  // Her name opens her card beside the chat: the conversation verified here, and the text just sent.
+  await card.getByRole("button", { name: "Show Dana Reyes" }).click();
+  const panel = page.getByRole("complementary", { name: "People" });
+  await expect(panel.getByRole("heading", { name: "Dana Reyes" })).toBeVisible();
+  await expect(panel.locator('[data-slot="person-conversation"]')).toHaveCount(2);
+  await expect(panel.locator('[data-slot="person-history"]')).toContainText("Texted: “Running 15 min late, sorry!”");
 });
 
 test("a group draft shows each member as Phaethon knows them, never sends by itself, and can be discarded", async ({ page }) => {
@@ -170,12 +177,58 @@ test("a group draft shows each member as Phaethon knows them, never sends by its
 
   const card = page.locator('[data-slot="text-draft"]');
   await expect(card.locator('[data-slot="text-status"]')).toHaveText("Draft");
-  await expect(card.getByText("unknown number")).toBeVisible();
-  await expect(card.getByText("Sam Okafor", { exact: true })).toBeVisible();
-  await expect(card.getByText("Dana Reyes", { exact: true })).toBeVisible();
+  // Everyone in the group, each marked: Dana from People, Sam from Contacts, a number nobody knows.
+  const members = card.locator('[data-slot="text-member"]');
+  await expect(members).toHaveCount(3);
+  await expect(members.filter({ hasText: "Dana Reyes" })).toHaveAttribute("data-source", "people");
+  await expect(members.filter({ hasText: "Sam Okafor" })).toHaveAttribute("data-source", "contacts");
+  await expect(members.filter({ hasText: "+1 (555) 000-1111" })).toHaveAttribute("data-source", "unknown");
+  await expect(card.getByLabel("Not in your contacts")).toBeVisible();
+  // Only someone from People opens a card.
+  await expect(card.locator('[data-slot="person-link"]')).toHaveCount(1);
+  await members.filter({ hasText: "Dana Reyes" }).getByRole("button", { name: "Show Dana Reyes" }).click();
+  await expect(page.getByRole("complementary", { name: "People" }).getByRole("heading", { name: "Dana Reyes" })).toBeVisible();
   await page.waitForTimeout(1500);
   expect(texts(core.home)).toEqual([]);
   await card.getByRole("button", { name: "Discard this text" }).click();
   await expect(page.getByText(/Discarded text to/)).toBeVisible();
   expect(texts(core.home)).toEqual([]);
+});
+
+test("files go with a text: one the agent attached and one added on the card, sent before the words", async ({ page }) => {
+  core = await startCore({
+    setup: (home) => {
+      setupMessages(home, { enabled: true, access: { [DANA_CHAT]: ["school"] }, allowSend: true, sendDelaySeconds: 60 });
+      const files = path.join(home, "Phaethon", "default", "spaces", "school", "files");
+      fs.mkdirSync(files, { recursive: true });
+      fs.writeFileSync(path.join(files, "schedule.pdf"), "%PDF-1.4 schedule");
+    },
+    env: ENV,
+    script: {
+      claude: true,
+      steps: [{ tools: [{ name: "draft_message", id: "t3", input: { to: "Dana", text: "Here's the schedule", attachments: ["files/schedule.pdf"], intent: "draft" } }] }, { text: "It's ready to send." }],
+    },
+  });
+  await core.open(page);
+  await composer(page).fill("Send Dana the schedule");
+  await page.keyboard.press("Enter");
+
+  const card = page.locator('[data-slot="text-draft"]');
+  const files = card.locator('[data-slot="draft-attachments"]');
+  await expect(files.getByRole("button", { name: /^schedule\.pdf/ })).toBeVisible();
+  // Add one more from the computer with the paperclip.
+  const chooser = page.waitForEvent("filechooser");
+  await card.getByRole("button", { name: "Attach files" }).click();
+  await (await chooser).setFiles({ name: "map.png", mimeType: "image/png", buffer: Buffer.from("\x89PNG fake") });
+  await expect(files.getByRole("button", { name: /^map\.png/ })).toBeVisible();
+  // Its × takes it off again.
+  await files.getByRole("button", { name: "Remove map.png" }).click();
+  await expect(files.getByRole("button", { name: /^map\.png/ })).toHaveCount(0);
+
+  await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
+  await expect(card.locator('[data-slot="text-status"]')).toHaveText(/^Sent/, { timeout: 15_000 });
+  expect(texts(core.home)).toEqual([expect.objectContaining({ chat: DANA_CHAT, text: "Here's the schedule", files: ["schedule.pdf"] })]);
+  // The file added on the card was saved in the space's attachments.
+  const saved = path.join(core.home, "Phaethon", "default", "spaces", "school", "attachments");
+  expect(fs.readdirSync(saved).flatMap((d) => fs.readdirSync(path.join(saved, d)))).toEqual(["map.png"]);
 });

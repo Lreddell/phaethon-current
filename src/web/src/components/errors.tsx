@@ -30,7 +30,7 @@ export function cleanMessage(e: unknown): string {
 }
 
 /** Text that clamps to `lines` and offers "Show more" only when it was actually cut. */
-export function ClampedText({ text, lines = 2, className }: { text: string; lines?: 2 | 3 | 12; className?: string }) {
+export function ClampedText({ text, lines = 2, className, render }: { text: string; lines?: 2 | 3 | 12; className?: string; render?: (text: string) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [cut, setCut] = useState(false);
@@ -42,7 +42,7 @@ export function ClampedText({ text, lines = 2, className }: { text: string; line
   return (
     <div className={className}>
       <div ref={ref} className={cn("whitespace-pre-wrap [overflow-wrap:anywhere]", !open && clamp)}>
-        {text}
+        {render ? render(text) : text}
       </div>
       {cut || open ? (
         <button type="button" className="mt-0.5 font-medium text-xs underline-offset-2 opacity-80 hover:underline hover:opacity-100" onClick={() => setOpen((v) => !v)}>

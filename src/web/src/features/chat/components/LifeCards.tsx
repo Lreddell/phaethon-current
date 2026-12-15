@@ -76,14 +76,16 @@ function MemoryLine({ record }: { record: Extract<UiRecord, { kind: "memory" }> 
   );
 }
 
-function PersonLine({ record }: { record: Extract<UiRecord, { kind: "person" }> }) {
-  const openSettings = useNav((s) => s.openSettings);
+function PersonLine({ record, space }: { record: Extract<UiRecord, { kind: "person" }>; space: string }) {
+  const openPerson = useNav((s) => s.openPerson);
   return (
     <Line icon={icons.person}>
       <span className="shrink-0">{record.action === "created" ? "Added to people:" : "Updated"}</span>
       <span className="shrink-0 text-foreground">{record.name}</span>
       {record.detail ? <span className="min-w-0 truncate text-subtle-foreground">· {record.detail}</span> : null}
-      <LinkButton onClick={() => openSettings("people")}>Open</LinkButton>
+      <LinkButton onClick={() => openPerson(space, record.id)} label={`Open ${record.name}`}>
+        Open
+      </LinkButton>
     </Line>
   );
 }
@@ -131,7 +133,7 @@ export function LifeRecordView({ record, space }: { record: LifeRecord; space: s
     case "memory":
       return <MemoryLine record={record} />;
     case "person":
-      return <PersonLine record={record} />;
+      return <PersonLine record={record} space={space} />;
     case "profile":
       return <ProfileLine record={record} />;
     case "schedule":

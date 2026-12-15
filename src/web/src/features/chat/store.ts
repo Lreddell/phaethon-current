@@ -8,6 +8,7 @@ import * as chat from "./api";
 import { mediaTypeOf, toBase64 } from "./lib/attachments";
 import * as Q from "./lib/queue";
 import { applyEvent, continueReply, fromUi, mergeSaved, needsYou, newKey, startReply, type Attachment, type AssistantMessage, type Message } from "./lib/timeline";
+import { namesOnly } from "@/features/people/mentions";
 
 /**
  * Every conversation as the timeline shows it, keyed by `chatKey(space,
@@ -91,7 +92,7 @@ type Chats = {
 
 /** The core's automatic title for a first message, so the new row reads right before the list catches up. */
 function titleFrom(prompt: string, shown: Attachment[]): string {
-  const collapsed = prompt.split(/\s+/).filter(Boolean).join(" ") || shown[0]?.name || "New conversation";
+  const collapsed = namesOnly(prompt).split(/\s+/).filter(Boolean).join(" ") || shown[0]?.name || "New conversation";
   const chars = [...collapsed];
   return chars.length <= 60 ? collapsed : chars.slice(0, 59).join("").trimEnd() + "…";
 }

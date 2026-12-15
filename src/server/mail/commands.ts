@@ -17,6 +17,7 @@ import { accountsFor } from "./access.ts";
 import { draftForBlock } from "./block.ts";
 import { approveAction, declineAction, readAction, recoverActions } from "./actions.ts";
 import { appIcon } from "./app-icons.ts";
+import { removeAttachments, saveFiles } from "../attachments/attachments.ts";
 
 /** Settings › Mail & connectors, and the draft card's buttons. */
 
@@ -135,6 +136,19 @@ commands({
   mail_accounts_for: ({ space }: { space: string }) => accountsFor(space_(space)),
   mail_draft_get: ({ space, id }: { space: string; id: string }) => readDraft(space_(space), id),
   mail_draft_update: ({ space, id, patch }: { space: string; id: string; patch: Partial<DraftFields> }) => updateDraft(space_(space), id, patch ?? {}),
+  /** Files the person picked on the card: saved in the space, then added to the email. */
+  mail_draft_attach: ({ space, id, files }: { space: string; id: string; files: { name: string; data: string }[] }) => {
+    const s = space_(space);
+    const d = readDraft(s, id);
+    const added = saveFiles(s, files);
+    try {
+      return updateDraft(s, id, { attachments: [...(d.attachments ?? []).map((a) => a.path), ...added] });
+    } catch (e) {
+      // Not added after all (too many, too big): the saved copies go again.
+      removeAttachments(s, added);
+      throw e;
+    }
+  },
   /** `now` sends at once; otherwise a short undo window. */
   mail_draft_send: ({ space, id, now }: { space: string; id: string; now?: boolean }) => {
     const res = sendDraft(space_(space), id, now ? 0 : MANUAL_DELAY_SECONDS);

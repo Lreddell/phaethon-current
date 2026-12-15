@@ -199,9 +199,12 @@ export function threadKey(messages: Message[]): string | undefined {
   return typeof at === "number" ? String(at) : undefined;
 }
 
-/** Whitespace collapsed; over 60 characters becomes the first 59, trimmed, plus "…". */
+/** An @mention of a person (people/people.ts › MENTION), kept here as its name. */
+const MENTIONED = /@\[([^\]\n]{1,120})\]\(person:[a-z0-9][a-z0-9-]{0,63}\)/g;
+
+/** Whitespace collapsed, each @mention as the person's name; over 60 characters becomes the first 59, trimmed, plus "…". */
 export function shortTitle(text: string): string {
-  const collapsed = text.split(/\s+/).filter(Boolean).join(" ");
+  const collapsed = text.replace(MENTIONED, "$1").split(/\s+/).filter(Boolean).join(" ");
   const chars = [...collapsed];
   if (chars.length <= 60) return collapsed;
   return chars.slice(0, 59).join("").trimEnd() + "…";

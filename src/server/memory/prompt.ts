@@ -2,7 +2,7 @@ import { accountsFor } from "../mail/access.ts";
 import { mailGuidance } from "../mail/tools.ts";
 import { conversationsFor } from "../messages/access.ts";
 import { messagesGuidance } from "../messages/tools.ts";
-import { describePerson, peopleFor, personRefs } from "../people/people.ts";
+import { MENTION, describePerson, mentionedIds, peopleFor, personRefs, type Person } from "../people/people.ts";
 import { describeItem, formatWhen, itemsFor, memorySettings } from "./items.ts";
 import { peopleNamed, selectRelevant } from "./relevance.ts";
 
@@ -89,13 +89,51 @@ export function memoryPromptSection(space: string, ctx: TurnContext | undefined,
           picked.map((p) => `- ${describeItem(p.item, now)}${p.item.space !== space ? ` (from the ${p.item.space} space)` : ""} — ${p.reasons[0]}`).join("\n"),
       );
     }
-    const named = peopleNamed(ctx.text, refs).slice(0, 2);
+    // People the user @mentioned: chosen by them, so their whole card and where to find more go in, no guessing.
+    const mentioned = mentionedIds(ctx.text).slice(0, 5);
+    if (mentioned.length) {
+      const visible = new Map(peopleFor(space).map((p) => [p.id, p]));
+      const cards = mentioned.map((id) => visible.get(id)).filter((p): p is Person => !!p);
+      if (cards.length) parts.push(mentionSection(space, cards));
+    }
+    // Guessing from names covers the rest of the message only: a mentioned name ("@Morgan Lee") says who it is already.
+    const named = peopleNamed(ctx.text.replace(MENTION, " "), refs)
+      .filter((id) => !mentioned.includes(id))
+      .slice(0, 2);
     if (named.length) {
       const cards = peopleFor(space).filter((p) => named.includes(p.id));
       if (cards.length) parts.push(`## People this message mentions\n\n${cards.map((p) => describePerson(p, 6)).join("\n\n")}`);
     }
   }
   return parts.join("\n\n");
+}
+
+/**
+ * The people a message @mentions, each with their card (its last 30
+ * interactions) and where the rest of the history is: their Messages
+ * conversation when it is verified for this space, and their mail.
+ */
+function mentionSection(space: string, cards: Person[]): string {
+  let conversations: ReturnType<typeof conversationsFor> = [];
+  try {
+    conversations = conversationsFor(space);
+  } catch {
+    // Messages can't be read right now
+  }
+  let mail = false;
+  try {
+    mail = accountsFor(space).length > 0;
+  } catch {
+    // no mail
+  }
+  const blocks = cards.map((p) => {
+    const more: string[] = [];
+    const texts = conversations.filter((c) => c.members.some((m) => m.personId === p.id));
+    for (const c of texts.slice(0, 4)) more.push(`- Messages: ${c.group ? `the group “${c.name}”` : "your conversation"} ref=${c.ref} (messages_read for what was said)`);
+    if (mail && p.emails.length) more.push(`- Mail: mail_search with from ${p.emails[0]} (and mailbox sent for what the user sent them)`);
+    return `${describePerson(p, 30)}${more.length ? `\nMore of your history with them:\n${more.join("\n")}` : ""}`;
+  });
+  return `## People the user @mentioned\n\nThe user picked these people from People themselves (written @[Name](person:id) in their message), so they mean exactly them: don't look them up again or ask who. When the request is about your history with them, read the conversations and mail listed before answering.\n\n${blocks.join("\n\n")}`;
 }
 
 export { formatWhen };

@@ -5,6 +5,18 @@
  * app closing. Pure: the store (app/store.ts) holds and saves the result.
  */
 
+/**
+ * A tab is a file's path, or a person from People as `person:<id>` (their
+ * card, opened from a name in chat). Only a file named exactly like that at
+ * the top of a space could be taken for one.
+ */
+export const PERSON_TAB = "person:";
+export const personTab = (id: string): string => `${PERSON_TAB}${id}`;
+/** The person a tab shows, or null for a file. */
+export function personOfTab(tab: string): string | null {
+  return tab.startsWith(PERSON_TAB) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(tab.slice(PERSON_TAB.length)) ? tab.slice(PERSON_TAB.length) : null;
+}
+
 /** One space's tabs: paths in tab order, and the one on show (null when its viewer is shut). */
 export type SpaceTabs = { files: string[]; active: string | null };
 /** Every space's tabs, by space id. A space with none isn't listed. */

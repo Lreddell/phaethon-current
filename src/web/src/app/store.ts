@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { errorText } from "@/lib/core";
 import { api, type SpaceView, type ThreadListed } from "./api";
-import { closeIn, closeOthersIn, type FileTabs, NO_TABS, openIn, parseTabs, showIn, type SpaceTabs, withSpace } from "@/features/viewer/tabs";
+import { closeIn, closeOthersIn, type FileTabs, NO_TABS, openIn, parseTabs, personOfTab, personTab, showIn, type SpaceTabs, withSpace } from "@/features/viewer/tabs";
 import { fileViewPath } from "@/features/viewer/api";
 import { mergeRefresh } from "./sidebar/paging";
 
@@ -16,7 +16,8 @@ import { mergeRefresh } from "./sidebar/paging";
 
 export type View = "chat" | "files" | "study" | "grades" | "plan" | "courses";
 export type SettingsSection = "privacy" | "general" | "notifications" | "models" | "providers" | "agents" | "mcp" | "spaces" | "courses" | "memory" | "people" | "mail" | "messages" | "automations" | "appearance" | "about";
-export type SettingsTarget = { brand?: string; mode?: "subscription" | "api" };
+/** Where in a section Settings opens: a model brand and mode, or one person's card in People. */
+export type SettingsTarget = { brand?: string; mode?: "subscription" | "api"; person?: string };
 
 /**
  * What an open tab shows. Several can be open at once, like a browser's; the
@@ -157,6 +158,8 @@ type Nav = {
   /** Opens a file in the viewer: in its tab when it is open already, else in a new tab after the one on show. */
   /** Opens `path` in the viewer, in the tab of the file it names if one is open. Settles once the tab is open. */
   openFile(space: string, path: string): Promise<void>;
+  /** Opens a person's card from People in the side panel, beside the page, as a tab with the files. */
+  openPerson(space: string, id: string): void;
   /** Shows an open file's tab. */
   showFile(file: ViewerFile): void;
   /** Closes one file's tab (the one on show by default); the viewer shuts with the last. */
@@ -721,6 +724,11 @@ export const useNav = create<Nav>((set, get) => {
         () => open(path),
       );
     },
+    openPerson(space, id) {
+      const { view, activeTab, viewerPages } = get();
+      if (!viewerOnView(view) && activeTab && !viewerPages.includes(activeTab)) set({ viewerPages: [...viewerPages, activeTab] });
+      setSpaceTabs(space, (tabs) => openIn(tabs, personTab(id)));
+    },
     showFile(file) {
       setSpaceTabs(file.space, (tabs) => showIn(tabs, file.path));
     },
@@ -767,6 +775,7 @@ export async function canonicalizeSavedTabs(resolve = fileViewPath): Promise<voi
       const names = new Map<string, string>();
       await Promise.all(
         tabs.files.map(async (f) => {
+          if (personOfTab(f)) return;
           const r = await resolve(space, f).catch(() => ({ path: null }));
           if (r.path && r.path !== f) names.set(f, r.path);
         }),

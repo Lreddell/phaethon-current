@@ -157,6 +157,18 @@ export function allPeople(): Person[] {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * How the composer writes an @mention of someone in People:
+ * `@[Dana Reyes](person:dana-reyes)`. The id says exactly who was meant, so
+ * nothing has to guess from the name; the name keeps the message readable.
+ */
+export const MENTION = /@\[([^\]\n]{1,120})\]\(person:([a-z0-9][a-z0-9-]{0,63})\)/g;
+
+/** The ids of the people a message @mentions, in order, once each. */
+export function mentionedIds(text: string): string[] {
+  return [...new Set([...text.matchAll(MENTION)].map((m) => m[2]!))];
+}
+
 export function canSee(p: Person, space: string): boolean {
   return p.spaces.includes("*") || p.spaces.includes(space);
 }

@@ -5,7 +5,7 @@ import zlib from "node:zlib";
 import { afterAll, describe, expect, it } from "vitest";
 import { tempHome } from "../../../tests/harness.ts";
 import type { Block } from "../core/thread.ts";
-import { DOCX_TYPE, FOLDER, cleanName, cliNote, expandIn, removeAttachmentsIn, saveUploadsIn, today, type Upload } from "./attachments.ts";
+import { DOCX_TYPE, FOLDER, cleanName, cliNote, expandIn, removeAttachmentsIn, saveFilesIn, saveUploadsIn, today, type Upload } from "./attachments.ts";
 import { docxText, unescapeXml, zipEntry } from "./docx.ts";
 
 const env = tempHome();
@@ -60,6 +60,19 @@ const DOC_XML =
   '<?xml version="1.0"?><w:document xmlns:w="x"><w:body><w:p><w:r><w:t>Test 1</w:t></w:r><w:r><w:tab/><w:t xml:space="preserve"> Oct 14 &amp; 16 </w:t></w:r></w:p><w:p><w:r><w:t>Line</w:t><w:br/><w:t>two &#x2014; &lt;ok&gt; &#233;</w:t><w:t/></w:r></w:p></w:body></w:document>';
 
 const paths = (refs: Block[]) => refs.map((r) => r.path as string);
+
+describe("files added to an email or a text from its card", () => {
+  it("saves any kind of file under attachments/<date>, unique names, all or none", () => {
+    const dir = tempSpace();
+    const f = (name: string, body: string) => ({ name, data: Buffer.from(body).toString("base64") });
+    const paths = saveFilesIn(dir, [f("budget.xlsx", "cells"), f("budget.xlsx", "more cells"), f("../escape.sh", "#!")]);
+    expect(paths).toEqual([`${FOLDER}/${today()}/budget.xlsx`, `${FOLDER}/${today()}/budget (2).xlsx`, `${FOLDER}/${today()}/escape.sh`]);
+    expect(fs.readFileSync(path.join(dir, paths[1]!), "utf8")).toBe("more cells");
+    expect(() => saveFilesIn(dir, [f("ok.txt", "x"), f("empty.txt", "")])).toThrow("empty.txt is empty, so nothing was added.");
+    expect(fs.readdirSync(path.join(dir, FOLDER, today()))).toHaveLength(3);
+    expect(() => saveFilesIn(dir, Array.from({ length: 11 }, (_, i) => f(`${i}.txt`, "x")))).toThrow(/at most 10/);
+  });
+});
 
 describe("attachments", () => {
   it("dates are UTC days", () => {

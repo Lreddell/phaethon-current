@@ -147,18 +147,19 @@ function checkFields(f: DraftFields): { to: string[]; cc: string[]; bcc: string[
   return { to, cc, bcc, subject, body };
 }
 
-/** Where an attached file really is: inside the space, under the same rules as the agent's file tools (course access, excluded folders, never Phaethon's own state). */
-function attachmentFile(space: string, rel: string): string {
+/** Where an attached file really is: inside the space, under the same rules as the agent's file tools (course access, excluded folders, never Phaethon's own state). Texts use it too. */
+export function attachmentFile(space: string, rel: string): string {
   return resolveLocal({ space, root: spaceDir(space), once: [] }, rel, true).real;
 }
 
 /**
  * Files to attach, by their place in the space: each must be a file there,
- * at most ten of them and 20 MB together. Repeats are dropped.
+ * at most ten of them and 20 MB together for an email (texts pass their own
+ * limit). Repeats are dropped.
  */
-export function checkAttachments(space: string, paths: readonly string[] | undefined): DraftAttachment[] {
+export function checkAttachments(space: string, paths: readonly string[] | undefined, limits: { noun: string; maxBytes: number; tooBig: string } = { noun: "email", maxBytes: MAX_ATTACHMENT_BYTES, tooBig: "more than most mail services accept. Attach fewer, or share a link instead" }): DraftAttachment[] {
   const wanted = [...new Set((paths ?? []).map((p) => String(p).trim().replace(/^\.\//, "")).filter(Boolean))];
-  if (wanted.length > MAX_ATTACHMENTS) throw new Refusal(`Attach at most ${MAX_ATTACHMENTS} files to one email.`);
+  if (wanted.length > MAX_ATTACHMENTS) throw new Refusal(`Attach at most ${MAX_ATTACHMENTS} files to one ${limits.noun}.`);
   const out: DraftAttachment[] = [];
   let total = 0;
   for (const rel of wanted) {
@@ -166,7 +167,7 @@ export function checkAttachments(space: string, paths: readonly string[] | undef
     const st = fs.statSync(real);
     if (!st.isFile()) throw new Refusal(`"${rel}" is a folder; attach the files in it instead`);
     total += st.size;
-    if (total > MAX_ATTACHMENT_BYTES) throw new Refusal(`Those files are over ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB together, more than most mail services accept. Attach fewer, or share a link instead`);
+    if (total > limits.maxBytes) throw new Refusal(`Those files are over ${limits.maxBytes / 1024 / 1024} MB together, ${limits.tooBig}`);
     out.push({ path: rel, name: path.basename(real), size: st.size });
   }
   return out;

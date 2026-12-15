@@ -9,6 +9,7 @@ import { findByHandle, newPerson } from "../people/people.ts";
 import { forgetContacts } from "./contacts.ts";
 import { listChats, MessagesAccessError } from "./db.ts";
 import { messagesStatus, readMessagesSettings, toConversation, updateMessagesSettings, whoIs, type MessagesSettings } from "./access.ts";
+import { removeAttachments, saveFiles } from "../attachments/attachments.ts";
 import { MANUAL_DELAY_SECONDS, discardText, disarmAllTexts, readText, recoverTexts, sendTextDraft, stopText, updateText } from "./outbox.ts";
 import { SEND_DELAYS } from "../mail/access.ts";
 
@@ -96,7 +97,21 @@ commands({
   },
 
   message_draft_get: ({ space, id }: { space: string; id: string }) => readText(space_(space), id),
-  message_draft_update: ({ space, id, text }: { space: string; id: string; text?: string }) => updateText(space_(space), id, typeof text === "string" ? { text } : {}),
+  message_draft_update: ({ space, id, text, attachments }: { space: string; id: string; text?: string; attachments?: string[] }) =>
+    updateText(space_(space), id, { ...(typeof text === "string" ? { text } : {}), ...(Array.isArray(attachments) ? { attachments: attachments.map(String) } : {}) }),
+  /** Files the person picked on the card: saved in the space, then added to the text. */
+  message_draft_attach: ({ space, id, files }: { space: string; id: string; files: { name: string; data: string }[] }) => {
+    const s = space_(space);
+    const d = readText(s, id);
+    const added = saveFiles(s, files);
+    try {
+      return updateText(s, id, { attachments: [...(d.attachments ?? []).map((a) => a.path), ...added] });
+    } catch (e) {
+      // Not added after all (too many, too big): the saved copies go again.
+      removeAttachments(s, added);
+      throw e;
+    }
+  },
   /** `now` sends at once; otherwise a short undo window. */
   message_draft_send: async ({ space, id, now }: { space: string; id: string; now?: boolean }) => {
     const res = await sendTextDraft(space_(space), id, now ? 0 : MANUAL_DELAY_SECONDS);

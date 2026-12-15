@@ -1,6 +1,7 @@
 import { commands, Refusal } from "../rpc/registry.ts";
 import { isValidSpaceId } from "../core/vault.ts";
-import { allPeople, deletePerson, newPerson, parsePerson, readPerson, savePerson, type Person } from "./people.ts";
+import { conversationsFor } from "../messages/access.ts";
+import { allPeople, canSee, deletePerson, newPerson, parsePerson, readPerson, savePerson, type Person } from "./people.ts";
 
 /** Settings › People. */
 
@@ -15,6 +16,26 @@ commands({
     const p = readPerson(id);
     if (!p) throw new Refusal("That person no longer exists.");
     return p;
+  },
+
+  /**
+   * A person as one space sees them, for the side panel a name in chat opens:
+   * the card, and the Messages conversations verified for the space that they
+   * are in. Refuses a person the space isn't allowed to see.
+   */
+  person_view: ({ id, space }: { id: string; space: string }) => {
+    const p = readPerson(id);
+    if (!p || !isValidSpaceId(space) || !canSee(p, space)) throw new Refusal("That person isn’t in People for this space.");
+    let conversations: { ref: string; name: string; group: boolean; members: number; last: number; service: string }[] = [];
+    try {
+      conversations = conversationsFor(space)
+        .filter((c) => c.members.some((m) => m.personId === p.id))
+        .sort((a, b) => b.last - a.last)
+        .map((c) => ({ ref: c.ref, name: c.name, group: c.group, members: c.members.length, last: c.last, service: c.service }));
+    } catch {
+      // Messages off, or its database out of reach: the card stands alone.
+    }
+    return { person: p, conversations };
   },
 
   person_create: ({ name, space }: { name: string; space: string }) => {

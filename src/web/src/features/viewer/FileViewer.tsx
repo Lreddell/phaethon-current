@@ -16,6 +16,9 @@ import { observeResize } from "@/lib/observe-resize";
 import { fileBytes, fileOpen, fileView } from "./api";
 import { Body, PageSkeleton } from "./bodies";
 import { FileIcon, kindOfName } from "./FileIcon";
+import { PersonPane, usePersonView } from "@/features/people/PersonPane";
+import { Avatar } from "@/features/settings/life/shared";
+import { personOfTab } from "./tabs";
 import { type FileView, isByteKind, previewByteLimit } from "./kinds";
 import { type FileChange, watchFile } from "./watch";
 
@@ -154,12 +157,14 @@ export function FileViewer({ hidden = false }: { hidden?: boolean }) {
   };
 
   if (!target) return null;
+  const people = files.filter((f) => personOfTab(f.path)).length;
+  const label = people === 0 ? "Files" : people === files.length ? "People" : "Files and people";
   return (
     <aside
       ref={self}
       className={cn("flex h-full shrink-0 flex-col bg-background", covers ? "absolute inset-y-0 right-0 z-10" : "relative border-l")}
       style={{ width: shown }}
-      aria-label="Files"
+      aria-label={label}
       hidden={hidden}
     >
       <div
@@ -188,7 +193,7 @@ export function FileViewer({ hidden = false }: { hidden?: boolean }) {
         <FileTabs files={files} active={target} gone={gone} />
         <div className="h-full min-w-2 flex-1" />
         <div className="flex h-full shrink-0 items-center pr-2">
-          <HeaderButton label={files.length > 1 ? "Close all files" : "Close"} onClick={closeAll}>
+          <HeaderButton label={files.length > 1 ? (people ? "Close all tabs" : "Close all files") : "Close"} onClick={closeAll}>
             <Icon icon={icons.close} />
           </HeaderButton>
         </div>
@@ -197,6 +202,8 @@ export function FileViewer({ hidden = false }: { hidden?: boolean }) {
         const key = fileKey(f);
         if (!seen.current.has(key)) return null;
         const on = key === fileKey(target);
+        const person = personOfTab(f.path);
+        if (person) return <PersonPane key={key} space={f.space} id={person} active={on} />;
         return <FilePane key={key} file={f} active={on} visible={on && !hidden} onGone={onGone} announce={setSaid} />;
       })}
       <p className="sr-only" role="status" aria-live="polite">
@@ -228,7 +235,7 @@ function FileTabs({ files, active, gone }: { files: ViewerFile[]; active: Viewer
     <PageTabList
       variant="floating"
       ref={listRef}
-      aria-label="Open files"
+      aria-label={files.some((f) => personOfTab(f.path)) ? "Open tabs" : "Open files"}
       onKeyDown={(e) => {
         if (e.key === "ArrowRight") step(1);
         else if (e.key === "ArrowLeft") step(-1);
@@ -239,6 +246,8 @@ function FileTabs({ files, active, gone }: { files: ViewerFile[]; active: Viewer
       {files.map((f) => {
         const key = fileKey(f);
         const on = key === activeKey;
+        const person = personOfTab(f.path);
+        if (person) return <PersonTab key={key} file={f} id={person} active={on} many={files.length > 1} />;
         const name = nameOf(f.path);
         return (
           <PageTab
@@ -292,6 +301,52 @@ function FileTabs({ files, active, gone }: { files: ViewerFile[]; active: Viewer
         );
       })}
     </PageTabList>
+  );
+}
+
+/** A person's tab: their initials and name; the menu closes it or the others. */
+function PersonTab({ file, id, active, many }: { file: ViewerFile; id: string; active: boolean; many: boolean }) {
+  const show = useNav((s) => s.showFile);
+  const close = useNav((s) => s.closeFile);
+  const closeOthers = useNav((s) => s.closeOtherFiles);
+  const closeAll = useNav((s) => s.closeAllFiles);
+  const q = usePersonView(file.space, id);
+  const name = q.data?.person.name ?? (q.error ? "Person" : "…");
+  return (
+    <PageTab
+      active={active}
+      aria-label={name}
+      data-file={fileKey(file)}
+      className="w-40 animate-in fade-in duration-150"
+      onClick={() => show(file)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          show(file);
+        } else if (e.key === "Delete" || e.key === "Backspace") {
+          e.preventDefault();
+          close(file);
+        }
+      }}
+      icon={<Avatar name={q.data?.person.name ?? ""} className="size-4" />}
+      label={<span className="min-w-0 flex-1 truncate">{name}</span>}
+      closeLabel={`Close ${name}`}
+      onClose={() => close(file)}
+      menu={
+        <>
+          <ContextMenuItem onClick={() => close(file)}>
+            <Icon icon={icons.close} />
+            Close
+          </ContextMenuItem>
+          <ContextMenuItem className="ps-7" disabled={!many} onClick={() => closeOthers(file)}>
+            Close others
+          </ContextMenuItem>
+          <ContextMenuItem className="ps-7" onClick={closeAll}>
+            Close all
+          </ContextMenuItem>
+        </>
+      }
+    />
   );
 }
 

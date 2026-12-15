@@ -80,12 +80,14 @@ function insertMessage(db: DatabaseSync, chat: number | bigint, handle: number |
   }
 }
 
-/** A fake send: the person's own message, written into the fake database as Messages would. */
-export function recordFakeSend(file: string, chat: string, text: string): void {
+/** A fake send: the person's own message (and each file, as its own message), written into the fake database as Messages would. */
+export function recordFakeSend(file: string, chat: string, text: string, files: { name: string; bytes: number }[] = []): void {
   const db = openSqlite(file);
   try {
     const row = db.prepare("SELECT ROWID AS id FROM chat WHERE guid = ?").get(chat) as { id: number } | undefined;
-    if (row) insertMessage(db, row.id, 0, { chat, text, at: Date.now() });
+    if (!row) return;
+    for (const f of files) insertMessage(db, row.id, 0, { chat, text: "\uFFFC", at: Date.now(), attachment: { name: f.name, mime: "", bytes: f.bytes } });
+    if (text) insertMessage(db, row.id, 0, { chat, text, at: Date.now() });
   } finally {
     db.close();
   }

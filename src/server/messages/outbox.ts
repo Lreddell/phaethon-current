@@ -8,6 +8,7 @@ import { log } from "../log.ts";
 import { notifyLater } from "../background/background.ts";
 import { logInteraction } from "../people/people.ts";
 import { readMessagesSettings, resolveConversation, verifiedConversation, type Who } from "./access.ts";
+import { attachmentFile, checkAttachments, type DraftAttachment } from "../mail/outbox.ts";
 import { sendText } from "./send.ts";
 
 /**
@@ -35,7 +36,10 @@ export type TextDraft = {
   group: boolean;
   members: Who[];
   service: string;
+  /** May be empty when files go alone. */
   text: string;
+  /** Files from the space, sent before the words. */
+  attachments?: DraftAttachment[];
   intent: "draft" | "send";
   status: TextStatus;
   sendAt?: number;
@@ -49,6 +53,9 @@ export type TextDraft = {
 const isTextId = (id: unknown): id is string => typeof id === "string" && /^t_[a-z0-9]{6,32}$/.test(id);
 /** Messages splits longer texts; this keeps one well under any carrier's limit for an iMessage. */
 export const MAX_TEXT = 4000;
+/** iMessage takes much bigger files than mail does; this keeps a send to a size it reliably carries. */
+export const MAX_TEXT_FILE_BYTES = 100 * 1024 * 1024;
+const TEXT_LIMITS = { noun: "text", maxBytes: MAX_TEXT_FILE_BYTES, tooBig: "more than a text reliably carries. Send fewer, or share a link instead" };
 /** The undo window when the person presses Send themselves. */
 export const MANUAL_DELAY_SECONDS = 5;
 
@@ -108,10 +115,10 @@ export function listTexts(space: string): TextDraft[] {
     .sort((a, b) => b.created - a.created);
 }
 
-function checkText(text: unknown): string {
+function checkText(text: unknown, withFiles = false): string {
   // eslint-disable-next-line no-control-regex
   const t = String(text ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
-  if (!t) throw new Refusal("the message is empty");
+  if (!t && !withFiles) throw new Refusal("the message is empty");
   if (t.length > MAX_TEXT) throw new Refusal(`that message is too long for a text (over ${MAX_TEXT} characters); shorten it or send it as an email`);
   return t;
 }
@@ -160,10 +167,23 @@ async function deliver(d: TextDraft): Promise<TextDraft> {
   }
   if (!still) return save({ ...d, status: "failed", sendAt: undefined, error: "That conversation is no longer verified for this space, so nothing was sent." });
   if (!s.allowSend) return save({ ...d, status: "draft", sendAt: undefined, note: "Sending is turned off in Settings › Messages, so it wasn’t sent." });
+  // Files are found again now: one moved or deleted since stops the send with its name.
+  let files: string[];
+  try {
+    files = (d.attachments ?? []).map((a) => {
+      try {
+        return attachmentFile(d.space, a.path);
+      } catch {
+        throw new Refusal(`“${a.name}” isn’t at ${a.path} anymore, so nothing was sent. Remove it or put it back, then send again.`);
+      }
+    });
+  } catch (e) {
+    return save({ ...d, status: "failed", sendAt: undefined, error: messageOf(e) });
+  }
   save({ ...d, status: "sending", error: undefined });
   let outcome: Awaited<ReturnType<typeof sendText>>;
   try {
-    outcome = await sendText(d.chat, d.text);
+    outcome = await sendText(d.chat, d.text, { files });
   } catch (e) {
     outcome = { state: "failed", error: messageOf(e) };
   }
@@ -183,21 +203,35 @@ async function deliver(d: TextDraft): Promise<TextDraft> {
   for (const m of sent.members) {
     if (!m.personId) continue;
     try {
-      logInteraction(m.personId, { at: sent.sentAt!, channel: "message", direction: "out", summary: `Texted${sent.group ? ` in ${sent.chatName}` : ""}: “${sent.text.replace(/\s+/g, " ").slice(0, 80)}${sent.text.length > 80 ? "…" : ""}”`, ...(sent.thread ? { ref: { space: sent.space, thread: sent.thread } } : {}) });
+      logInteraction(m.personId, { at: sent.sentAt!, channel: "message", direction: "out", summary: `Texted${sent.group ? ` in ${sent.chatName}` : ""}: ${summaryOf(sent)}`, ...(sent.thread ? { ref: { space: sent.space, thread: sent.thread } } : {}) });
     } catch {
       // the send matters more than the log
     }
   }
-  notifyLater({ kind: "mail", title: `Sent to ${sent.chatName}`, body: sent.text.slice(0, 200), whenAway: true, target: target(sent) });
+  notifyLater({ kind: "mail", title: `Sent to ${sent.chatName}`, body: sent.text ? sent.text.slice(0, 200) : filesLine(sent), whenAway: true, target: target(sent) });
   return sent;
+}
+
+const filesLine = (d: TextDraft) => {
+  const n = d.attachments?.length ?? 0;
+  return n === 1 ? d.attachments![0]!.name : `${n} files`;
+};
+
+/** One line for People's history: the words, or what was sent. */
+function summaryOf(d: TextDraft): string {
+  const words = d.text.replace(/\s+/g, " ");
+  const quoted = words ? `“${words.slice(0, 80)}${words.length > 80 ? "…" : ""}”` : "";
+  const files = d.attachments?.length ? filesLine(d) : "";
+  return [quoted, files && (quoted ? `with ${files}` : files)].filter(Boolean).join(" ");
 }
 
 // ---- Operations ---------------------------------------------------------------
 
 /** A new text from the agent, to a verified conversation. With intent "send" (allowed, a person there) it counts down first. */
-export function createText(space: string, f: { to: string; text: string }, opts: { intent: "draft" | "send"; thread?: string; unattended?: boolean }): TextDraft {
+export function createText(space: string, f: { to: string; text: string; attachments?: string[] }, opts: { intent: "draft" | "send"; thread?: string; unattended?: boolean }): TextDraft {
   const c = resolveConversation(space, f.to);
-  const text = checkText(f.text);
+  const attachments = checkAttachments(space, f.attachments, TEXT_LIMITS);
+  const text = checkText(f.text, attachments.length > 0);
   const s = readMessagesSettings();
   const now = Date.now();
   const canSend = opts.intent === "send" && s.allowSend && !opts.unattended;
@@ -212,6 +246,7 @@ export function createText(space: string, f: { to: string; text: string }, opts:
     members: c.members,
     service: c.service,
     text,
+    ...(attachments.length ? { attachments } : {}),
     intent: opts.intent,
     status: canSend ? "scheduled" : "draft",
     ...(canSend ? { sendAt: now + s.sendDelaySeconds * 1000 } : {}),
@@ -226,13 +261,15 @@ export function createText(space: string, f: { to: string; text: string }, opts:
 
 const editable = (d: TextDraft) => d.status === "draft" || d.status === "scheduled" || d.status === "failed";
 
-/** Changes the text; a countdown stops, so nothing goes that the person hasn't seen. */
-export function updateText(space: string, id: string, patch: { text?: string }): TextDraft {
+/** Changes the words or the files; a countdown stops, so nothing goes that the person hasn't seen. */
+export function updateText(space: string, id: string, patch: { text?: string; attachments?: string[] }): TextDraft {
   const d = readText(space, id);
   if (!editable(d)) throw new Refusal(d.status === "sent" ? "That message was already sent." : "That message can’t be changed now.");
   disarm(space, id);
-  const text = patch.text === undefined ? d.text : checkText(patch.text);
-  return save({ ...d, text, status: "draft", sendAt: undefined, note: d.status === "scheduled" ? "Paused while you edit." : d.note, error: undefined });
+  const attachments = patch.attachments === undefined ? (d.attachments ?? []) : checkAttachments(space, patch.attachments, TEXT_LIMITS);
+  // Words may be cleared while files stay, and the last file removed while words stay; never both.
+  const text = checkText(patch.text === undefined ? d.text : patch.text, attachments.length > 0);
+  return save({ ...d, text, attachments: attachments.length ? attachments : undefined, status: "draft", sendAt: undefined, note: d.status === "scheduled" ? "Paused while you edit." : d.note, error: undefined });
 }
 
 /** Starts (or restarts) the countdown; 0 sends now. */
@@ -240,6 +277,7 @@ export async function sendTextDraft(space: string, id: string, delaySeconds: num
   const d = readText(space, id);
   if (!editable(d)) throw new Refusal(d.status === "sent" ? "That message was already sent." : "That message can’t be sent now.");
   if (!readMessagesSettings().allowSend) throw new Refusal("Sending is turned off in Settings › Messages.");
+  if (!d.text.trim() && !d.attachments?.length) throw new Refusal("There’s nothing to send yet: write a message or add a file.");
   disarm(space, id);
   if (delaySeconds <= 0) return deliver(d);
   const next = save({ ...d, status: "scheduled", sendAt: Date.now() + Math.min(delaySeconds, 600) * 1000, note: undefined, error: undefined });

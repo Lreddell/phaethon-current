@@ -291,6 +291,12 @@ export function findOwnMessage(chatRowid: number, text: string, since: number): 
   return hit ? { failed: hit.failed } : null;
 }
 
+/** The person's own message since `since` carrying a file of this name (Messages keeps the name it was sent with), or null. */
+export function findOwnAttachment(chatRowid: number, name: string, since: number): { failed: boolean } | null {
+  const hit = readMessages(chatRowid, { since, limit: 30 }).find((m) => m.mine && m.attachments.some((a) => a.name === name));
+  return hit ? { failed: hit.failed } : null;
+}
+
 export function chatRowid(guid: string): number | undefined {
   return withDb((db) => (db.prepare("SELECT ROWID AS id FROM chat WHERE guid = ?").get(guid) as { id: number } | undefined)?.id);
 }

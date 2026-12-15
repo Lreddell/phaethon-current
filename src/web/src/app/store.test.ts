@@ -17,7 +17,7 @@ vi.stubGlobal("localStorage", {
   removeItem: (k: string) => void memory.delete(k),
 });
 
-const { DRAFT, canCloseTab, tabId, useNav, viewerAway } = await import("./store");
+const { DRAFT, canCloseTab, canonicalizeSavedTabs, tabId, useNav, viewerAway } = await import("./store");
 
 const SPACE = "space-a";
 const nav = () => useNav.getState();
@@ -103,6 +103,18 @@ describe("the viewer's file tabs", () => {
     nav().closeAllFiles();
     expect(JSON.parse(memory.get("phaethon.fileTabs")!)).toEqual({});
     expect(nav().viewer).toBeNull();
+  });
+
+  it("hold a person's card beside the files, never sent to the core to be named as a file", async () => {
+    await nav().openFile(SPACE, "a.md");
+    nav().openPerson(SPACE, "morgan-lee");
+    expect(paths()).toEqual(["a.md", "person:morgan-lee"]);
+    expect(nav().viewer).toEqual({ space: SPACE, path: "person:morgan-lee" });
+    const resolve = vi.fn(async (_s: string, p: string) => ({ path: p }));
+    await canonicalizeSavedTabs(resolve);
+    expect(resolve.mock.calls.map((c) => c[1])).toEqual(["a.md"]);
+    nav().closeFile();
+    expect(nav().viewer).toEqual({ space: SPACE, path: "a.md" });
   });
 
   it("close only in the active space when the panel is shut", async () => {

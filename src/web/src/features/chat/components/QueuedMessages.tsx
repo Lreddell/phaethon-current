@@ -10,6 +10,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { FileIcon } from "@/features/viewer/FileIcon";
 import { cn } from "@/lib/utils";
 import { useChats, type Queue } from "../store";
+import { MentionText } from "@/features/people/MentionText";
 
 /**
  * Messages queued while the conversation was replying, at the end of the
@@ -103,7 +104,7 @@ export function QueuedMessages({ space, thread, running, editBlocked }: { space:
                       ))}
                     </span>
                   ) : null}
-                  {m.text.trim() ? <ClampedText text={m.text} lines={12} /> : null}
+                  {m.text.trim() ? <ClampedText text={m.text} lines={12} render={(t) => <MentionText text={t} space={space} />} /> : null}
                 </div>
                 <div className="flex h-6 items-center gap-0.5 text-muted-foreground text-xs">
                   {editing ? (
