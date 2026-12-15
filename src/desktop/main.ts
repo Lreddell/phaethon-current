@@ -47,6 +47,9 @@ if (CHANNEL === "dev") {
   app.setPath("userData", path.join(app.getPath("appData"), IDENTITY.productName));
 }
 
+// Match the Start menu shortcut so Windows routes native notifications to the right channel.
+if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId(IDENTITY.appIdentifier);
+
 // Headless capture (scripts/capture.mjs) renders offscreen, skips the single-instance lock and uses
 // a throwaway browser profile, so a capture never reads or leaves state in the app's real one.
 if (captureTo) app.setPath("userData", process.env.PHAETHON_CAPTURE_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-capture-")));
