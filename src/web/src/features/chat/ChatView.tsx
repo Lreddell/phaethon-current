@@ -22,6 +22,7 @@ import { QueuedMessages } from "./components/QueuedMessages";
 import { HistoryRail, type RailItem } from "./components/HistoryRail";
 import { AssistantMessage, UserMessage } from "./components/Messages";
 import { warmMermaid } from "./components/MermaidBlock";
+import { draftFolder, useFiling, useItems } from "@/features/record/folders";
 import { Welcome } from "./components/Welcome";
 import { isLimit, LimitCard } from "./components/LimitCard";
 import { firstMounted, type Mounted, mountedAll, widen } from "./lib/scroll";
@@ -79,6 +80,8 @@ export function ChatView({ space }: { space: SpaceView }) {
   const canvas = useChatCourseUpdate(space);
   const thread = useOpenThread(space.id);
   const key = chatKey(space.id, thread);
+  const folderId = useFiling((s) => s.drafts[space.id]);
+  const folder = useItems(folderId ? space.id : null).find((f) => f.id === folderId);
   const chat = useConv(space.id, thread);
   const load = useChats((s) => s.load);
   const edit = useChats((s) => s.edits[key] ?? null);
@@ -203,7 +206,11 @@ export function ChatView({ space }: { space: SpaceView }) {
         // centre, a row of starter chips under it. No art behind it; the page's dot matrix is enough.
         <div className="flex grow-2 flex-col items-center justify-end px-8">
           <div className="mb-5 flex flex-col items-center gap-3 text-center">
-            <BrandMark className="size-5" />
+            {folderId && thread === DRAFT ? (
+              <Button size="sm" variant="outline" className="max-w-full" onClick={() => draftFolder(space.id, "")} title="Remove folder">
+                <Icon icon={icons[folder?.icon ?? "folder"]} /><span className="truncate">{folder?.name ?? "Remove folder"}</span><Icon icon={icons.close} />
+              </Button>
+            ) : <BrandMark className="size-5" />}
             <h1 className="type-display">Where should we begin?</h1>
           </div>
         </div>

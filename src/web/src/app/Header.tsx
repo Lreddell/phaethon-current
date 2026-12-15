@@ -1,3 +1,4 @@
+import { useRecording } from "@/features/record/session";
 import { BrandWordmark } from "@/components/brand-mark";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -246,6 +247,7 @@ export function AppHeader({
 }) {
   const space = useActiveSpace();
   // The column is the docked sidebar's; a compact window's floating sidebar leaves the bar as it is when hidden.
+  const recordingSpace = useRecording((s) => s.phase !== "idle" ? s.info?.space : undefined);
   const sidebarOpen = useNav((s) => s.sidebarOpen && !s.compact);
   const peek = useNav((s) => s.peek);
   const toggle = useNav((s) => s.toggleSidebar);
@@ -289,6 +291,11 @@ export function AppHeader({
         <HeaderIconButton label={sidebarOpen || peek ? "Hide sidebar" : "Show sidebar"} keys={keysFor("sidebar").keys} onClick={toggle}>
           <Icon icon={icons.sidebar} />
         </HeaderIconButton>
+        {!sidebarOpen && recordingSpace && (
+          <HeaderIconButton label="Return to recording" onClick={() => useNav.getState().selectSpace(recordingSpace, "record")}>
+            <Icon icon={icons.mic} className="text-destructive" />
+          </HeaderIconButton>
+        )}
         {/* With the sidebar hidden its search comes along; its New chat is the + after the tabs. */}
         {!sidebarOpen && space ? (
           <HeaderIconButton label="Search" keys={keysFor("search").keys} onClick={() => setPalette(true)}>

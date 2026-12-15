@@ -23,6 +23,7 @@ import { api, type SearchConversation } from "./api";
 import { viewKeys } from "./shortcuts";
 import { NO_SPACES, useNav, type View } from "./store";
 import { useTheme } from "./theme";
+import { useFeature } from "./experiments";
 import { VIEWS } from "./views";
 
 type Item = {
@@ -43,6 +44,7 @@ export function CommandPalette() {
   const startWith = useNav((s) => s.paletteQuery);
   const spaces = useNav((s) => s.spaces.data) ?? NO_SPACES;
   const active = useNav((s) => s.activeSpace);
+  const record = useFeature("record");
   const edu = spaces.find((s) => s.id === active)?.educationEnabled ?? false;
   const nav = useNav.getState;
   const dark = useTheme((s) => s.dark);
@@ -102,7 +104,7 @@ export function CommandPalette() {
     if (!open) return [];
     const matchedActions = actions.filter((a) => !q || a.label.toLowerCase().includes(q));
     const matchedSpaces = spaces.filter((s) => !q || s.name.toLowerCase().includes(q));
-    const availableViews = edu ? VIEWS : VIEWS.filter((v) => !v.edu);
+    const availableViews = VIEWS.filter((v) => (!v.edu || edu) && (v.id !== "record" || record));
     const views: Item[] = availableViews
       .map((v, i) => ({ id: `view:${v.id}`, label: `Go to ${v.label}`, keys: viewKeys(i).keys, icon: <Icon icon={v.icon} />, run: () => nav().setView(v.id as View) }))
       .filter((v) => !q || v.label.toLowerCase().includes(q));
@@ -122,7 +124,7 @@ export function CommandPalette() {
       ...(views.length ? [{ label: "Views", items: views }] : []),
       ...(matchedActions.length ? [{ label: "Actions", items: matchedActions }] : []),
     ];
-  }, [open, actions, q, spaces, edu, nav, results]);
+  }, [open, actions, q, spaces, edu, record, nav, results]);
 
   return (
     <CommandDialog open={open} onOpenChange={(o) => setOpen(o)}>

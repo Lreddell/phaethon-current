@@ -19,6 +19,7 @@ import { ConnectDialog } from "./components/ConnectDialog";
 import { DeleteCourseDialog } from "./components/DeleteCourseDialog";
 import { DisconnectDialog } from "./components/DisconnectDialog";
 import { ImportDialog } from "./components/ImportDialog";
+import { useFeature } from "@/app/experiments";
 import { ImportRun } from "./components/ImportRun";
 import { byShortName } from "./lib/course-name";
 import { plural } from "./lib/sites";
@@ -41,6 +42,8 @@ export function CoursesView({ space }: { space: SpaceView }) {
   const connections = useCourses((s) => s.connections);
   const access = useCourses((s) => s.access);
   const run = useCourses(selectCourseRun);
+  const sync = useFeature("sync");
+  const showRun = run && (!run.autoSync || sync);
   const startUpdate = useCourses((s) => s.startUpdate);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -89,7 +92,7 @@ export function CoursesView({ space }: { space: SpaceView }) {
   const hasAny = (connections.data?.length ?? 0) > 0 || courses.length > 0;
   const error = connections.error ?? access.error;
   const busy = run?.status === "running";
-  const canUpdate = groups.some((group) => group.connection?.signedIn && group.courses.length);
+  const canUpdate = useFeature("canvas") && groups.some((group) => group.connection?.signedIn && group.courses.length);
   const updating = busy && !!run?.update;
   const update = () => {
     setListUp(false);
@@ -114,7 +117,7 @@ export function CoursesView({ space }: { space: SpaceView }) {
         </div>
       ) : !hasAny ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 pt-10">
-          {run ? (
+          {showRun ? (
             <div className="mx-auto max-w-(--page-max-width)">
               <ImportRun run={run} onSignInAgain={signInForRun} />
             </div>
@@ -184,7 +187,7 @@ export function CoursesView({ space }: { space: SpaceView }) {
                 pane={listShown}
                 onPane={() => (narrow ? setListUp((u) => !u) : setPane((p) => !p))}
                 connection={connections.data?.find((c) => c.id === open.connection) ?? null}
-                run={run ? <ImportRun run={run} onSignInAgain={signInForRun} /> : null}
+                run={showRun ? <ImportRun run={run} onSignInAgain={signInForRun} /> : null}
                 onUpdate={canUpdate ? update : undefined}
                 updating={updating}
                 onDelete={() => setDeleting(open)}
@@ -192,7 +195,7 @@ export function CoursesView({ space }: { space: SpaceView }) {
               />
             ) : (
               <div className="page-scroll flex min-h-0 flex-1 flex-col px-8 pt-10">
-                {run ? (
+                {showRun ? (
                   <div className="mx-auto max-w-(--page-max-width)">
                     <ImportRun run={run} onSignInAgain={signInForRun} />
                   </div>

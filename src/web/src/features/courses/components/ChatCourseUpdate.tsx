@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useFeature } from "@/app/experiments";
 import { useViewActive } from "@/app/Header";
 import type { SpaceView } from "@/app/api";
 import { Icon } from "@/components/icon";
@@ -22,7 +23,9 @@ const STALE_AFTER = 24 * 60 * 60 * 1000;
 
 /** Canvas controls for the composer and the chat's right gutter, scoped to this space. */
 export function useChatCourseUpdate(space: SpaceView) {
-  const active = useViewActive();
+  const canvas = useFeature("canvas");
+  const sync = useFeature("sync");
+  const active = useViewActive() && canvas;
   const connections = useCourses((s) => s.connections.data);
   const access = useCourses((s) => s.access.data);
   const loadConnections = useCourses((s) => s.loadConnections);
@@ -68,7 +71,7 @@ export function useChatCourseUpdate(space: SpaceView) {
   const busy = run?.status === "running";
   const rows = run?.courses.filter((row) => courses.some((c) => c.key === row.id));
   const canvasRun = run?.update && rows?.length
-    ? run.autoSync
+    ? run.autoSync && !sync ? null : run.autoSync
       ? { ...run, courses: rows, signInConnection: courses.some((c) => c.connection === run.signInConnection) ? run.signInConnection : undefined }
       : run.space === space.id && rows.length === run.courses.length ? run : null
     : null;

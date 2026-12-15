@@ -4,6 +4,16 @@ This public fork combines the personal fixes and features from upstream PRs [#23
 
 The default `personal` branch contains the combined version. The upstream PR branches remain separate for review. Personal release versions are independent of upstream releases; 0.3.4 is the first combined personal release.
 
+## Phaethon Dev
+
+The `codex/phaethon-dev` branch integrates upstream `main` with this fork’s earlier changes, including [course update coordination](https://github.com/jerynv/phaethon/pull/33) and [desktop integrations](https://github.com/jerynv/phaethon/pull/34). Dev has its own vault, app data and keychain service. It does not use the release updater. On Windows, quit Dev and run `pnpm install --frozen-lockfile` followed by `pnpm dist:dev --install` from this branch to install or refresh it.
+
+- Open **Record** in School, Work or another space. Choose a folder, title and date. Start recording only with permission. The microphone stays active across tab changes. Pause to take a break and use **Stop and save** to finish. Record captures microphone input, including anything audible through that microphone.
+- Local Whisper uses the voice model and language in **Settings › General**. The first use downloads the verified model if absent. Speech appears in short timestamped sections. Add notes while recording or paused. Only text is kept in the vault. The app writes incomplete Markdown files as it goes, so an interruption may cost the latest section. Review dates, names and numbers before relying on them.
+- Open a transcript in **Record** or **Files › Transcripts**. **Ask** prepares an editable message with its path. Sending a question may share relevant text with your configured model. Phaethon's agent respects its file exclusions. External coding agents use their own file permissions.
+- Use **+** beside **Folders** to choose a name, colour and icon. Use the folder menu to start a chat or record there. Move a conversation from its own menu. Removing a custom folder keeps the chats in history and transcripts in Files. Course folders follow the courses visible in that space. Hiding a course leaves your local meeting notes in place.
+- **Settings › General › Dev features** switches the recording and folder controls, space deletion, course updates, progress and chat dictation. These switches persist on the device. They leave data, active work, sign-in fixes and permission checks intact.
+
 ## Downloads
 
 Open [Releases](https://github.com/Lreddell/phaethon-current/releases) and expand the release's Assets list.

@@ -6,7 +6,14 @@ import { TruncateTips } from "@/components/truncate";
 import { ContextMenu, ContextMenuItem, ContextMenuPopup, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { RowHighlight } from "@/components/ui/row-highlight";
-import { SidebarContent, SidebarMenuSkeleton } from "@/components/ui/sidebar";
+import { useFeature } from "@/app/experiments";
+import { useFolders, folderKey, showDialog, useFiling, foldersKey } from "@/features/record/folders";
+import { FolderRow } from "@/features/record/FolderControls";
+import { useCourses } from "@/features/courses/store";
+import { invalidate } from "@/lib/query";
+import { Icon } from "@/components/icon";
+import { icons } from "@/components/icons";
+import { SidebarMenuAction, SidebarMenuButton, SidebarContent, SidebarMenuSkeleton } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { SpaceView } from "../api";
 import { DRAFT, THREAD_PAGE, useNav, type ThreadList, type ThreadRow } from "../store";
@@ -141,6 +148,14 @@ export function SpacesList({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const singleSpaceId = single && spaces.length === 1 ? spaces[0]!.id : null;
+  const foldersOn = useFeature("folders");
+  const coursesOn = useFeature("courses");
+  const expanded = useFiling((s) => s.expanded);
+  const folderList = useFolders(foldersOn ? singleSpaceId : null).data;
+  const access = useCourses((s) => s.access.data);
+  useEffect(() => {
+    if (singleSpaceId && access) invalidate(foldersKey(singleSpaceId));
+  }, [singleSpaceId, access]);
   const singleThread = useNav((s) => (singleSpaceId ? s.threads[singleSpaceId] : undefined));
   const allThreads = useNav((s) => (singleSpaceId ? undefined : s.threads));
   const threads: Record<string, ThreadList> = useMemo(
@@ -179,11 +194,21 @@ export function SpacesList({
       if (!filtering) {
         // Only the loaded pages are listed; the core's total counts the rest (rows the UI added itself aren't in it yet).
         const added = data.reduce((n, t) => n + (t.optimistic ? 1 : 0), 0);
+        const folders = single && foldersOn ? (folderList?.items ?? []).filter((f) => !f.course || (coursesOn && sp.educationEnabled)) : undefined;
+        const groups = new Map(folders?.map((f) => [f.id, { folder: f, open: !!expanded[folderKey(sp.id, f.id)], rows: [] as ThreadRow[] }]));
+        const rows = data.filter((t) => !groups.has(folderList?.chats[t.id] ?? ""));
+        if (folders && folderList) {
+          for (const t of unique([...data, ...folderList.rows])) {
+            const id = folderList.chats[t.id];
+            if (id && groups.get(id)?.open) groups.get(id)!.rows.push(t);
+          }
+        }
         out.push({
+          folders: folders ? [...groups.values()] : undefined,
           id: sp.id,
           collapsed: !single && !!collapsed[sp.id],
           status: list?.data ? "ready" : list?.error ? "error" : "loading",
-          rows: data,
+          rows,
           hasMore: !!list?.hasMore,
           cursor: list?.cursor ?? null,
           empty: "No conversations yet",
@@ -219,7 +244,7 @@ export function SpacesList({
       });
     }
     return out;
-  }, [spaces, threads, collapsed, filtering, query, filter.results, single]);
+  }, [spaces, threads, collapsed, filtering, query, filter.results, single, foldersOn, coursesOn, folderList, expanded]);
   useEffect(() => {
     shownRef.current = new Set(inputs.map((i) => i.id));
   }, [inputs]);
@@ -709,7 +734,7 @@ export function SpacesList({
                               <li key={b.key} data-slide="" className="pointer-events-none absolute inset-x-0" style={{ top: b.start - bodyTop, height: sec.end - b.start, paddingTop: label ? label.size - LABEL : 0 }}>
                                 {label ? (
                                   <div
-                                    aria-hidden
+                                    aria-hidden={b.key !== "folders"}
                                     data-slot="sidebar-group-sticky"
                                     data-enter=""
                                     data-next={nextAt ?? ""}
@@ -719,6 +744,8 @@ export function SpacesList({
                                     {/* Opaque only while stuck over rows: in place, the gliding selected fill passes under the label's text. */}
                                     <span data-slot="sidebar-group-sticky-fill" className="absolute inset-0 -z-10 bg-sidebar" />
                                     <span data-slot="sidebar-group-sticky-text">{b.label}</span>
+                                    {b.key === "folders" && <SidebarMenuAction className="pointer-events-auto mr-1 ml-auto" aria-label="New chat folder" title="New chat folder"
+                                      onClick={() => showDialog({ type: "edit", space: sec.space })}><Icon icon={icons.add} /></SidebarMenuAction>}
                                     {/* Stuck over rows, a short masked edge hides the cut-off text under it. */}
                                     <span data-slot="sidebar-group-sticky-edge" className="pointer-events-none absolute inset-x-0 top-full h-3 bg-sidebar mask-b-from-40%" />
                                   </div>
@@ -726,6 +753,18 @@ export function SpacesList({
                                 <ul aria-label={b.label} className="pointer-events-auto absolute inset-x-0 top-0" style={{ height: b.end - b.start }}>
                                     {blocks.get(bi)!.map((it) => {
                                       const y = it.start - b.start;
+                                      if (it.kind === "newChat") return (
+                                        <li key={it.key} className="absolute inset-x-0 top-0 pl-5" style={{ transform: `translateY(${y}px)` }}>
+                                          <SidebarMenuButton tone="muted" onClick={() => void useNav.getState().newChat(it.space, it.folder!.id)}>
+                                            <Icon icon={icons.newChat} /><span>New chat</span>
+                                          </SidebarMenuButton>
+                                        </li>
+                                      );
+                                      if (it.kind === "folder") return (
+                                        <li key={it.key} className="absolute inset-x-0 top-0" style={{ transform: `translateY(${y}px)` }}>
+                                          <FolderRow space={it.space} folder={it.folder!} />
+                                        </li>
+                                      );
                                       if (it.kind === "row") {
                                         rowsNow.set(it.key, { item: it, block: `${sec.space}:${b.key}`, y });
                                         return (
@@ -734,6 +773,7 @@ export function SpacesList({
                                             itemKey={it.key}
                                             y={y}
                                             step={enterStep(it.start)}
+                                            nested={!!it.folder}
                                             fresh={isFresh(it)}
                                             space={it.space}
                                             thread={it.thread!}
@@ -758,7 +798,7 @@ export function SpacesList({
                                     })}
                                     {Object.entries(ghosts).map(([k, g]) =>
                                       g.block === `${sec.space}:${b.key}` && !layout.index.has(k) ? (
-                                        <RowSlot key={k} itemKey={k} y={g.y} fresh={false} leaving space={g.item.space} thread={g.item.thread!} active={false} renaming={false} menuOpen={false} />
+                                        <RowSlot key={k} itemKey={k} y={g.y} fresh={false} leaving nested={!!g.item.folder} space={g.item.space} thread={g.item.thread!} active={false} renaming={false} menuOpen={false} />
                                       ) : null,
                                     )}
                                 </ul>
