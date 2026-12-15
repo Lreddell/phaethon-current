@@ -63,7 +63,7 @@ export function zipEntry(zip: Uint8Array, wanted: string, limit: number): Uint8A
       const start = local! + 30 + ln + le;
       if (start + compressed! > zip.length) return undefined;
       const data = zip.subarray(start, start + compressed!);
-      if (method === 0) return Uint8Array.from(data);
+      if (method === 0) return data.length === size && data.length <= limit ? Uint8Array.from(data) : undefined;
       if (method === 8) {
         try {
           return zlib.inflateRawSync(data, { maxOutputLength: Math.max(1, limit) });
