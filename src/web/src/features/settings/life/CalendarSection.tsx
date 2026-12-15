@@ -1,3 +1,4 @@
+import { calendarWallTime } from "#shared/calendar";
 import { useId, useState } from "react";
 import type { CalendarAccount, CalendarBusy, CalendarEvent, CalendarInfo, CalendarMutation, CalendarNewEvent, CalendarProviderId, CalendarText } from "#shared/calendar";
 import { cleanMessage, FieldError } from "@/components/errors";
@@ -17,9 +18,20 @@ import { SmallSelect, useSpaceList } from "./shared";
 type CalendarStatus = { desktop: boolean; accounts: CalendarAccount[] };
 type Review = { id: string; change: CalendarMutation; account: string; calendar: string; previous?: CalendarEvent };
 const loadStatus = () => invoke<CalendarStatus>("calendar_status");
-const startDay = (days = 0) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-const display = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
-const dayStart = (input: string) => `${input}T00:00:00Z`;
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const startDay = (days = 0) => {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return calendarWallTime(date.toISOString(), zone()).slice(0, 10);
+};
+const display = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const wallInstant = (input: string) => {
+  const date = new Date(input);
+  if (!Number.isFinite(date.getTime())) return "";
+  const iso = date.toISOString();
+  return calendarWallTime(iso, zone()).slice(0, 16) === input.slice(0, 16) ? iso : "";
+};
+const dayStart = (input: string) => input && Number.isFinite(Date.parse(input)) ? new Date(`${input}T00:00`).toISOString() : "";
 
 function CalendarConnection({ provider, view, reload, open, onToggle }: {
   provider: CalendarProviderId; view: CalendarStatus; reload: () => Promise<void>; open: boolean; onToggle: () => void;
@@ -125,7 +137,8 @@ function CalendarBrowser({ accounts }: { accounts: CalendarAccount[] }) {
     const changes = { title: fields.title, location: fields.location, description: fields.description };
     if (event) void propose({ kind: "update", event: event.id, revision: event.revision, proposal: changes });
     else {
-      const proposal: Partial<CalendarNewEvent> = { ...changes, start: `${fields.start}Z`, end: `${fields.end}Z` };
+      const proposal: Partial<CalendarNewEvent> = { ...changes, start: wallInstant(fields.start), end: wallInstant(fields.end), timeZone: zone() };
+      if (!proposal.start || !proposal.end) { setError("Choose valid local times. Check the daylight saving transition."); return; }
       void propose({ kind: "create", proposal: { ...proposal, ...(fields.until ? { recurrence: { until: fields.until } } : {}) } });
     }
   };
@@ -146,7 +159,7 @@ function CalendarBrowser({ accounts }: { accounts: CalendarAccount[] }) {
         ) : null}
         {calendar ? (
           <>
-            <Row label="Date range (UTC)" description="The end date is excluded.">
+            <Row label="Date range (local time)" description="The end date is excluded.">
               <Input type="date" aria-label="Calendar start date" size="sm" value={start} onChange={(e) => { setAvailability(null); setStart(e.target.value); }} />
               <Input type="date" aria-label="Calendar end date" size="sm" value={end} onChange={(e) => { setAvailability(null); setEnd(e.target.value); }} />
             </Row>
@@ -158,7 +171,7 @@ function CalendarBrowser({ accounts }: { accounts: CalendarAccount[] }) {
             {query.error ? <EmptyRow>{cleanMessage(query.error)}</EmptyRow> : null}
             {!events.length ? <EmptyRow>{query.loading ? "Loading events…" : "No matching events in this date range."}</EmptyRow> : null}
             {events.map((event) => (
-              <Row key={event.id} label={event.title || "Untitled event"} description={`${display(event.start)} UTC${event.allDay ? " · All day" : ""}${event.kind !== "single" ? " · Recurring" : ""}`}>
+              <Row key={event.id} label={event.title || "Untitled event"} description={`${display(event.start)} ${zone()}${event.allDay ? " · All day" : ""}${event.kind !== "single" ? " · Recurring" : ""}`}>
                 <Button size="xs" variant="outline" disabled={busy} onClick={() => void run(async () => setViewing(await invoke<CalendarEvent>("calendar_read", { ...scope, event: event.id })))}>Details</Button>
               </Row>
             ))}
@@ -166,12 +179,12 @@ function CalendarBrowser({ accounts }: { accounts: CalendarAccount[] }) {
         ) : null}
         {!edit && error ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
       </SettingsGroup>
-      {availability ? <SettingsGroup label="Busy times (UTC)">{availability.length ? availability.map((item, i) => <Row key={`${item.start}-${i}`} label={`${display(item.start)} – ${display(item.end)}`} description={item.status} />) : <EmptyRow>No busy times in this range.</EmptyRow>}</SettingsGroup> : null}
+      {availability ? <SettingsGroup label="Busy times (local time)">{availability.length ? availability.map((item, i) => <Row key={`${item.start}-${i}`} label={`${display(item.start)} – ${display(item.end)}`} description={item.status} />) : <EmptyRow>No busy times in this range.</EmptyRow>}</SettingsGroup> : null}
       <Dialog open={viewing !== null} onOpenChange={(open) => { if (!open) setViewing(null); }}>
         <DialogPopup>
           <DialogHeader><DialogTitle>{viewing?.title || "Event details"}</DialogTitle></DialogHeader>
           {viewing ? <DialogPanel className="space-y-2 text-sm">
-            <p>{display(viewing.start)} – {display(viewing.end)} UTC</p>
+            <p>{display(viewing.start)} – {display(viewing.end)} {zone()}</p>
             {viewing.originalStartZone ? <p>Original time zone {viewing.originalStartZone}{viewing.originalEndZone && viewing.originalEndZone !== viewing.originalStartZone ? ` to ${viewing.originalEndZone}` : ""}</p> : null}
             {viewing.location ? <p>{viewing.location}</p> : null}
             {viewing.description ? <p className="max-h-48 overflow-auto whitespace-pre-wrap">{viewing.description}</p> : null}
@@ -190,8 +203,8 @@ function CalendarBrowser({ accounts }: { accounts: CalendarAccount[] }) {
           <DialogPanel className="grid gap-3">
             <Label htmlFor="calendar-title">Title</Label><Input id="calendar-title" value={edit?.fields.title ?? ""} maxLength={250} onChange={(e) => fill("title", e.target.value)} />
             {!edit?.event ? <>
-              <Label htmlFor="calendar-start">Starts (UTC)</Label><Input id="calendar-start" type="datetime-local" value={edit?.fields.start ?? ""} onChange={(e) => fill("start", e.target.value)} />
-              <Label htmlFor="calendar-end">Ends (UTC)</Label><Input id="calendar-end" type="datetime-local" value={edit?.fields.end ?? ""} onChange={(e) => fill("end", e.target.value)} />
+              <Label htmlFor="calendar-start">Starts (local time)</Label><Input id="calendar-start" type="datetime-local" value={edit?.fields.start ?? ""} onChange={(e) => fill("start", e.target.value)} />
+              <Label htmlFor="calendar-end">Ends (local time)</Label><Input id="calendar-end" type="datetime-local" value={edit?.fields.end ?? ""} onChange={(e) => fill("end", e.target.value)} />
               <Label htmlFor="calendar-until">Repeat weekly until (optional)</Label><Input id="calendar-until" type="date" value={edit?.fields.until ?? ""} onChange={(e) => fill("until", e.target.value)} />
             </> : null}
             <Label htmlFor="calendar-location">Location</Label><Input id="calendar-location" value={edit?.fields.location ?? ""} maxLength={200} onChange={(e) => fill("location", e.target.value)} />
@@ -212,7 +225,7 @@ function CalendarBrowser({ accounts }: { accounts: CalendarAccount[] }) {
           {review ? <DialogPanel className="space-y-2 text-sm">
           <p>{review.account} · {review.calendar}</p>
           <p>{review.change.kind === "delete" ? review.previous?.title : review.change.proposal.title}</p>
-          {review.change.kind === "create" ? <p>{display(review.change.proposal.start)} – {display(review.change.proposal.end)} UTC{review.change.proposal.recurrence ? ` · Weekly until ${review.change.proposal.recurrence.until}` : ""}</p> : null}
+          {review.change.kind === "create" ? <p>{display(review.change.proposal.start)} – {display(review.change.proposal.end)} {zone()}{review.change.proposal.recurrence ? ` · Weekly until ${review.change.proposal.recurrence.until}` : ""}</p> : null}
           {review.change.kind !== "delete" && review.change.proposal.location ? <p>{review.change.proposal.location}</p> : null}
           {review.change.kind !== "delete" && review.change.proposal.description ? <p className="max-h-36 overflow-auto whitespace-pre-wrap">{review.change.proposal.description}</p> : null}
           </DialogPanel> : null}

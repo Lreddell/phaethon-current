@@ -24,8 +24,18 @@ export type CalendarEvent = {
 export const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 export type CalendarText = { title: string; location: string; description: string };
-export type CalendarNewEvent = CalendarText & CalendarRange & { recurrence?: { day: Weekday; until: string } };
+export type CalendarNewEvent = CalendarText & CalendarRange & { timeZone?: string; recurrence?: { day: Weekday; until: string } };
 export type CalendarMutation =
   | { kind: "create"; account: string; calendar: string; proposal: CalendarNewEvent }
   | { kind: "update"; account: string; calendar: string; event: string; revision: string; proposal: CalendarText }
   | { kind: "delete"; account: string; calendar: string; event: string; revision: string };
+
+/** ISO wall time in a named zone for weekly recurrences and datetime-local. */
+export function calendarWallTime(iso: string, timeZone: string): string {
+  const fields = new Intl.DateTimeFormat("en-GB", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hourCycle: "h23",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3,
+  }).formatToParts(new Date(iso));
+  const part = (name: string) => fields.find((field) => field.type === name)!.value;
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}.${part("fractionalSecond")}`;
+}

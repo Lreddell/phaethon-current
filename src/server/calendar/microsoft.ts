@@ -1,3 +1,4 @@
+import { calendarWallTime } from "../../shared/calendar.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CalendarAccount, CalendarEvent, CalendarInfo, CalendarKind, CalendarNewEvent, CalendarRange, CalendarText } from "../../shared/calendar.ts";
 import { graphCalendarAuth, type GraphCalendarScope } from "../integrations/graph-auth.ts";
@@ -70,7 +71,9 @@ function graphEdit(event: CalendarText) {
   return { subject: event.title, body: { contentType: "Text", content: event.description }, location: { displayName: event.location } };
 }
 
-function graphTime(iso: string) { return { dateTime: iso.slice(0, -1), timeZone: "UTC" }; }
+function graphTime(iso: string, timeZone = "UTC") {
+  return { dateTime: calendarWallTime(iso, timeZone), timeZone };
+}
 
 export class MicrosoftCalendar implements CalendarProvider {
   readonly id = "microsoft";
@@ -145,9 +148,10 @@ export class MicrosoftCalendar implements CalendarProvider {
   }
 
   async create(account: string, calendar: string, event: CalendarNewEvent, operation: string, signal?: AbortSignal): Promise<CalendarEvent> {
-    const body = { ...graphEdit(event), transactionId: operation, start: graphTime(event.start), end: graphTime(event.end),
+    const start = graphTime(event.start, event.timeZone);
+    const body = { ...graphEdit(event), transactionId: operation, start, end: graphTime(event.end, event.timeZone),
       ...(event.recurrence ? { recurrence: { pattern: { type: "weekly", interval: 1, daysOfWeek: [event.recurrence.day], firstDayOfWeek: "monday" },
-        range: { type: "endDate", startDate: event.start.slice(0, 10), endDate: event.recurrence.until, recurrenceTimeZone: "UTC" } } } : {}) };
+        range: { type: "endDate", startDate: start.dateTime.slice(0, 10), endDate: event.recurrence.until, recurrenceTimeZone: start.timeZone } } } : {}) };
     return eventOf(await this.request<GraphEvent>(account, new URL(`${root}/${identifier(calendar)}/events`), signal, { method: "POST", body }));
   }
 
