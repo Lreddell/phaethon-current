@@ -42,6 +42,7 @@ function wordsOf(text: string, previous: string, overlap: number) {
 type Session = {
   id: string; info: RecordingInfo; stream?: MediaStream; audio?: AudioContext; node?: AudioWorkletNode;
   lastWords?: string; queue: Segment[]; processing: boolean; ended: boolean; stopping: boolean; checkpoint: boolean;
+  interruption?: string;
   timeout?: ReturnType<typeof setTimeout>;
   notesTimer?: ReturnType<typeof setTimeout>;
 };
@@ -88,7 +89,7 @@ export function stopRecording() {
   // Drain the audio thread before releasing the track to preserve the tail.
   run.node?.port.postMessage("stop");
   run.timeout = setTimeout(() => {
-    update({ error: "The microphone stopped responding. The last segment may be missing." });
+    update({ error: (run.interruption = "The microphone stopped responding. The last segment may be missing.") });
     finishAudio(run);
   }, 3000);
 }
@@ -125,7 +126,7 @@ async function drain(run: Session) {
         const finished = run.ended && !run.queue.length;
         const { text, notes } = state();
         if (text || notes.trim() || state().saved) {
-          const saved = await invoke<string>("speech_checkpoint", { id: run.id, text, notes, finished: finished && !state().error });
+          const saved = await invoke<string>("speech_checkpoint", { id: run.id, text, notes, finished: finished && !run.interruption });
           if (run !== current) return;
           update({ saved });
           invalidate(transcriptsKey(run.info.space));
@@ -167,7 +168,7 @@ async function drain(run: Session) {
 
 export function retryRecording() {
   if (current && state().phase === "failed") {
-    update({ error: "", phase: "saving" });
+    update({ error: current.interruption ?? "", phase: "saving" });
     void drain(current);
   }
 }
@@ -193,7 +194,7 @@ export async function startRecording(info: RecordingInfo) {
     const node = run.node = new AudioWorkletNode(audio, "lecture-microphone", { numberOfOutputs: 0 });
     const interrupted = () => {
       if (current !== run || run.stopping) return;
-      update({ error: "The microphone disconnected. Check the end of the transcript." });
+      update({ error: (run.interruption = "The microphone disconnected. Check the end of the transcript.") });
       stopRecording();
     };
     node.onprocessorerror = interrupted;
@@ -205,7 +206,7 @@ export async function startRecording(info: RecordingInfo) {
         run.queue.push(data);
         update({ pending: run.queue.length });
         if (run.queue.length >= 10 && !run.stopping) {
-          update({ error: "Transcription fell behind. Recording stopped to save the queued audio." });
+          update({ error: (run.interruption = "Transcription fell behind. Recording stopped to save the queued audio.") });
           stopRecording();
         }
         void drain(run);
