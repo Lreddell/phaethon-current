@@ -8,7 +8,7 @@ import { log } from "../log.ts";
 import { notifyLater } from "../background/background.ts";
 import { logInteraction } from "../people/people.ts";
 import { readMessagesSettings, resolveConversation, verifiedConversation, type Who } from "./access.ts";
-import { attachmentFile, checkAttachments, type DraftAttachment } from "../mail/outbox.ts";
+import { attachmentFile, checkAttachments, type DraftAttachment, type FileLimits } from "../mail/outbox.ts";
 import { sendText } from "./send.ts";
 
 /**
@@ -55,7 +55,7 @@ const isTextId = (id: unknown): id is string => typeof id === "string" && /^t_[a
 export const MAX_TEXT = 4000;
 /** iMessage takes much bigger files than mail does; this keeps a send to a size it reliably carries. */
 export const MAX_TEXT_FILE_BYTES = 100 * 1024 * 1024;
-const TEXT_LIMITS = { noun: "text", maxBytes: MAX_TEXT_FILE_BYTES, tooBig: "more than a text reliably carries. Send fewer, or share a link instead" };
+export const TEXT_LIMITS: FileLimits = { noun: "text", maxBytes: MAX_TEXT_FILE_BYTES, tooBig: "more than a text reliably carries. Send fewer, or share a link instead" };
 /** The undo window when the person presses Send themselves. */
 export const MANUAL_DELAY_SECONDS = 5;
 

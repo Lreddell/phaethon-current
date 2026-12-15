@@ -203,7 +203,13 @@ function placeOf(space: string, raw: string): { rel: string } | { outside: strin
  * reach, copied in; see `placeOf`), at most ten of them and 20 MB together for
  * an email (texts pass their own limit). Repeats are dropped.
  */
-export function checkAttachments(space: string, paths: readonly string[] | undefined, limits: { noun: string; maxBytes: number; tooBig: string } = { noun: "email", maxBytes: MAX_ATTACHMENT_BYTES, tooBig: "more than most mail services accept. Attach fewer, or share a link instead" }): DraftAttachment[] {
+export type FileLimits = { noun: string; maxBytes: number; tooBig: string };
+export const EMAIL_LIMITS: FileLimits = { noun: "email", maxBytes: MAX_ATTACHMENT_BYTES, tooBig: "more than most mail services accept. Attach fewer, or share a link instead" };
+
+/** The sentence for files over a channel's limit together. */
+export const overLimit = (limits: FileLimits) => `Those files are over ${limits.maxBytes / 1024 / 1024} MB together, ${limits.tooBig}`;
+
+export function checkAttachments(space: string, paths: readonly string[] | undefined, limits: FileLimits = EMAIL_LIMITS): DraftAttachment[] {
   const wanted = [...new Set((paths ?? []).map((p) => String(p).trim().replace(/^\.\//, "")).filter(Boolean))];
   if (wanted.length > MAX_ATTACHMENTS) throw new Refusal(`Attach at most ${MAX_ATTACHMENTS} files to one ${limits.noun}.`);
   const found: ({ rel: string; real: string } | { outside: string; real: string })[] = [];
@@ -214,7 +220,7 @@ export function checkAttachments(space: string, paths: readonly string[] | undef
     const st = fs.statSync(real);
     if (!st.isFile()) throw new Refusal(`"${want}" is a folder; attach the files in it instead`);
     total += st.size;
-    if (total > limits.maxBytes) throw new Refusal(`Those files are over ${limits.maxBytes / 1024 / 1024} MB together, ${limits.tooBig}`);
+    if (total > limits.maxBytes) throw new Refusal(overLimit(limits));
     if (!found.some((f) => f.real === real)) found.push({ ...place, real });
   }
   const copied = copyFilesIn(spaceDir(space), found.flatMap((f) => ("outside" in f ? [f.outside] : [])));

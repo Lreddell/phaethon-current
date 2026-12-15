@@ -10,7 +10,8 @@ import { forgetContacts } from "./contacts.ts";
 import { listChats, MessagesAccessError } from "./db.ts";
 import { messagesStatus, readMessagesSettings, toConversation, updateMessagesSettings, whoIs, type MessagesSettings } from "./access.ts";
 import { removeAttachments, saveFiles } from "../attachments/attachments.ts";
-import { MANUAL_DELAY_SECONDS, discardText, disarmAllTexts, readText, recoverTexts, sendTextDraft, stopText, updateText } from "./outbox.ts";
+import { MANUAL_DELAY_SECONDS, TEXT_LIMITS, discardText, disarmAllTexts, readText, recoverTexts, sendTextDraft, stopText, updateText } from "./outbox.ts";
+import { overLimit } from "../mail/outbox.ts";
 import { SEND_DELAYS } from "../mail/access.ts";
 
 /** Settings › Messages, and the text card's buttons. */
@@ -103,7 +104,7 @@ commands({
   message_draft_attach: ({ space, id, files }: { space: string; id: string; files: { name: string; data: string }[] }) => {
     const s = space_(space);
     const d = readText(s, id);
-    const added = saveFiles(s, files);
+    const added = saveFiles(s, files, { maxBytes: TEXT_LIMITS.maxBytes, tooBig: overLimit(TEXT_LIMITS) });
     try {
       return updateText(s, id, { attachments: [...(d.attachments ?? []).map((a) => a.path), ...added] });
     } catch (e) {

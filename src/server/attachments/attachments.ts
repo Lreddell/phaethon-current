@@ -289,15 +289,16 @@ export function saveUploads(space: string, uploads: Upload[]): Block[] {
  * Files the person added to an email or a text from its card: any kind of
  * file (they go to other people, not to a model), saved like a message's
  * attachments in `attachments/<date>/`, all or none. Returns their paths in
- * the space.
+ * the space. The size limit is the channel's (`maxBytes`, refused with
+ * `tooBig`), not a model's: a text carries far more than an email.
  */
-export function saveFilesIn(dir: string, files: { name: string; data: string }[]): string[] {
+export function saveFilesIn(dir: string, files: { name: string; data: string }[], limit: { maxBytes: number; tooBig: string }): string[] {
   if (!Array.isArray(files) || !files.length) return [];
   if (files.length > MAX_FILES) throw new Refusal(`Add at most ${MAX_FILES} files at once.`);
   const ready = files.map((f) => ({ label: displayName(f?.name), name: cleanName(String(f?.name ?? "")), bytes: Buffer.from(String(f?.data ?? ""), "base64") }));
   const empty = ready.find((r) => !r.bytes.length);
   if (empty) throw new Refusal(`${empty.label} is empty, so nothing was added.`);
-  if (ready.reduce((n, r) => n + r.bytes.length, 0) > MAX_TOTAL) throw new Refusal("These files are too large together (the limit is 30 MB at once), so nothing was added.");
+  if (ready.reduce((n, r) => n + r.bytes.length, 0) > limit.maxBytes) throw new Refusal(`${limit.tooBig}. Nothing was added.`);
   return writeAll(dir, ready);
 }
 
@@ -334,8 +335,8 @@ function writeAll(dir: string, ready: { label: string; name: string; bytes: Uint
   return paths;
 }
 
-export function saveFiles(space: string, files: { name: string; data: string }[]): string[] {
-  return saveFilesIn(spaceDir(space), files);
+export function saveFiles(space: string, files: { name: string; data: string }[], limit: { maxBytes: number; tooBig: string }): string[] {
+  return saveFilesIn(spaceDir(space), files, limit);
 }
 
 // ---- Expansion -----------------------------------------------------------------

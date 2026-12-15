@@ -5,6 +5,8 @@ import zlib from "node:zlib";
 import { afterAll, describe, expect, it } from "vitest";
 import { tempHome } from "../../../tests/harness.ts";
 import type { Block } from "../core/thread.ts";
+import { EMAIL_LIMITS, overLimit } from "../mail/outbox.ts";
+import { TEXT_LIMITS } from "../messages/outbox.ts";
 import { DOCX_TYPE, FOLDER, cleanName, cliNote, expandIn, removeAttachmentsIn, saveFilesIn, saveUploadsIn, today, type Upload } from "./attachments.ts";
 import { docxText, unescapeXml, zipEntry } from "./docx.ts";
 
@@ -59,18 +61,32 @@ function zip(entries: [string, Uint8Array | string, boolean][]): Buffer {
 const DOC_XML =
   '<?xml version="1.0"?><w:document xmlns:w="x"><w:body><w:p><w:r><w:t>Test 1</w:t></w:r><w:r><w:tab/><w:t xml:space="preserve"> Oct 14 &amp; 16 </w:t></w:r></w:p><w:p><w:r><w:t>Line</w:t><w:br/><w:t>two &#x2014; &lt;ok&gt; &#233;</w:t><w:t/></w:r></w:p></w:body></w:document>';
 
+const LIMIT = { maxBytes: 1024, tooBig: "Too big" };
+const EMAIL = { maxBytes: EMAIL_LIMITS.maxBytes, tooBig: overLimit(EMAIL_LIMITS) };
+const TEXT = { maxBytes: TEXT_LIMITS.maxBytes, tooBig: overLimit(TEXT_LIMITS) };
+
 const paths = (refs: Block[]) => refs.map((r) => r.path as string);
 
 describe("files added to an email or a text from its card", () => {
   it("saves any kind of file under attachments/<date>, unique names, all or none", () => {
     const dir = tempSpace();
     const f = (name: string, body: string) => ({ name, data: Buffer.from(body).toString("base64") });
-    const paths = saveFilesIn(dir, [f("budget.xlsx", "cells"), f("budget.xlsx", "more cells"), f("../escape.sh", "#!")]);
+    const paths = saveFilesIn(dir, [f("budget.xlsx", "cells"), f("budget.xlsx", "more cells"), f("../escape.sh", "#!")], LIMIT);
     expect(paths).toEqual([`${FOLDER}/${today()}/budget.xlsx`, `${FOLDER}/${today()}/budget (2).xlsx`, `${FOLDER}/${today()}/escape.sh`]);
     expect(fs.readFileSync(path.join(dir, paths[1]!), "utf8")).toBe("more cells");
-    expect(() => saveFilesIn(dir, [f("ok.txt", "x"), f("empty.txt", "")])).toThrow("empty.txt is empty, so nothing was added.");
+    expect(() => saveFilesIn(dir, [f("ok.txt", "x"), f("empty.txt", "")], LIMIT)).toThrow("empty.txt is empty, so nothing was added.");
     expect(fs.readdirSync(path.join(dir, FOLDER, today()))).toHaveLength(3);
-    expect(() => saveFilesIn(dir, Array.from({ length: 11 }, (_, i) => f(`${i}.txt`, "x")))).toThrow(/at most 10/);
+    expect(() => saveFilesIn(dir, Array.from({ length: 11 }, (_, i) => f(`${i}.txt`, "x")), LIMIT)).toThrow(/at most 10/);
+  });
+
+  it("holds files to the channel's own limit, not a fixed one", () => {
+    const dir = tempSpace();
+    const big = { name: "video.mov", data: Buffer.alloc(31 * 1024 * 1024, 1).toString("base64") };
+    // 31 MB goes in a text (up to 100 MB)…
+    expect(saveFilesIn(dir, [big], TEXT)).toEqual([`${FOLDER}/${today()}/video.mov`]);
+    // …but not an email, and the reason is the email's.
+    expect(() => saveFilesIn(dir, [big], EMAIL)).toThrow("Those files are over 20 MB together, more than most mail services accept. Attach fewer, or share a link instead. Nothing was added.");
+    expect(fs.readdirSync(path.join(dir, FOLDER, today()))).toEqual(["video.mov"]);
   });
 });
 

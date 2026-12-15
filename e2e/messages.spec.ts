@@ -224,11 +224,18 @@ test("files go with a text: one the agent attached and one added on the card, se
   // Its × takes it off again.
   await files.getByRole("button", { name: "Remove map.png" }).click();
   await expect(files.getByRole("button", { name: /^map\.png/ })).toHaveCount(0);
+  // A file bigger than an email takes still goes in a text.
+  const big = page.waitForEvent("filechooser");
+  await card.getByRole("button", { name: "Attach files" }).click();
+  await (await big).setFiles({ name: "clip.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(35 * 1024 * 1024, 1) });
+  await expect(files.getByRole("button", { name: /^clip\.mov/ })).toBeVisible({ timeout: 15_000 });
+  await files.getByRole("button", { name: "Remove clip.mov" }).click();
+  await expect(files.getByRole("button", { name: /^clip\.mov/ })).toHaveCount(0);
 
   await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
   await expect(card.locator('[data-slot="text-status"]')).toHaveText(/^Sent/, { timeout: 15_000 });
   expect(texts(core.home)).toEqual([expect.objectContaining({ chat: DANA_CHAT, text: "Here's the schedule", files: ["schedule.pdf"] })]);
-  // The file added on the card was saved in the space's attachments.
+  // The files added on the card were saved in the space's attachments.
   const saved = path.join(core.home, "Phaethon", "default", "spaces", "school", "attachments");
-  expect(fs.readdirSync(saved).flatMap((d) => fs.readdirSync(path.join(saved, d)))).toEqual(["map.png"]);
+  expect(fs.readdirSync(saved).flatMap((d) => fs.readdirSync(path.join(saved, d))).sort()).toEqual(["clip.mov", "map.png"]);
 });

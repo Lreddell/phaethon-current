@@ -12,7 +12,7 @@ import { describeItem, itemsFor } from "../memory/items.ts";
 import { selectRelevant } from "../memory/relevance.ts";
 import { allowedShortcuts, listShortcuts, readShortcutsSettings, setAllowedShortcuts } from "../shortcuts/shortcuts.ts";
 import { SEND_DELAYS, connector, offeredApps, readMailSettings, refreshAccounts, updateMailSettings, type MailSettings } from "./access.ts";
-import { MANUAL_DELAY_SECONDS, discardDraft, disarmAll, listDrafts, openDraft, readDraft, recoverOutbox, sendDraft, setReview, stopSend, updateDraft, type Draft, type DraftFields } from "./outbox.ts";
+import { EMAIL_LIMITS, MANUAL_DELAY_SECONDS, discardDraft, disarmAll, overLimit, listDrafts, openDraft, readDraft, recoverOutbox, sendDraft, setReview, stopSend, updateDraft, type Draft, type DraftFields } from "./outbox.ts";
 import type { MailApp } from "./types.ts";
 import { accountsFor } from "./access.ts";
 import { draftForBlock } from "./block.ts";
@@ -141,7 +141,7 @@ commands({
   mail_draft_attach: ({ space, id, files }: { space: string; id: string; files: { name: string; data: string }[] }) => {
     const s = space_(space);
     const d = readDraft(s, id);
-    const added = saveFiles(s, files);
+    const added = saveFiles(s, files, { maxBytes: EMAIL_LIMITS.maxBytes, tooBig: overLimit(EMAIL_LIMITS) });
     try {
       return updateDraft(s, id, { attachments: [...(d.attachments ?? []).map((a) => a.path), ...added] });
     } catch (e) {
