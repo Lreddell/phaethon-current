@@ -438,7 +438,9 @@ export function Composer({
   const busy = chat.running;
   const hasContent = text.trim().length > 0 || files.length > 0 || kept.length > 0;
   const speechKey = JSON.stringify([space.id, draftKey, edit?.index, queueEditing]);
-  const dictating = useRecording((s) => s.dictation === speechKey);
+  const speechPhase = useRecording((s) => s.dictation === speechKey ? s.phase : "idle");
+  const dictating = speechPhase !== "idle";
+  const showingWave = speechPhase === "recording" || speechPhase === "paused";
   const canSend = !dictating && status === "open" && hasContent && !(busy && edit);
 
   // The plan of the coding agent that answers here: a quiet line from 80% of a window, and one question before sending from 95%.
@@ -651,7 +653,7 @@ export function Composer({
         />
         <div className="flex items-center gap-1 px-2.5 pb-2.5">
           <Tooltip>
-            <TooltipTrigger render={<Button className={dictating ? "hidden" : undefined} variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
+            <TooltipTrigger render={<Button className={showingWave ? "hidden" : undefined} variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
               <Icon icon={icons.attach} />
             </TooltipTrigger>
             <TooltipPopup>Attach files · images, PDFs, Word, text</TooltipPopup>
@@ -663,8 +665,8 @@ export function Composer({
               putText(next, next.length);
             }} />
           {!dictating && space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
-          <div className={cn("ml-auto flex min-w-0 items-center gap-1", dictating && "hidden")}>
-            {dataControls}
+          <div className={cn("ml-auto flex min-w-0 items-center gap-1", showingWave && "hidden")}>
+            {dictating ? null : dataControls}
             {pick ? (
               <>
                 <ModelPicker pick={pick} onPick={setPick} disabled={busy} />
