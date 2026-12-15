@@ -168,7 +168,7 @@ commands({
     return next;
   },
 
-  lms_auto_sync_now: async () => ({ summary: await runCanvasAutoSync() }),
+  lms_auto_sync_now: async () => ({ summary: await runCanvasAutoSync({ notify: false }) }),
 
   lms_connections: () => connections(),
 

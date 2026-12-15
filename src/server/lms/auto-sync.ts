@@ -1,9 +1,9 @@
-import { canvasSynced } from "./sync-notification.ts";
 import { notifyLater } from "../background/background.ts";
 import { isIuServiceHost } from "../core/iu-credentials.ts";
 import { host } from "../host.ts";
 import { log } from "../log.ts";
 import { Refusal } from "../rpc/registry.ts";
+import { canvasSynced } from "./sync-notification.ts";
 import { readSettings, updateSettings } from "../settings/settings.ts";
 import { telemetry } from "../telemetry/client.ts";
 import { renewSession } from "./renewal.ts";
@@ -180,10 +180,6 @@ export async function runCanvasAutoSync(options: { signal?: AbortSignal; notify?
     });
   }
 
-  if (!options.signal?.aborted && options.notify !== false && !needsSignInSites && !errorCount) {
-    canvasSynced(totalUpdatedCourses, canvasConnections.reduce((n, c) => n + c.courses.length, 0));
-  }
-
   const durationMs = Math.min(86_400_000, Math.round(performance.now() - started));
   const integrationOutcome = options.signal?.aborted
     ? "cancelled"
@@ -208,6 +204,12 @@ export async function runCanvasAutoSync(options: { signal?: AbortSignal; notify?
     count: Math.min(10_000, totalUpdatedCourses),
     outcome: integrationOutcome === "succeeded" ? "succeeded" : integrationOutcome === "cancelled" ? "cancelled" : "failed",
   });
+
+  // Only a complete pass qualifies. Sign-in prompts use the separate job
+  // setting, so a manual check can stay quiet about sign-in as before.
+  if (integrationOutcome === "succeeded") {
+    canvasSynced(totalUpdatedCourses, canvasConnections.reduce((n, c) => n + c.courses.length, 0));
+  }
 
   const signInPhrase = needsDuoSignIn ? "Canvas needs Duo sign-in." : "Canvas needs sign-in.";
   if (totalUpdatedCourses > 0 && needsSignInSites === 0) {
