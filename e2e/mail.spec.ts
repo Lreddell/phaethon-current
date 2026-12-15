@@ -274,7 +274,7 @@ test("an email can carry files from the space: each opens in the viewer before i
   expect(sent[0].bcc).toEqual(["records@example.edu"]);
   expect(sent[0].attachments).toHaveLength(2);
   expect(sent[0].attachments[0]).toMatch(/essay-notes\.md$/);
-  expect(sent[0].attachments[1]).toMatch(/attachments\/\d{4}-\d{2}-\d{2}\/budget\.xlsx$/);
+  expect(sent[0].attachments[1]).toMatch(/attachments[\\/]\d{4}-\d{2}-\d{2}[\\/]budget\.xlsx$/);
 });
 
 test("moving mail and saving an attachment only happen after Approve on their cards; Decline changes nothing", async ({ page }) => {
