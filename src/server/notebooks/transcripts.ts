@@ -42,7 +42,7 @@ export function transcriptList(space: string): Transcript[] {
   if (dir) scan(dir, ROOT, "");
   for (const entry of dir ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
     const id = /\[([fc]-[a-f0-9]{16})\]$/.exec(entry.name)?.[1];
-    if (id && entry.isDirectory()) scan(path.join(dir, entry.name), ROOT + "/" + entry.name, id);
+    if (dir && id && entry.isDirectory()) scan(path.join(dir, entry.name), ROOT + "/" + entry.name, id);
   }
   return all.sort((a,b) => (b.day + b.time).localeCompare(a.day + a.time));
 }
