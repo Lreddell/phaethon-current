@@ -178,7 +178,7 @@ function ViewNav() {
   const settings = useNav((s) => s.settings !== null);
   const setView = useNav((s) => s.setView);
   const record = useFeature("record");
-  const live = useRecording((s) => s.phase);
+  const live = useRecording((s) => s.dictation ? "idle" : s.phase);
   const retap = useNav((s) => s.retapView);
   if (!space) return null;
   return (

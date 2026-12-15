@@ -1,6 +1,7 @@
 export const SPEECH_SAMPLE_RATE = 16_000;
-export const SPEECH_MAX_SECONDS = 60;
-export const SPEECH_WAV_BYTES = 44 + SPEECH_SAMPLE_RATE * SPEECH_MAX_SECONDS * 2;
+// Bound a single IPC payload. Continuous sessions send successive segments.
+const MAX_SEGMENT_SECONDS = 60;
+export const SPEECH_WAV_BYTES = 44 + SPEECH_SAMPLE_RATE * MAX_SEGMENT_SECONDS * 2;
 
 export const SPEECH_LANGUAGES = [
   ["auto", "Detect automatically"], ["en", "English"], ["es", "Spanish"], ["fr", "French"],
