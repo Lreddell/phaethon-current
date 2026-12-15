@@ -18,7 +18,7 @@ import { bundledSpeechError, transcribeBundled } from "./bundled.ts";
 
 type Engine = { path: string; stamp: string };
 type Settings = { version: 1; engine?: Engine; language: SpeechLanguage };
-type Capture = { space?: string; write?: ReturnType<typeof meetingWriter>; id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
+type Capture = { continuous?: boolean; space?: string; write?: ReturnType<typeof meetingWriter>; id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
 
 function settingsFile(): string { return path.join(appDataDir(), "speech", "settings.json"); }
 function settings(): Settings {
@@ -124,7 +124,10 @@ async function status(): Promise<SpeechStatus> {
 // Dictation remains single-shot. A lost renderer cannot keep a job indefinitely.
 function arm(current: Capture) {
   clearTimeout(current.timer);
-  current.timer = setTimeout(() => void finish(current), current.write ? 6 * 3600_000 : 110_000);
+  // Continuous capture ends on stop or renderer disconnect. Timeouts
+  // still apply to each engine call and to legacy single-clip clients.
+  if (current.continuous) return;
+  current.timer = setTimeout(() => void finish(current), 110_000);
   current.timer.unref?.();
 }
 
@@ -187,10 +190,10 @@ commands({
     verifiedModel = undefined;
     return status();
   },
-  speech_prepare: async (input: { meeting?: RecordingInfo; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
+  speech_prepare: async (input: { continuous?: boolean; meeting?: RecordingInfo; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
     authorizeIntegration(host().available && !capture && !download);
     const id = typeof input.id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.id) ? input.id : randomUUID();
-    const current: Capture = { id, abort: new AbortController(), stage: "preparing" };
+    const current: Capture = { id, continuous: input.continuous === true || !!input.meeting, abort: new AbortController(), stage: "preparing" };
     if (input.meeting) {
       current.write = meetingWriter(input.meeting);
       current.space = input.meeting.space;
@@ -249,7 +252,7 @@ commands({
       if (error instanceof Refusal) throw error;
       throw new Refusal(signal.aborted ? "The transcription was cancelled or timed out." : "Whisper couldn’t transcribe the recording. Check the speech engine and model.");
     } finally {
-      if (current.write && capture === current && !current.abort.signal.aborted) {
+      if (current.continuous && capture === current && !current.abort.signal.aborted) {
         current.stage = "capture";
         arm(current);
       } else await finish(current);

@@ -10,6 +10,7 @@ import { icons } from "@/components/icons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { FileIcon, kindOfName } from "@/features/viewer/FileIcon";
+import { useRecording } from "@/features/record/session";
 import { SpeechInput } from "@/features/speech/SpeechInput";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Menu, MenuGroup, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuTrigger } from "@/components/ui/menu";
@@ -436,7 +437,9 @@ export function Composer({
   }, [group, loadModels]);
   const busy = chat.running;
   const hasContent = text.trim().length > 0 || files.length > 0 || kept.length > 0;
-  const canSend = status === "open" && hasContent && !(busy && edit);
+  const speechKey = JSON.stringify([space.id, draftKey, edit?.index, queueEditing]);
+  const dictating = useRecording((s) => s.dictation === speechKey);
+  const canSend = !dictating && status === "open" && hasContent && !(busy && edit);
 
   // The plan of the coding agent that answers here: a quiet line from 80% of a window, and one question before sending from 95%.
   const windows = usePlanUsage(pick?.backend, busy);
@@ -647,20 +650,20 @@ export function Composer({
           className="block max-h-56 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base outline-none placeholder:text-placeholder [overflow-wrap:anywhere]"
         />
         <div className="flex items-center gap-1 px-2.5 pb-2.5">
-          <Tooltip>
+          {!dictating && <Tooltip>
             <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
               <Icon icon={icons.attach} />
             </TooltipTrigger>
             <TooltipPopup>Attach files · images, PDFs, Word, text</TooltipPopup>
-          </Tooltip>
+          </Tooltip>}
           <input ref={picker} type="file" multiple hidden onChange={(e) => (add([...(e.target.files ?? [])]), (e.target.value = ""))} />
-          <SpeechInput key={draftKey} disabled={busy || status !== "open"} focusComposer={() => area.current?.focus()} openSetup={() => openSettings("general")}
+          <SpeechInput key={speechKey} draftKey={speechKey} space={space.id} disabled={busy || status !== "open"} focusComposer={() => area.current?.focus()} openSetup={() => openSettings("general")}
             onTranscript={(transcript) => {
               const next = `${text.trimEnd()}${text.trim() ? " " : ""}${transcript}`;
               putText(next, next.length);
             }} />
-          {space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
-          <div className="ml-auto flex min-w-0 items-center gap-1">
+          {!dictating && space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
+          <div className={cn("ml-auto flex min-w-0 items-center gap-1", dictating && "hidden")}>
             {dataControls}
             {pick ? (
               <>
