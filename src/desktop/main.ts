@@ -151,7 +151,7 @@ function protectRecording(event: Electron.Event) {
   if (!recording || !mainWindow) return false;
   event.preventDefault();
   bringBack();
-  dialog.showMessageBoxSync(mainWindow, { type: "info", message: "Finish your recording first", detail: "Open Record to save your transcript before closing Phaethon." });
+  dialog.showMessageBoxSync(mainWindow, { type: "info", message: "Finish your recording first", detail: "Finish recording or dictating before closing Phaethon." });
   return true;
 }
 

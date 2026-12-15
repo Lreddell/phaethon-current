@@ -174,7 +174,7 @@ function TabMenuItems({ tab, last, only, closable }: { tab: OpenTab; last: boole
 }
 
 function RecordingIcon({ space, icon }: { space: string; icon: (typeof icons)[keyof typeof icons] }) {
-  const phase = useRecording((s) => s.info?.space === space ? s.phase : "idle");
+  const phase = useRecording((s) => !s.dictation && s.info?.space === space ? s.phase : "idle");
   const reduced = useReducedMotion();
   if (phase === "idle") return <Icon icon={icon} />;
   const live = phase === "recording";
@@ -265,7 +265,7 @@ export function AppHeader({
 }) {
   const space = useActiveSpace();
   // The column is the docked sidebar's; a compact window's floating sidebar leaves the bar as it is when hidden.
-  const recordingSpace = useRecording((s) => s.phase !== "idle" ? s.info?.space : undefined);
+  const recordingSpace = useRecording((s) => !s.dictation && s.phase !== "idle" ? s.info?.space : undefined);
   const sidebarOpen = useNav((s) => s.sidebarOpen && !s.compact);
   const peek = useNav((s) => s.peek);
   const toggle = useNav((s) => s.toggleSidebar);

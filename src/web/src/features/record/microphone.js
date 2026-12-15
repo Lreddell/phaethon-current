@@ -6,7 +6,7 @@ class LectureMicrophone extends AudioWorkletProcessor {
     super();
     this.buffer = new Float32Array(29 * sampleRate);
     this.length = this.elapsed = this.quiet = this.meter = 0;
-    this.overlap = 0;
+    this.overlap = this.power = 0;
     this.paused = false;
     this.port.onmessage = ({ data }) => {
       this.paused = data !== "resume";
@@ -36,14 +36,14 @@ class LectureMicrophone extends AudioWorkletProcessor {
       this.buffer[this.length++] = sample;
       this.elapsed++;
       const value = Math.abs(sample);
-      this.level = Math.max(this.level || 0, value);
+      this.power += sample * sample;
       this.quiet = value < 0.012 ? this.quiet + 1 : 0;
       if (this.length === this.buffer.length || (this.length >= 20 * sampleRate && this.quiet >= sampleRate / 4)) this.flush();
     }
     this.meter += data.length;
     if (this.meter >= sampleRate / 12) {
-      this.port.postMessage({ seconds: this.elapsed / sampleRate, level: Math.min(1, this.level * 4) });
-      this.meter = this.level = 0;
+      this.port.postMessage({ seconds: this.elapsed / sampleRate, level: Math.min(1, Math.sqrt(this.power / this.meter) * 4) });
+      this.meter = this.power = 0;
     }
     return true;
   }
