@@ -4,7 +4,8 @@ import { DotMatrix } from "@/components/art";
 import { toast } from "@/components/toast";
 import { useSignInAgainNotices } from "@/features/courses/lib/sign-in-again";
 import { ChatView } from "@/features/chat/ChatView";
-import { Channel, errorText, invoke } from "@/lib/core";
+import { useCourses } from "@/features/courses/store";
+import { Channel, errorText, invoke, onCoreStatus } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { invalidate } from "@/lib/query";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -17,8 +18,9 @@ import { type SettingsSection, useNav, type View, viewerAway } from "./store";
 import { enabled } from "./experiments";
 import { VIEWS } from "./views";
 import type { AppTarget } from "#shared/host.ts";
+import type { Run } from "#shared/course-import.ts";
 
-type AppEvent = { kind: "open"; target: AppTarget } | { kind: "notification" };
+type AppEvent = { kind: "open"; target: AppTarget } | { kind: "notification" } | { kind: "canvasSync"; run: Run };
 import { EmptySpaces } from "./EmptySpaces";
 
 const StudyView = lazy(() => import("@/features/study/StudyView").then((m) => ({ default: m.StudyView })));
@@ -75,7 +77,11 @@ function useEscLeavesSettings() {
  */
 function useAppEvents() {
   useEffect(() => {
-    const ch = new Channel<AppEvent>((e) => {
+    const onEvent = (e: AppEvent) => {
+      if (e.kind === "canvasSync") {
+        useCourses.getState().receiveSyncRun(e.run);
+        return;
+      }
       if (e.kind !== "open") return;
       const nav = useNav.getState();
       const t = e.target;
@@ -85,9 +91,26 @@ function useAppEvents() {
         nav.openSettings(t.section as SettingsSection);
       }
       else if (t.kind === "space") nav.selectSpace(t.space, t.view as View | undefined);
-    });
+    };
+    let ch = new Channel<AppEvent>(onEvent);
     void invoke("app_events", { onEvent: ch }).catch(() => {});
-    return () => ch.close();
+    let reconnect = false;
+    const stop = onCoreStatus((status) => {
+      if (status === "lost") reconnect = true;
+      if (status === "open" && reconnect) {
+        reconnect = false;
+        // A restarted core has no run to replay. Discard the stale lock before
+        // the live subscription restores any run that is still in progress.
+        ch.close();
+        useCourses.setState({ syncRun: null });
+        ch = new Channel<AppEvent>(onEvent);
+        void invoke("app_events", { onEvent: ch }).catch(() => {});
+      }
+    });
+    return () => {
+      stop();
+      ch.close();
+    };
   }, []);
 }
 
