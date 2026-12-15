@@ -165,7 +165,17 @@ describe("system prompt", () => {
     expect(a.stable).toBe(stablePrompt(true));
     expect(stablePrompt(false)).not.toContain("send_to_user");
     // What the user sends as their own is written in their voice, not from a template.
-    for (const claude of [true, false]) expect(stablePrompt(claude)).toContain("Something the user will send as their own");
+    for (const claude of [true, false]) {
+      const p = stablePrompt(claude);
+      expect(p).toContain("Something the user will send as their own");
+      // Complaints from real use: skipped questions, an answer that was only a link, a setup to scroll up for, unexplained symbols, unasked quiz questions.
+      expect(p).toContain("Answer every question in the user's message.");
+      expect(p).toContain("A link or a citation backs up an answer; it never is the answer.");
+      expect(p).toContain("restate its setup");
+      expect(p).toContain("say what each symbol means");
+      expect(p).toContain("Don't end with a question for the user to answer unless a tutor mode is on");
+      expect(p).not.toContain("end with one short question");
+    }
     expect(a.stable).toContain("# Explaining something");
     expect(a.stable).toContain("Length follows the material");
     expect(a.stable).not.toContain("keep replies short");
