@@ -674,8 +674,8 @@ export function SpacesList({
         }}
       >
         {drag.dragging && (
-          <div className="pointer-events-none sticky top-0 z-30 h-0">
-            <div className={cn("flex h-7 items-center justify-center rounded-md border bg-sidebar text-xs transition-colors motion-safe:animate-in motion-safe:fade-in",
+          <div className="sticky top-0 z-30 h-0">
+            <div data-chat-folder="" className={cn("flex h-7 items-center justify-center rounded-md border bg-sidebar text-xs transition-colors motion-safe:animate-in motion-safe:fade-in",
               drag.target === "" ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground")}>
               Move to chat history
             </div>
@@ -784,6 +784,7 @@ export function SpacesList({
                                             itemKey={it.key}
                                             y={y}
                                             step={enterStep(it.start)}
+                                            canFile={foldersOn && !!singleSpaceId}
                                             folderId={it.folder?.id}
                                             nested={!!it.folder}
                                             fresh={isFresh(it)}

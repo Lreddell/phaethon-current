@@ -191,10 +191,9 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (title: str
   );
 }
 
-export type RowProps = { itemKey: string; space: string; thread: ThreadRow; active: boolean; renaming: boolean; menuOpen: boolean };
+export type RowProps = { canFile?: boolean; itemKey: string; space: string; thread: ThreadRow; active: boolean; renaming: boolean; menuOpen: boolean };
 
-function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen }: RowProps) {
-  const canFile = useFeature("folders");
+function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen, canFile = false }: RowProps) {
   const list = useList();
   const state = useRowState(space, thread);
   const busy = state === "working" || state === "waiting";
