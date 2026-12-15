@@ -683,6 +683,7 @@ export async function make(space: string, visible: Visible, inputs: readonly str
     vocabFiles = files;
   } else {
     emit(progress("reading", 0, 1));
+    await sources.makeTextCopies(space, visible, inputs);
     mat = sources.gather(space, visible, [...inputs], ask.focus, sources.BUDGET);
     s = { map: null, exam: null, plan: [], outside: [], notes: [] };
     vocabFiles = [];

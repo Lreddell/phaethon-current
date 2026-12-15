@@ -4,7 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { connectCore } from "@/lib/core";
 import { api } from "./api";
 import { Shell } from "./Shell";
-import { useNav } from "./store";
+import { canonicalizeSavedTabs, useNav } from "./store";
 import { useApplyTheme, useTheme } from "./theme";
 import { Onboarding } from "@/features/onboarding/Onboarding";
 import { UpdateDialogs } from "@/features/updates/UpdateDialogs";
@@ -29,6 +29,7 @@ export function App() {
   useEffect(() => {
     void connectCore().catch(() => {});
     void loadSpaces();
+    void canonicalizeSavedTabs();
     void api.settings().then((s) => hydrate(s.appearance), () => {});
   }, [loadSpaces, hydrate]);
 

@@ -5,17 +5,20 @@ import { log } from "../log.ts";
 import { telemetry } from "../telemetry/client.ts";
 import { completeText } from "../providers/complete.ts";
 import { listSpaces } from "../spaces/meta.ts";
-import { describePerson, findByEmail } from "../people/people.ts";
+import { canSee, findByEmail } from "../people/people.ts";
+import { describeIn } from "../people/scope.ts";
 import { profilesForPrompt } from "../memory/profile.ts";
 import { describeItem, itemsFor } from "../memory/items.ts";
 import { selectRelevant } from "../memory/relevance.ts";
 import { allowedShortcuts, listShortcuts, readShortcutsSettings, setAllowedShortcuts } from "../shortcuts/shortcuts.ts";
 import { SEND_DELAYS, connector, offeredApps, readMailSettings, refreshAccounts, updateMailSettings, type MailSettings } from "./access.ts";
-import { MANUAL_DELAY_SECONDS, discardDraft, disarmAll, listDrafts, openDraft, readDraft, recoverOutbox, sendDraft, setReview, stopSend, updateDraft, type Draft, type DraftFields } from "./outbox.ts";
+import { EMAIL_LIMITS, MANUAL_DELAY_SECONDS, discardDraft, disarmAll, overLimit, listDrafts, openDraft, readDraft, recoverOutbox, sendDraft, setReview, stopSend, updateDraft, type Draft, type DraftFields } from "./outbox.ts";
 import type { MailApp } from "./types.ts";
 import { accountsFor } from "./access.ts";
 import { draftForBlock } from "./block.ts";
+import { approveAction, declineAction, readAction, recoverActions } from "./actions.ts";
 import { appIcon } from "./app-icons.ts";
+import { removeAttachments, saveFiles } from "../attachments/attachments.ts";
 
 /** Settings › Mail & connectors, and the draft card's buttons. */
 
@@ -52,8 +55,8 @@ function draftContext(d: Draft): string {
   const parts: string[] = [];
   const profile = profilesForPrompt(d.space);
   if (profile) parts.push(profile);
-  const people = [...d.to, ...d.cc].map((a) => findByEmail(a)).filter((p) => !!p);
-  if (people.length) parts.push(`# Recipients Phaethon knows\n\n${people.map((p) => describePerson(p!, 6)).join("\n\n")}`);
+  const people = [...d.to, ...d.cc].map((a) => findByEmail(a, d.space)).filter((p) => !!p && canSee(p, d.space));
+  if (people.length) parts.push(`# Recipients Phaethon knows\n\n${people.map((p) => describeIn(p!, d.space, 6)).join("\n\n")}`);
   const now = Date.now();
   const picked = selectRelevant(itemsFor(d.space), { text: `${d.subject}\n${d.body}`, now });
   if (picked.length) parts.push(`# On the person's front burner\n\n${picked.map((p) => `- ${describeItem(p.item, now)}`).join("\n")}`);
@@ -134,6 +137,19 @@ commands({
   mail_accounts_for: ({ space }: { space: string }) => accountsFor(space_(space)),
   mail_draft_get: ({ space, id }: { space: string; id: string }) => readDraft(space_(space), id),
   mail_draft_update: ({ space, id, patch }: { space: string; id: string; patch: Partial<DraftFields> }) => updateDraft(space_(space), id, patch ?? {}),
+  /** Files the person picked on the card: saved in the space, then added to the email. */
+  mail_draft_attach: ({ space, id, files }: { space: string; id: string; files: { name: string; data: string }[] }) => {
+    const s = space_(space);
+    const d = readDraft(s, id);
+    const added = saveFiles(s, files, { maxBytes: EMAIL_LIMITS.maxBytes, tooBig: overLimit(EMAIL_LIMITS) });
+    try {
+      return updateDraft(s, id, { attachments: [...(d.attachments ?? []).map((a) => a.path), ...added] });
+    } catch (e) {
+      // Not added after all (too many, too big): the saved copies go again.
+      removeAttachments(s, added);
+      throw e;
+    }
+  },
   /** `now` sends at once; otherwise a short undo window. */
   mail_draft_send: ({ space, id, now }: { space: string; id: string; now?: boolean }) => {
     const res = sendDraft(space_(space), id, now ? 0 : MANUAL_DELAY_SECONDS);
@@ -143,6 +159,11 @@ commands({
   mail_draft_stop: ({ space, id }: { space: string; id: string }) => stopSend(space_(space), id),
   mail_draft_discard: ({ space, id }: { space: string; id: string }) => discardDraft(space_(space), id),
   mail_draft_open: ({ space, id }: { space: string; id: string }) => openDraft(space_(space), id),
+
+  // A move or a saved attachment the agent asked for: only the person's click here does it.
+  mail_action_get: ({ space, id }: { space: string; id: string }) => readAction(space_(space), id),
+  mail_action_approve: ({ space, id }: { space: string; id: string }) => approveAction(space_(space), id),
+  mail_action_decline: ({ space, id }: { space: string; id: string }) => declineAction(space_(space), id),
 
   mail_draft_review: async ({ space, id }: { space: string; id: string }, ctx) => {
     const d = readDraft(space_(space), id);
@@ -193,6 +214,7 @@ commands({
 onStart("recover the outbox", () => {
   const r = recoverOutbox(spaceIds());
   if (r.reverted || r.armed) log.info("outbox recovered", r);
+  recoverActions(spaceIds());
 });
 
 onStop("stop pending sends", () => disarmAll());

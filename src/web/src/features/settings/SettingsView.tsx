@@ -26,6 +26,8 @@ const NotificationsSection = lazy(() => import("./NotificationsSection").then((m
 const MemorySection = lazy(() => import("./life/MemorySection").then((m) => ({ default: m.MemorySection })));
 const PeopleSection = lazy(() => import("./life/PeopleSection").then((m) => ({ default: m.PeopleSection })));
 const MailSection = lazy(() => import("./life/MailSection").then((m) => ({ default: m.MailSection })));
+const MessagesSection = lazy(() => import("./life/MessagesSection").then((m) => ({ default: m.MessagesSection })));
+const McpSection = lazy(() => import("./mcp/McpSection").then((m) => ({ default: m.McpSection })));
 const AutomationsSection = lazy(() => import("./life/AutomationsSection").then((m) => ({ default: m.AutomationsSection })));
 
 /**
@@ -41,11 +43,13 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "appearance", label: "Appearance", icon: icons.appearance, group: "Preferences" },
   { id: "notifications", label: "Notifications", icon: icons.notifications, group: "Preferences" },
   { id: "models", label: "AI & Models", icon: icons.model, group: "Models" },
+  { id: "mcp", label: "MCP servers", icon: icons.server, group: "Models" },
   { id: "spaces", label: "Spaces", icon: icons.deck, group: "Workspace" },
   { id: "courses", label: "Courses", icon: icons.courses, group: "Workspace" },
   { id: "memory", label: "Memory", icon: icons.memory, group: "You" },
   { id: "people", label: "People", icon: icons.people, group: "You" },
   { id: "mail", label: "Mail & connectors", icon: icons.mail, group: "You" },
+  { id: "messages", label: "Messages", icon: icons.message, group: "You" },
   { id: "automations", label: "Automations", icon: icons.automation, group: "You" },
   { id: "privacy", label: "Privacy", icon: icons.locked, group: "Phaethon" },
   { id: "about", label: "About", icon: icons.info, group: "Phaethon" },
@@ -211,6 +215,12 @@ function Body({ section }: { section: SettingsSection }) {
     case "providers":
     case "agents":
       return <ModelsSection />;
+    case "mcp":
+      return (
+        <Suspense fallback={null}>
+          <McpSection />
+        </Suspense>
+      );
     case "spaces":
       return <SpacesSection />;
     case "courses":
@@ -228,8 +238,9 @@ function Body({ section }: { section: SettingsSection }) {
     case "memory":
     case "people":
     case "mail":
+    case "messages":
     case "automations": {
-      const S = { memory: MemorySection, people: PeopleSection, mail: MailSection, automations: AutomationsSection }[section];
+      const S = { memory: MemorySection, people: PeopleSection, mail: MailSection, messages: MessagesSection, automations: AutomationsSection }[section];
       return (
         <Suspense fallback={null}>
           <S />

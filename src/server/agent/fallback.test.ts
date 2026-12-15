@@ -28,7 +28,7 @@ const envKeys = [
   "PHAETHON_CODEX_BIN",
   "FAKE_DIR",
   "FAKE_LOGGED_IN",
-  "FAKE_GEMINI_ANTIGRAVITY",
+  "FAKE_GEMINI_INELIGIBLE",
 ];
 
 beforeEach(() => {
@@ -79,7 +79,7 @@ describe("fallback helpers", () => {
   });
 
   it("formats calm labels and short failure reasons", () => {
-    expect(friendlyModelLabel({ backend: "gemini-cli", model: null, effort: null })).toBe("Gemini CLI");
+    expect(friendlyModelLabel({ backend: "gemini-cli", model: null, effort: null })).toBe("Antigravity");
     expect(friendlyModelLabel({ backend: "claude-cli", model: "claude-sonnet-4-6", effort: null })).toBe("Claude Sonnet");
     expect(friendlyModelLabel({ backend: "phaethon", model: "google:gemini-2.5-pro", effort: null })).toBe("Google Gemini (gemini-2.5-pro)");
     expect(friendlyModelLabel({ backend: "phaethon", model: "claude-sonnet-4-6", effort: null })).toBe("Claude Sonnet");
@@ -146,11 +146,11 @@ describe("automatic model fallback", () => {
     expect(ui[1]!.records).toContainEqual({ kind: "handoff", from: "Your own server (demo-model)", to: "Claude Sonnet", reason: "has a billing issue" });
   });
 
-  it("hands off cleanly from Gemini CLI Antigravity ineligibility to a ready API provider", async () => {
+  it("hands off cleanly from an Antigravity account Google refused to a ready API provider", async () => {
     const log = new FakeLog(path.join(env.home, "fake-gemini-fallback"));
     fs.mkdirSync(log.dir, { recursive: true });
     process.env.FAKE_DIR = log.dir;
-    process.env.FAKE_GEMINI_ANTIGRAVITY = "1";
+    process.env.FAKE_GEMINI_INELIGIBLE = "1";
     process.env.PHAETHON_GEMINI_BIN = fakeBin(path.join(env.home, "bin-gemini"), "gemini");
 
     const healthyAnthropic = await fakeServer([anthropicReply([{ type: "text", text: "Continued with Claude." }])]);
@@ -175,7 +175,7 @@ describe("automatic model fallback", () => {
     expect(events.filter((e) => e.kind === "end")).toHaveLength(1);
     expect(events.filter((e) => e.kind === "error")).toEqual([]);
     expect(events.find((e) => e.kind === "modelSwitch")).toMatchObject({
-      fromLabel: "Gemini CLI",
+      fromLabel: "Antigravity",
       toLabel: "Claude Sonnet",
       reason: "account isn’t supported",
     });

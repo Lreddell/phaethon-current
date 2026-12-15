@@ -41,7 +41,7 @@ describe("parsePick", () => {
       { backend: "nope" },
       { backend: "phaethon", model: "nobody:model" },
       { backend: "phaethon", model: "claude-x", effort: "ultra" },
-      { backend: "gemini-cli", model: null, effort: "high" },
+      { backend: "gemini-cli", model: null, effort: "ultra" },
       { backend: "claude-cli", model: "--dangerous" },
       { backend: "claude-cli", model: 5 },
     ]) {

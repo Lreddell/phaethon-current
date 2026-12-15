@@ -45,9 +45,10 @@ describe("a bound project folder", () => {
         said = String(rpc.find((m) => m.method === "thread/start")!.params!.developerInstructions) + input[0].text;
         expect(rpc.find((m) => m.method === "thread/start")!.params!.cwd).toBe(project);
       } else {
-        expect(log.flag(n, "--include-directories")).toBe(school);
-        said = log.text(`prompt-${n}`);
-        expect(log.rpc(n).find((m) => m.method === "session/new")!.params!.cwd).toBe(project);
+        expect(args).toContain(`--add-dir=${school}`);
+        const created = log.rpc(n).find((m) => m.method === "session/new")!.params as { cwd: string; _meta: { antigravity: { systemPrompt: { append: string } } } };
+        said = created._meta.antigravity.systemPrompt.append + log.text(`prompt-${n}`);
+        expect(created.cwd).toBe(project);
       }
       expect(said).toContain(`# Workspace\n\nProject working folder: ${JSON.stringify(project)}\nPhaethon space context: ${JSON.stringify(school)}\n`);
       expect(said).toContain(path.join(school, "attachments/a.pdf"));

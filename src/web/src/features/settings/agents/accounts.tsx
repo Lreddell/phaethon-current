@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FieldError, RowError, cleanMessage } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -31,7 +31,7 @@ import { instanceStatus } from "./logic";
 
 /**
  * A coding agent's accounts, as Settings › AI & Models shows them under a
- * plan (Claude Code, Codex, Gemini CLI): each account with its sign-in state
+ * plan (Claude Code, Codex, Antigravity): each account with its sign-in state
  * and usage limits, and adding, choosing or removing one. Signing in runs the
  * CLI's own login; Phaethon never sees the credentials.
  */
@@ -77,15 +77,18 @@ function UsageBar({ w }: { w: UsageWindow }) {
 }
 
 function Usage({ id }: { id: string }) {
-  const usage = useLoad(() => instanceUsage(id), [id], "agents:usage");
+  // The first read may reuse the core's reading; Refresh and Retry ask the CLI again.
+  const fresh = useRef(false);
+  const usage = useLoad(() => instanceUsage(id, fresh.current), [id], "agents:usage");
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
     setRefreshing(true);
+    fresh.current = true;
     try { await usage.reload(); }
     finally { setRefreshing(false); }
   };
   const waiting = useDelayed(usage.loading && !usage.data);
-  if (usage.error && !usage.data) return <RowError className="h-5" message="Couldn’t load usage" onRetry={() => void usage.reload()} />;
+  if (usage.error && !usage.data) return <RowError className="h-5" message="Couldn’t load usage" onRetry={() => void refresh()} />;
   if (!usage.data) {
     return waiting ? (
       <div className="flex flex-col gap-2 motion-safe:animate-skeleton" aria-hidden>

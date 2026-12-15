@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useNav, useOpenThread } from "@/app/store";
-import { copyText, FileChip } from "@/components/file-chip";
+import { copyText } from "@/components/file-chip";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { MailMark, appLabel } from "@/components/mail-mark";
@@ -16,10 +16,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/core";
 import { fetchQuery, getQueryData, setQueryData } from "@/lib/query";
+import { seenIn } from "@/features/people/labels";
 import { cn } from "@/lib/utils";
-import { formatBytes } from "@/features/chat/lib/attachments";
+import { ActionBar, AttachButton, Countdown, DraftFiles, Line, Token, clock, inlineField, mmss, useNow } from "./ComposeParts";
 import {
   accountsFor,
+  attachToDraft,
   discardDraft,
   draftForBlock,
   getDraft,
@@ -50,71 +52,23 @@ import {
 const PEOPLE_KEY = ["people:list"] as const;
 const draftKey = (space: string, id: string) => ["mail:draft", space, id] as const;
 
-function namesFrom(list: PersonListed[] | undefined): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const p of list ?? []) for (const e of p.emails) m.set(e.toLowerCase(), p.name);
+type Known = { name: string; id: string; spaces: string[] };
+/** Each address's card, one the space can see first when two cards share it. */
+function namesFrom(list: PersonListed[] | undefined, space: string): Map<string, Known> {
+  const m = new Map<string, Known>();
+  for (const p of list ?? [])
+    for (const e of p.emails) {
+      const had = m.get(e.toLowerCase());
+      if (!had || (!seenIn(had, space) && seenIn(p, space))) m.set(e.toLowerCase(), { name: p.name, id: p.id, spaces: p.spaces });
+    }
   return m;
 }
 
-function useNow(everyMs: number | null): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (everyMs === null) return;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), everyMs);
-    return () => clearInterval(t);
-  }, [everyMs]);
-  return now;
-}
-
-const mmss = (ms: number) => {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
-const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const splitList = (s: string) =>
   s
     .split(/[,;\s]+/)
     .map((x) => x.trim())
     .filter(Boolean);
-
-function Countdown({ left, total }: { left: number; total: number }) {
-  const r = 9;
-  const c = 2 * Math.PI * r;
-  const f = total > 0 ? Math.max(0, Math.min(1, left / total)) : 0;
-  return (
-    <svg viewBox="0 0 24 24" className="size-5 shrink-0 -rotate-90" aria-hidden>
-      <circle cx="12" cy="12" r={r} fill="none" strokeWidth="2.5" className="stroke-border" />
-      <circle cx="12" cy="12" r={r} fill="none" strokeWidth="2.5" strokeLinecap="round" className="stroke-primary transition-[stroke-dashoffset] duration-300 ease-linear" strokeDasharray={c} strokeDashoffset={c * (1 - f)} />
-    </svg>
-  );
-}
-
-/** One labelled line of the compose surface. */
-function Line({ label, children, htmlFor }: { label: string; children: React.ReactNode; htmlFor?: string }) {
-  return (
-    <div className="flex min-h-10 min-w-0 items-center gap-3 border-t px-4 py-1.5">
-      <label htmlFor={htmlFor} className="w-12 shrink-0 text-muted-foreground text-xs">
-        {label}
-      </label>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{children}</div>
-    </div>
-  );
-}
-
-function Chip({ text, sub, warn, onRemove }: { text: string; sub?: string; warn?: boolean; onRemove?: () => void }) {
-  return (
-    <span className={cn("inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border py-0.5 pr-1 pl-2.5 text-sm", warn ? "border-warning/40 bg-warning/8" : "bg-card", !onRemove && "pr-2.5")} title={sub}>
-      <span className="shrink-0">{text}</span>
-      {sub ? <span className={cn("min-w-0 truncate", warn ? "text-warning-foreground" : "text-subtle-foreground")}>{sub}</span> : null}
-      {onRemove ? (
-        <button type="button" onClick={onRemove} aria-label={`Remove ${text}`} className="flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
-          <Icon icon={icons.close} className="size-3" />
-        </button>
-      ) : null}
-    </span>
-  );
-}
 
 const TONES = [
   { label: "More formal", ask: "Make it more formal and professional." },
@@ -136,14 +90,15 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<MailAccount[]>(() => getQueryData<MailAccount[]>(["mail:accounts", space]) ?? []);
-  const [names, setNames] = useState<Map<string, string>>(() => namesFrom(getQueryData<PersonListed[]>(PEOPLE_KEY)));
-  const [adding, setAdding] = useState("");
+  const [names, setNames] = useState<Map<string, Known>>(() => namesFrom(getQueryData<PersonListed[]>(PEOPLE_KEY), space));
   const [subject, setSubject] = useState(initial?.subject ?? "");
   const [body, setBody] = useState(initial?.body ?? "");
   const [showCc, setShowCc] = useState(false);
+  const [showBcc, setShowBcc] = useState(false);
   const [custom, setCustom] = useState<string | null>(null);
   const spaceName = useNav((s) => s.spaces.data?.find((x) => x.id === space));
   const openSettings = useNav((s) => s.openSettings);
+  const openPerson = useNav((s) => s.openPerson);
   const draftId = d?.id ?? id;
   const now = useNow(d?.status === "scheduled" ? 250 : null);
   const left = d?.sendAt !== undefined ? d.sendAt - now : 0;
@@ -162,7 +117,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
         (e) => alive && !d && setLoadError(errorText(e)),
       );
     fetchQuery(["mail:accounts", space], () => accountsFor(space)).then((a) => alive && setAccounts(a), () => {});
-    fetchQuery(PEOPLE_KEY, () => listPeople()).then((list) => alive && setNames(namesFrom(list)), () => {});
+    fetchQuery(PEOPLE_KEY, () => listPeople()).then((list) => alive && setNames(namesFrom(list, space)), () => {});
     return () => {
       alive = false;
     };
@@ -170,11 +125,14 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
 
   // Fields follow the saved draft, except while being typed in.
   const editingRef = useRef(false);
+  // Saves made on leaving a field: queued, never blocking, so a click on Send right after typing still lands.
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     if (!d || editingRef.current) return;
     setSubject(d.subject);
     setBody(d.body);
-    if (d.cc.length || d.bcc.length) setShowCc(true);
+    if (d.cc.length) setShowCc(true);
+    if (d.bcc.length) setShowBcc(true);
   }, [d?.updated]);
 
   // The core owns the countdown; follow it, faster near the end.
@@ -210,22 +168,35 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
 
   const editable = d.status === "draft" || d.status === "failed" || d.status === "opened";
   const run = (which: string, f: () => Promise<Draft>, failed: string) => {
+    const go = () => f().then((x) => setD(x), (e) => toast.error(failed, errorText(e)));
+    if (which === "save") return (saving.current = saving.current.then(go));
     if (busy) return Promise.resolve();
     setBusy(which);
-    return f()
-      .then((x) => setD(x), (e) => toast.error(failed, errorText(e)))
-      .finally(() => setBusy(null));
+    return saving.current.then(go).finally(() => setBusy(null));
   };
   const save = (patch: DraftPatch) => run("save", () => updateDraft(space, draftId, patch), "Couldn’t save the change");
   const dirty = subject !== d.subject || body !== d.body;
   const flush = async () => {
     if (dirty) await updateDraft(space, draftId, { subject, body }).then(setD);
   };
-  const addRecipients = (field: "to" | "cc", text: string) => {
-    const add = splitList(text);
-    if (!add.length) return;
-    void save({ [field]: [...d[field], ...add] });
-    setAdding("");
+  const addRecipients = (field: "to" | "cc" | "bcc", text: string) => {
+    const add = splitList(text).filter((a) => !d[field].includes(a));
+    if (add.length) void save({ [field]: [...d[field], ...add] });
+  };
+  /** A recipient as a token: the name from People, else the address marked as someone Phaethon doesn't know. */
+  const tokenFor = (field: "to" | "cc" | "bcc", a: string) => {
+    const p = names.get(a.toLowerCase());
+    const open = p && seenIn(p, space) ? () => openPerson(space, p.id) : undefined;
+    return (
+      <Token
+        key={a}
+        text={p?.name ?? a}
+        detail={p ? a : "not in People"}
+        warn={!p}
+        onOpen={open}
+        onRemove={editable ? () => void save({ [field]: d[field].filter((x) => x !== a) }) : undefined}
+      />
+    );
   };
   const send = () =>
     run(
@@ -275,9 +246,16 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           {announce}
         </span>
         {/* Where it belongs: status, the space, and the account it goes from. */}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            {d.status === "scheduled" ? <Countdown left={left} total={total} /> : d.status === "sending" ? <Spinner size="sm" className="text-muted-foreground" /> : <MailMark provider={d.provider} className="size-5" />}
+            {d.status === "scheduled" ? (
+              <Countdown left={left} total={total} />
+            ) : d.status === "sending" ? (
+              <Spinner size="sm" className="text-muted-foreground" />
+            ) : (
+              // The account's own mark is on the right, beside its address; here, only what state it's in.
+              <Icon icon={d.status === "sent" ? icons.done : d.status === "failed" ? icons.failed : icons.mail} className={cn("size-4 shrink-0", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground")} />
+            )}
             <span className={cn("shrink-0 font-medium text-sm", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : d.status === "scheduled" ? "text-primary" : "text-foreground")} data-slot="draft-status">
               {d.status === "scheduled" ? <LiveFigures text={status} /> : status}
             </span>
@@ -290,7 +268,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           </div>
           {editable && accounts.length > 1 ? (
             <Menu>
-              <MenuTrigger render={<Button size="xs" variant="ghost-muted" className="min-w-0 gap-1.5" aria-label={`From ${d.sender}. Change account`} />}>
+              <MenuTrigger render={<Button size="xs" variant="ghost-muted" className="-me-1.5 min-w-0 gap-1.5" aria-label={`From ${d.sender}. Change account`} />}>
                 <MailMark provider={d.provider} className="size-4" />
                 <span className="min-w-0 truncate">{fromAddress}</span>
                 <Icon icon={icons.chevronsUpDown} />
@@ -313,81 +291,53 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           )}
         </div>
 
-        <Line label="To" htmlFor={`to-${draftId}`}>
-          {d.to.map((a) => {
-            const name = names.get(a.toLowerCase());
-            return (
-              <Chip key={a} text={name ?? a} sub={name ? a : "not in People"} warn={!name} onRemove={editable ? () => void save({ to: d.to.filter((x) => x !== a) }) : undefined} />
-            );
-          })}
+        <Line
+          label="To"
+          htmlFor={`to-${draftId}`}
+          end={
+            editable && (!showCc || !showBcc) ? (
+              <>
+                {!showCc ? (
+                  <button type="button" onClick={() => setShowCc(true)} className="flex h-6 items-center rounded-md px-1.5 text-muted-foreground text-xs hover:bg-accent hover:text-foreground">
+                    Cc
+                  </button>
+                ) : null}
+                {!showBcc ? (
+                  <button type="button" onClick={() => setShowBcc(true)} className="flex h-6 items-center rounded-md px-1.5 text-muted-foreground text-xs hover:bg-accent hover:text-foreground">
+                    Bcc
+                  </button>
+                ) : null}
+              </>
+            ) : undefined
+          }
+        >
+          {d.to.map((a) => tokenFor("to", a))}
           {(d.missing ?? []).map((n) => (
-            <Chip key={n} text={n} sub="add their address" warn />
+            <Token key={`missing:${n}`} text={n} detail="add their address" warn />
           ))}
-          {editable ? (
-            <Input
-              id={`to-${draftId}`}
-              unstyled
-              nativeInput
-              value={adding}
-              placeholder={d.to.length ? "" : d.missing?.length ? "Type their address" : "Add a recipient"}
-              aria-label="Add a recipient"
-              onChange={(e) => setAdding(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === "," || e.key === "Tab") {
-                  if (adding.trim()) {
-                    e.preventDefault();
-                    addRecipients("to", adding);
-                  }
-                } else if (e.key === "Backspace" && !adding && d.to.length) void save({ to: d.to.slice(0, -1) });
-              }}
-              onBlur={() => addRecipients("to", adding)}
-              className="min-w-32 flex-1 bg-transparent text-sm outline-none placeholder:text-subtle-foreground"
-            />
-          ) : null}
-          {editable && !showCc ? (
-            <button type="button" onClick={() => setShowCc(true)} className="ml-auto shrink-0 text-muted-foreground text-xs hover:text-foreground">
-              Cc
-            </button>
-          ) : null}
+          {editable ? <AddRecipient id={`to-${draftId}`} label="Add a recipient" placeholder={d.missing?.length ? "Type their address" : d.to.length ? "" : "Name or address"} onAdd={(t) => addRecipients("to", t)} onBackspace={d.to.length ? () => void save({ to: d.to.slice(0, -1) }) : undefined} /> : null}
         </Line>
         {showCc ? (
-          <Line label="Cc">
-            {d.cc.map((a) => {
-              const name = names.get(a.toLowerCase());
-              return (
-                <Chip key={a} text={name ?? a} sub={name ? a : undefined} onRemove={editable ? () => void save({ cc: d.cc.filter((x) => x !== a) }) : undefined} />
-              );
-            })}
-            {editable ? (
-              <Input
-                unstyled
-                nativeInput
-                aria-label="Add a Cc recipient"
-                placeholder="Add"
-                onKeyDown={(e) => {
-                  const t = e.currentTarget;
-                  if ((e.key === "Enter" || e.key === ",") && t.value.trim()) {
-                    e.preventDefault();
-                    addRecipients("cc", t.value);
-                    t.value = "";
-                  }
-                }}
-                onBlur={(e) => {
-                  addRecipients("cc", e.currentTarget.value);
-                  e.currentTarget.value = "";
-                }}
-                className="min-w-24 flex-1 bg-transparent text-sm outline-none placeholder:text-subtle-foreground"
-              />
-            ) : null}
+          <Line label="Cc" htmlFor={`cc-${draftId}`}>
+            {d.cc.map((a) => tokenFor("cc", a))}
+            {editable ? <AddRecipient id={`cc-${draftId}`} label="Add a Cc recipient" onAdd={(t) => addRecipients("cc", t)} onBackspace={d.cc.length ? () => void save({ cc: d.cc.slice(0, -1) }) : undefined} /> : null}
           </Line>
         ) : null}
-        <Line label="Subject" htmlFor={`subject-${draftId}`}>
+        {showBcc ? (
+          <Line label="Bcc" htmlFor={`bcc-${draftId}`}>
+            {d.bcc.map((a) => tokenFor("bcc", a))}
+            {editable ? <AddRecipient id={`bcc-${draftId}`} label="Add a Bcc recipient" onAdd={(t) => addRecipients("bcc", t)} onBackspace={d.bcc.length ? () => void save({ bcc: d.bcc.slice(0, -1) }) : undefined} /> : null}
+          </Line>
+        ) : null}
+        {/* The subject reads as the email's title, with no label of its own. */}
+        <Line>
           {editable ? (
             <Input
               id={`subject-${draftId}`}
               unstyled
               nativeInput
               value={subject}
+              placeholder="Subject"
               aria-label="Subject"
               onFocus={() => (editingRef.current = true)}
               onChange={(e) => setSubject(e.target.value)}
@@ -395,13 +345,13 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
                 editingRef.current = false;
                 if (subject !== d.subject) void save({ subject });
               }}
-              className="min-w-0 flex-1 bg-transparent font-medium text-sm outline-none"
+              className={cn(inlineField, "flex-1 font-medium")}
             />
           ) : (
-            <span className="min-w-0 font-medium text-sm wrap-anywhere">{d.subject || "(no subject)"}</span>
+            <span className="min-w-0 py-1 font-medium text-sm leading-5 wrap-anywhere">{d.subject || "(no subject)"}</span>
           )}
         </Line>
-        <div className="border-t px-4 py-3" data-slot="draft-body">
+        <div className="flex flex-col gap-3 border-t px-4 py-3" data-slot="draft-body">
           {editable ? (
             <Textarea
               unstyled
@@ -418,37 +368,8 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           ) : (
             <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">{d.body}</p>
           )}
+          <DraftFiles space={space} files={d.attachments ?? []} busy={!!busy} onRemove={editable ? (path) => void save({ attachments: d.attachments!.filter((x) => x.path !== path).map((x) => x.path) }) : undefined} />
         </div>
-
-        {d.attachments?.length ? (
-          <div role="group" aria-label="Attachments" className="flex min-w-0 flex-wrap items-center gap-1.5 border-t px-4 py-2.5" data-slot="draft-attachments">
-            {d.attachments.map((a) => (
-              <span key={a.path} className="inline-flex max-w-full min-w-0 items-center gap-0.5">
-                {/* Opens in Phaethon's viewer, so what goes out can be checked first. */}
-                <FileChip
-                  space={space}
-                  path={a.path}
-                  label={
-                    <>
-                      {a.name} <span className="text-subtle-foreground">{formatBytes(a.size)}</span>
-                    </>
-                  }
-                />
-                {editable ? (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${a.name}`}
-                    disabled={!!busy}
-                    onClick={() => void save({ attachments: d.attachments!.filter((x) => x.path !== a.path).map((x) => x.path) })}
-                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-                  >
-                    <Icon icon={icons.close} className="size-3.5" />
-                  </button>
-                ) : null}
-              </span>
-            ))}
-          </div>
-        ) : null}
 
         {d.review && editable ? (
           <div className="flex flex-col gap-1 border-t px-4 py-2.5 text-xs" data-slot="draft-review">
@@ -475,7 +396,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           <p className={cn("border-t px-4 py-2 text-xs", d.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground")}>{d.status === "failed" ? d.error : d.note}</p>
         ) : null}
 
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-b-card border-t bg-well px-3 py-2">
+        <ActionBar>
           {d.status === "scheduled" ? (
             <>
               <Button size="sm" pending={busy === "stop"} onClick={() => void run("stop", () => stopDraft(space, draftId), "Couldn’t stop it")}>
@@ -492,7 +413,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
             </>
           ) : editable ? (
             <>
-              <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a) ?? a).join(", ")}` : "Send (add a recipient first)"}>
+              <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a.toLowerCase())?.name ?? a).join(", ")}` : "Send (add a recipient first)"}>
                 <Icon icon={icons.mailSend} />
                 {d.status === "failed" ? "Try again" : "Send"}
               </Button>
@@ -535,25 +456,58 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
                   </Button>
                 </form>
               )}
-              <Button size="icon-sm" variant="ghost-destructive" className="ml-auto" aria-label="Discard this email" pending={busy === "discard"} onClick={() => void run("discard", () => discardDraft(space, draftId), "Couldn’t discard it")}>
-                <Icon icon={icons.delete} />
-              </Button>
+              <span className="ms-auto flex items-center gap-0.5">
+                <AttachButton disabled={!!busy} onFiles={(files) => run("save", () => attachToDraft(space, draftId, files), "Couldn’t attach it")} />
+                <Button size="icon-sm" variant="ghost-destructive" aria-label="Discard this email" pending={busy === "discard"} onClick={() => void run("discard", () => discardDraft(space, draftId), "Couldn’t discard it")}>
+                  <Icon icon={icons.delete} />
+                </Button>
+              </span>
             </>
           ) : d.status === "sent" ? (
-            <span className="px-1 text-muted-foreground text-xs">
+            <span className="text-muted-foreground text-xs">
               Sent from {fromAddress} via {appLabel(d.account.split(":")[0] as Parameters<typeof appLabel>[0])}
             </span>
           ) : d.status === "sending" ? (
-            <span className="px-1 text-muted-foreground text-xs">Handing it to Mail…</span>
+            <span className="text-muted-foreground text-xs">Handing it to Mail…</span>
           ) : null}
           {account === undefined && accounts.length === 0 && editable ? (
             <Button size="sm" variant="link" className="ml-1" onClick={() => openSettings("mail")}>
               Mail settings
             </Button>
           ) : null}
-        </div>
+        </ActionBar>
       </Surface>
     </motion.div>
+  );
+}
+
+/** The field at the end of a line of recipients: Enter, a comma or leaving it adds what was typed; Backspace in it, empty, takes the last one off. */
+function AddRecipient({ id, label, placeholder = "", onAdd, onBackspace }: { id: string; label: string; placeholder?: string; onAdd: (text: string) => void; onBackspace?: () => void }) {
+  // Beside recipients it takes only the room left on their last line (none needed until it's focused), so it never adds an empty line (its gap goes too); alone, it shows its hint.
+  const [value, setValue] = useState("");
+  const add = () => {
+    if (!value.trim()) return;
+    onAdd(value);
+    setValue("");
+  };
+  return (
+    <Input
+      id={id}
+      unstyled
+      nativeInput
+      value={value}
+      placeholder={placeholder}
+      aria-label={label}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        if ((e.key === "Enter" || e.key === "," || e.key === "Tab") && value.trim()) {
+          e.preventDefault();
+          add();
+        } else if (e.key === "Backspace" && !value) onBackspace?.();
+      }}
+      onBlur={add}
+      className={cn(inlineField, "flex-1", placeholder ? "min-w-32" : "-ms-1 w-0 focus-within:ms-0 focus-within:min-w-24")}
+    />
   );
 }
 
@@ -615,7 +569,7 @@ export function EmailBlock({ code, space, streaming }: { code: string; space: st
       ) : (
         <pre className="border-t px-4 py-3 text-xs whitespace-pre-wrap">{code}</pre>
       )}
-      <div className="flex flex-wrap items-center gap-1.5 rounded-b-card border-t bg-well px-3 py-2">
+      <ActionBar>
         <Button size="sm" onClick={() => openSettings("mail")}>
           <Icon icon={icons.mail} />
           Set up mail
@@ -624,7 +578,7 @@ export function EmailBlock({ code, space, streaming }: { code: string; space: st
           <Icon icon={icons.copy} />
           Copy
         </Button>
-      </div>
+      </ActionBar>
     </Surface>
   );
 }

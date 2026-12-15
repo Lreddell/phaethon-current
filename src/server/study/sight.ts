@@ -145,7 +145,7 @@ export function sightForSpace(space: string, pick?: ModelPick | null): Sight {
     case "codex-cli":
       return { sees: "yes", model: "Codex", shown: true };
     case "gemini-cli":
-      return { sees: "yes", model: "Gemini CLI", shown: false };
+      return { sees: "yes", model: "Antigravity", shown: false };
   }
   let provider = typeof settings.provider === "string" && settings.provider ? settings.provider : "anthropic";
   let model: string | null = null;

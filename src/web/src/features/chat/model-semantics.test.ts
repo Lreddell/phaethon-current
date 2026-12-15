@@ -39,5 +39,7 @@ describe("modelSemantics", () => {
     expect(modelSemantics({ id: "gpt-5.5-mini", name: "GPT-5.5 Mini" }).badge).toBe("Fast");
     expect(modelSemantics({ id: "o5", name: "o5" }).badge).toBe("Reasoning");
     expect(modelSemantics({ id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }).badge).toBe("Best");
+    // Antigravity's orchestrators coordinate agents; they're not "the best Gemini".
+    expect(modelSemantics({ id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", provider: "gemini" })).toMatchObject({ badge: null, summary: expect.stringMatching(/agents/) });
   });
 });

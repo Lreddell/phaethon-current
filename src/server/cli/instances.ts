@@ -15,7 +15,9 @@ import { childPath, commonBinDirs, findBinary, findOnPath, isExecutable, readLin
  * Instances ("connections"): named launch configurations for one CLI
  * account, each with its own config home so credentials stay apart. Three
  * kinds: built-in (one per CLI), named (saved by the person) and system
- * (computed from an existing `~/.codex` or `~/.gemini`, never saved).
+ * (computed from an existing `~/.codex` or `~/.gemini`, never saved). For
+ * Antigravity the home holds only its settings folder (`<home>/.gemini`); its
+ * Google sign-in is the person's own.
  * Credentials are never read: account state comes only from what the CLIs print.
  */
 
@@ -67,7 +69,7 @@ function systemHome(id: string): string | null {
   const home = homeDir();
   if (!home) return null;
   if (id === "codex-system") return isDir(path.join(home, ".codex")) ? path.join(home, ".codex") : null;
-  // GEMINI_CLI_HOME is the parent of `.gemini`, not the folder itself.
+  // The home is the parent of `.gemini` (Antigravity's settings folder), not the folder itself.
   if (id === "gemini-system") return isDir(path.join(home, ".gemini")) ? home : null;
   return null;
 }
@@ -242,7 +244,7 @@ export function sessionTag(cli: CliId, dir: string | null): string | null {
   return CLI[cli].sessionTag;
 }
 
-/** Where Codex or Gemini CLI is pointed when there's no home for it: an empty one, never the person's. */
+/** Where Codex or Antigravity is pointed when there's no home for it: an empty one, never the person's. */
 export function noHome(): string {
   return path.join(os.tmpdir(), "phaethon-no-cli-home");
 }
@@ -253,7 +255,7 @@ export type CliCommand = { file: string; args: string[]; cwd: string; env: NodeJ
  * The spawn recipe every CLI process uses (turns, probes, sign-in, sign-out):
  * the instance's binary and arguments first, credential variables removed for
  * named and system accounts, the parent session's variables removed, PATH
- * extended for Codex and Gemini, and the setup folder variable.
+ * extended for Codex and Antigravity, and the setup folder variable.
  */
 export function cliCommand(cli: CliId, bin: string, cwd: string, configDir: string | null): CliCommand {
   const instance = launch(configDir);
@@ -312,28 +314,29 @@ export async function codexLoggedIn(bin: string, dir: string | null): Promise<bo
   return parseCodexLogin(out.stdout + out.stderr);
 }
 
-/** Presence check only — never reads any OAuth credential or token file contents. */
-export function geminiLoggedIn(dir: string | null, builtIn: boolean): boolean {
-  if (dir && (fs.existsSync(path.join(dir, ".gemini", "oauth_creds.json")) || fs.existsSync(path.join(dir, ".gemini", "google_accounts.json")))) {
-    return true;
-  }
-  if (builtIn && Boolean(process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim())) {
-    return true;
-  }
-  return false;
+/** "Signed in as someone@example.com (Google OAuth)." → the address; anything else → null. */
+export function parseAntigravityStatus(said: string): string | null {
+  const m = /Signed in as\s+(\S+@\S+?)(?:\s|\.?$|\.\s)/m.exec(said);
+  return m ? m[1] : null;
 }
 
-/** Public account status only (`claude auth status --json`, `codex login status`, or presence-only check for Gemini); no credential files or tokens are read. */
+/** `agy login --status`: exit 0 when signed in (with the address it names), 1 when not; unknown when it says neither or takes over 8 s. */
+export async function antigravityLoggedIn(bin: string, dir: string | null): Promise<{ loggedIn: boolean | null; email: string | null }> {
+  const out = await collect(cliCommand("gemini", bin, os.tmpdir(), dir), ["login", "--status"], 8000);
+  if (!out || out.timedOut) return { loggedIn: null, email: null };
+  const said = out.stdout + out.stderr;
+  if (out.code === 0) return { loggedIn: true, email: parseAntigravityStatus(said) };
+  if (out.code === 1 || /not signed in/i.test(said)) return { loggedIn: false, email: null };
+  return { loggedIn: null, email: null };
+}
+
+/** Public account status only (`claude auth status --json`, `codex login status`, `agy login --status`); no credential files or tokens are read. */
 export async function account(cli: CliId, dir: string | null): Promise<{ loggedIn: boolean | null; email: string | null; plan: string | null }> {
   const none = { loggedIn: null, email: null, plan: null };
   const bin = binary(cli, dir);
   if (!bin) return none;
   if (cli === "codex") return { ...none, loggedIn: await codexLoggedIn(bin, dir) };
-  if (cli === "gemini") {
-    const inst = launch(dir);
-    const builtIn = !(inst && inst.cli === "gemini" && inst.id !== "gemini");
-    return { ...none, loggedIn: geminiLoggedIn(dir, builtIn) };
-  }
+  if (cli === "gemini") return { ...none, ...(await antigravityLoggedIn(bin, dir)) };
   if (cli !== "claude") return none;
   const out = await collect(cliCommand(cli, bin, os.tmpdir(), dir), ["auth", "status", "--json"], 8000);
   if (!out || out.timedOut) return none;
@@ -386,7 +389,8 @@ export async function views(): Promise<InstanceView[]> {
 }
 
 export async function signOut(cli: CliId, dir: string | null): Promise<void> {
-  if (cli === "gemini") throw new Refusal("Use Gemini CLI to sign out of this account.");
+  // `agy logout` would sign this Google account out of Antigravity everywhere on this computer, not just in Phaethon.
+  if (cli === "gemini") throw new Refusal("Sign out in Antigravity itself (agy logout): it signs this Google account out of Antigravity everywhere on this computer.");
   const bin = binary(cli, dir);
   if (!bin) throw new Refusal("Assistant executable not found.");
   const out = await collect(cliCommand(cli, bin, os.tmpdir(), dir), cli === "claude" ? ["auth", "logout"] : ["logout"], 15000);
@@ -450,10 +454,35 @@ function codexUsageWindows(value: unknown): UsageWindow[] {
   return out;
 }
 
+/**
+ * `agy usage`: one tab-separated line per window, what is left of it.
+ * "Gemini Models\tWeekly Limit Remaining\t43%\t2026-12-13T02:42:58Z" →
+ * { label: "Gemini Models · 7 days", usedPercent: 57, resetsAt: "2026-12-13T02:42:58Z" }.
+ */
+export function parseAntigravityUsage(said: string): UsageWindow[] {
+  const out: UsageWindow[] = [];
+  for (const line of said.split(/\r?\n/)) {
+    const cells = line.split("\t").map((c) => c.trim());
+    if (cells.length < 3) continue;
+    const [group, window, left, reset] = cells;
+    const percent = /^(\d+(?:\.\d+)?)%$/.exec(left ?? "");
+    if (!group || !window || !percent) continue;
+    const span = /week/i.test(window) ? "7 days" : /five hour|5 hour/i.test(window) ? "5 hours" : /day/i.test(window) ? "Daily" : /month/i.test(window) ? "Monthly" : window.replace(/\s*Limit Remaining$/i, "");
+    out.push({ label: `${group} · ${span}`, usedPercent: clamp(100 - Number(percent[1])), resetsAt: reset && !Number.isNaN(Date.parse(reset)) ? reset : null });
+  }
+  return out.slice(0, 16);
+}
+
 export async function usage(cli: CliId, dir: string | null): Promise<Usage> {
-  if (cli === "gemini") return unavailable("Gemini CLI does not expose account limits.");
   const bin = binary(cli, dir);
-  if (!bin) return unavailable("Assistant executable not found.");
+  if (!bin || !isExecutable(bin)) return unavailable("Assistant executable not found.");
+  if (cli === "gemini") {
+    const out = await collect(cliCommand(cli, bin, os.tmpdir(), dir), ["usage"], 20000);
+    if (!out || out.timedOut) return unavailable("Usage is unavailable. Refresh to try again.");
+    const windows = parseAntigravityUsage(out.stdout);
+    if (windows.length) return { available: true, windows, reason: null };
+    return unavailable(/not signed in|sign in/i.test(out.stdout + out.stderr) ? "Sign in to Antigravity to see its limits." : "This account does not report usage windows.");
+  }
   const cmd = cliCommand(cli, bin, os.tmpdir(), dir);
   const args =
     cli === "claude"
@@ -480,6 +509,38 @@ export async function usage(cli: CliId, dir: string | null): Promise<Usage> {
   if (result === undefined || result === null) return unavailable("Usage is unavailable. Refresh to try again.");
   const windows = parseUsage(cli, result);
   return windows.length ? { available: true, windows, reason: null } : unavailable("This account does not report usage windows.");
+}
+
+/** How long a usage reading is reused before the CLI is asked again. */
+export const USAGE_TTL_MS = 5 * 60_000;
+const usageReadings = new Map<string, { at: number; value: Usage }>();
+const usageAsking = new Map<string, Promise<Usage>>();
+
+/**
+ * `usage`, asked at most once per `maxAgeMs` for an account: the composer
+ * checks the plan's limits as conversations open and replies end, and each
+ * check would otherwise start the CLI. Callers that arrive together share one
+ * probe. A reading that couldn't be taken is kept for a minute at most.
+ */
+export function cachedUsage(cli: CliId, dir: string | null, maxAgeMs: number = USAGE_TTL_MS, probe: typeof usage = usage, now: () => number = Date.now): Promise<Usage> {
+  const key = `${cli}\0${dir ?? ""}`;
+  const had = usageReadings.get(key);
+  if (had && now() - had.at < Math.min(Math.max(0, maxAgeMs), had.value.available ? USAGE_TTL_MS : 60_000)) return Promise.resolve(had.value);
+  const asking = usageAsking.get(key);
+  if (asking) return asking;
+  const next = probe(cli, dir)
+    .then((value) => {
+      usageReadings.set(key, { at: now(), value });
+      return value;
+    })
+    .finally(() => usageAsking.delete(key));
+  usageAsking.set(key, next);
+  return next;
+}
+
+/** Forgets every usage reading (an account signed in or out). */
+export function forgetUsage(): void {
+  usageReadings.clear();
 }
 
 /**

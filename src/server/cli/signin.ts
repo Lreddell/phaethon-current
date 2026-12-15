@@ -1,11 +1,8 @@
-import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { claim, release, type Run } from "../core/runs.ts";
 import { CLI, cliName, INELIGIBLE_MESSAGE, isGeminiIneligible, stderrSummary, type CliId } from "./cli.ts";
 import { abortion } from "./drive.ts";
-import { baseArgs, policyFile } from "./gemini.ts";
-import { account, binary, cliCommand, codexLoggedIn, type CliCommand } from "./instances.ts";
+import { account, antigravityLoggedIn, binary, cliCommand, codexLoggedIn, type CliCommand } from "./instances.ts";
 import { spawnInGroup, stopGroup } from "./process.ts";
 
 /**
@@ -21,9 +18,6 @@ export type SignInOutcome = { status: SignInStatus; message: string };
 
 /** How long a sign-in may wait for the person in the browser. */
 export const SIGN_IN_WAIT_MS = 15 * 60 * 1000;
-/** What Gemini CLI asks before it opens the browser. */
-const CONSENT = "Do you want to continue?";
-
 const outcome = (status: SignInStatus, message: string): SignInOutcome => ({ status, message });
 
 /** The run key of a CLI's sign-in. A space id never starts with NUL. */
@@ -150,75 +144,39 @@ async function codexSignIn(bin: string, home: string, run: Run): Promise<SignInO
   }
 }
 
-/** Chooses "Sign in with Google" in Gemini CLI's settings in `home` when nothing is chosen yet. Only that file is touched. */
-export function prepareGeminiHome(home: string): void {
-  const dir = path.join(home, ".gemini");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "settings.json");
-  let settings: Record<string, unknown>;
-  try {
-    const text = fs.readFileSync(file, "utf8");
-    try {
-      const v = JSON.parse(text);
-      // Gemini CLI allows comments; a file Phaethon can't read is left alone.
-      if (!v || typeof v !== "object" || Array.isArray(v)) return;
-      settings = v;
-    } catch {
-      return;
-    }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    settings = {};
-  }
-  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-  if (isObj(settings.security) && isObj(settings.security.auth) && typeof settings.security.auth.selectedType === "string") return;
-  if (!isObj(settings.security)) settings.security = {};
-  const security = settings.security as Record<string, unknown>;
-  if (!isObj(security.auth)) security.auth = {};
-  (security.auth as Record<string, unknown>).selectedType = "oauth-personal";
-  const tmp = path.join(dir, `settings.json.${process.pid}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(settings, null, 2));
-  fs.renameSync(tmp, file);
-}
-
-/** What Gemini CLI's words at the end of a sign-in mean. */
+/** What Antigravity's words at the end of a sign-in that didn't finish mean. */
 export function geminiOutcome(said: string): SignInOutcome {
-  if (isGeminiIneligible(said)) return outcome("notSignedIn", INELIGIBLE_MESSAGE);
-  const line = said.split(/\r?\n/).find((l) => l.includes("Error authenticating"));
-  if (line !== undefined) {
-    let why = line.trim();
-    while (why.startsWith("Error authenticating:")) why = why.slice("Error authenticating:".length);
-    why = why.trim();
-    const at = why.indexOf("Error: ");
-    if (at >= 0) why = why.slice(at + "Error: ".length);
-    return outcome("notSignedIn", `Gemini CLI didn’t finish signing in: ${why}`);
-  }
-  if (said.includes("No input provided")) return outcome("signedIn", "Signed in to Gemini CLI for this Phaethon folder.");
-  const why = stderrSummary(said);
-  return outcome("notSignedIn", why ? `Gemini CLI didn’t finish signing in: ${why}` : "Gemini CLI didn’t finish signing in. Try again.");
+  const clean = said.replace(/\u001b\[[0-9;]*m/g, "");
+  if (isGeminiIneligible(clean)) return outcome("notSignedIn", INELIGIBLE_MESSAGE);
+  const line = clean
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .reverse()
+    .find((l) => l.startsWith("Error:"));
+  const why = (line ?? stderrSummary(clean)).replace(/^Error:\s*/, "").trim();
+  // The sign-in address is for the browser, never repeated in a message.
+  if (!why || /https?:\/\//.test(why)) return outcome("notSignedIn", "Antigravity didn’t finish signing in. Try again.");
+  return outcome("notSignedIn", `Antigravity didn’t finish signing in: ${why}`);
 }
 
+/**
+ * Antigravity's own Google sign-in (`agy login`): it opens the browser and
+ * waits for Google to send the person back. The sign-in belongs to the person's
+ * account on this computer, as when they run `agy login` themselves; only
+ * `agy login --status` says whether it worked.
+ */
 async function geminiSignIn(bin: string, home: string, run: Run): Promise<SignInOutcome> {
-  let cwd: string;
-  let policy: string;
-  try {
-    prepareGeminiHome(home);
-    cwd = path.join(home, "sign-in");
-    fs.mkdirSync(cwd, { recursive: true });
-    policy = policyFile(true);
-  } catch (e) {
-    return outcome("notSignedIn", `Phaethon couldn’t prepare Gemini CLI’s folder: ${(e as Error).message}`);
-  }
-  // Headless runs need a trusted folder: this empty one. No message is sent.
-  const ended = await runSignIn(cliCommand("gemini", bin, cwd, home), baseArgs(policy, "text", null), run, CONSENT, { GEMINI_CLI_TRUST_WORKSPACE: "true" });
+  if ((await antigravityLoggedIn(bin, home)).loggedIn === true) return outcome("signedIn", "Signed in to Antigravity.");
+  const ended = await runSignIn(cliCommand("gemini", bin, os.tmpdir(), home), ["login"], run, null);
   switch (ended.kind) {
     case "cancelled":
-      return outcome("cancelled", "Signing in to Gemini CLI was stopped.");
+      return outcome("cancelled", "Signing in to Antigravity was stopped.");
     case "failed":
-      return outcome("notSignedIn", `Gemini CLI couldn’t start: ${ended.error}`);
+      return outcome("notSignedIn", `Antigravity couldn’t start: ${ended.error}`);
     case "timedOut":
-      return outcome("notSignedIn", "Gemini CLI waited too long for you to sign in. Try again.");
+      return outcome("notSignedIn", "Antigravity waited too long for you to sign in. Try again.");
     case "exited":
+      if ((await antigravityLoggedIn(bin, home)).loggedIn === true) return outcome("signedIn", "Signed in to Antigravity.");
       return geminiOutcome(ended.said);
   }
 }

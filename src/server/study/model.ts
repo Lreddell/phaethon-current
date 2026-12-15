@@ -4,6 +4,7 @@ import path from "node:path";
 import { findBinary, spawnInGroup, stopGroup, type GroupChild } from "../cli/process.ts";
 import type { CliId as Cli } from "../cli/cli.ts";
 import { cliCommand } from "../cli/instances.ts";
+import { askOnce as askAntigravityOnce } from "../cli/gemini.ts";
 import { appFiles, spaceDir, vaultName } from "../core/vault.ts";
 import { homeDir } from "../env.ts";
 import { completeSeesPictures, completeText } from "../providers/complete.ts";
@@ -49,11 +50,11 @@ export const CLI_TIMEOUT_MS = 600_000;
 export const CLI_OUTPUT_MAX = 8 * 1024 * 1024;
 const STDERR_MAX = 64 * 1024;
 
-const NAMES: Record<Cli, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" };
+const NAMES: Record<Cli, string> = { claude: "Claude Code", codex: "Codex", gemini: "Antigravity" };
 const MISSING: Record<Cli, string> = {
   claude: MISSING_CLI_MESSAGE,
   codex: "Codex was not found. Install Codex, then sign in to it in Settings › AI & Models.",
-  gemini: "Gemini CLI was not found. Install Gemini CLI, then sign in to it in Settings › AI & Models.",
+  gemini: "The Antigravity CLI isn’t installed. The Antigravity app doesn’t include it: install it in Settings › AI & Models, then sign in with your Google account.",
 };
 const UNSUPPORTED_REASONING = "That assistant does not support this reasoning level.";
 
@@ -140,6 +141,7 @@ export function isValidCliModel(id: string): boolean {
 export function validReasoning(cli: string, effort: string): boolean {
   if (cli === "claude") return ["low", "medium", "high", "xhigh", "max"].includes(effort);
   if (cli === "codex") return ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].includes(effort);
+  if (cli === "gemini") return ["none", "low", "medium", "high", "xhigh", "max"].includes(effort);
   return false;
 }
 
@@ -163,11 +165,12 @@ export function stderrSummary(s: string): string {
 function notLoggedIn(cli: Cli, s: string): boolean {
   if (cli === "claude") return s.includes("Not logged in") || s.includes("/login");
   if (cli === "codex") return s.includes("401 Unauthorized") || s.includes("Not logged in") || s.includes("Missing bearer");
-  return s.includes("FatalAuthenticationError") || s.includes("Please set an Auth method") || s.includes("must specify the GEMINI_API_KEY");
+  return /not signed in|please sign in|unauthenticated|authentication required/i.test(s);
 }
 
 function notLoggedInMessage(cli: Cli, configDir: string | null): string {
   if (cli === "claude" && !configDir) return NOT_LOGGED_IN_MESSAGE;
+  if (cli === "gemini") return `${NAMES[cli]} isn’t signed in. Sign in with your Google account in Settings › AI & Models, then try again.`;
   if (cli !== "claude") return `${NAMES[cli]} isn’t signed in for this Phaethon folder yet. Sign in to it in Settings › AI & Models, then send your message again.`;
   return `${NAMES[cli]} isn’t signed in. Sign in to this connection in Settings › AI & Models, then retry.`;
 }
@@ -250,7 +253,7 @@ export function parseCliOutput(stdout: string): string {
   return text;
 }
 
-/** The answer text from `codex exec --json` or `gemini --output-format json`. */
+/** The answer text from `codex exec --json` (or Gemini CLI's old `--output-format json`). */
 export function parseOtherOutput(cli: Cli, stdout: string): string {
   const name = NAMES[cli];
   const lines = stdout === "" ? [] : stdout.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
@@ -340,25 +343,6 @@ function codexOwnDirs(bin: string): string[] {
     // not there: nothing more to read
   }
   return dirs;
-}
-
-const NO_TOOLS_POLICY = '# Phaethon: no tools.\n[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n';
-
-function geminiPolicyFile(): string {
-  const dir = path.join(os.tmpdir(), "phaethon-gemini");
-  fs.mkdirSync(dir, { recursive: true });
-  if (process.platform !== "win32") fs.chmodSync(dir, 0o700);
-  const file = path.join(dir, "no-tools.toml");
-  const tmp = path.join(dir, `no-tools.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
-  fs.writeFileSync(tmp, NO_TOOLS_POLICY);
-  fs.renameSync(tmp, file);
-  return file;
-}
-
-function geminiBaseArgs(policy: string, json: string, model: string | null): string[] {
-  const args = ["--output-format", json, "--approval-mode", "plan", "--extensions", "none", "--allowed-mcp-server-names", "phaethon-none", "--admin-policy", policy, "--policy", policy];
-  if (model) args.push("--model", model);
-  return args;
 }
 
 type Ran = { stdout: string; stderr: string; code: number | null };
@@ -473,14 +457,14 @@ export class CliModel implements Model {
 
 let pictureRun = 0;
 
-/** Codex or Gemini CLI, one call per question, with no tools that run anything. */
+/** Codex or Antigravity, one call per question, with no tools that run anything. */
 export class OtherCliModel implements Model {
   constructor(
     readonly cli: Cli,
     readonly setup: CliSetup,
   ) {}
 
-  /** The arguments for one question and what goes on stdin. */
+  /** The arguments for one Codex question and what goes on stdin (Antigravity is asked over ACP, `askOnce`). */
   invocation(system: string, user: string): [string[], string] {
     const { model } = this.setup;
     if (model !== null && !isValidCliModel(model)) throw "Invalid model name.";
@@ -492,24 +476,24 @@ export class OtherCliModel implements Model {
       for (const f of ["shell_tool", "unified_exec"]) args.push("--disable", f);
       args.push("-c", `developer_instructions=${tomlStr(system)}`, "-");
       input = user;
-    } else if (this.cli === "gemini") {
-      let policy: string;
-      try {
-        policy = geminiPolicyFile();
-      } catch (e) {
-        throw `Phaethon couldn’t prepare Gemini CLI’s rules: ${errText(e)}`;
-      }
-      args = geminiBaseArgs(policy, "json", model);
-      const message = user.startsWith("/") ? ` ${user}` : user;
-      input = `<instructions>\n${system}\n</instructions>\n\n${message}`;
     } else throw "Claude Code is asked through CliModel.";
     reasoningArgs(this.cli, args, this.setup.reasoning);
     return [args, input];
   }
 
   async complete(system: string, user: string): Promise<string> {
+    if (this.cli === "gemini") return this.askAntigravity(system, user);
     const [args, input] = this.invocation(system, user);
     return this.run(args, input);
+  }
+
+  /** One question to Antigravity in a fresh session with no tools, the space's model and thinking level set on it. */
+  private async askAntigravity(system: string, user: string): Promise<string> {
+    const s = this.setup;
+    if (s.model !== null && !isValidCliModel(s.model)) throw "Invalid model name.";
+    if (s.reasoning != null && !validReasoning("gemini", s.reasoning)) throw UNSUPPORTED_REASONING;
+    if (!isExecutable(s.bin)) throw MISSING.gemini;
+    return askAntigravityOnce({ bin: s.bin, configDir: s.configDir, system, user, model: s.model, reasoning: s.reasoning ?? null, timeoutMs: CLI_TIMEOUT_MS, ...(s.signal ? { signal: s.signal } : {}) });
   }
 
   showsPictures(): boolean {
@@ -546,17 +530,8 @@ export class OtherCliModel implements Model {
 
   private async run(args: string[], input: string): Promise<string> {
     const s = this.setup;
-    let cwd = s.cwd;
+    const cwd = s.cwd;
     const env: Record<string, string> = {};
-    if (this.cli === "gemini") {
-      cwd = path.join(os.tmpdir(), "phaethon-gemini", "one-shot");
-      try {
-        fs.mkdirSync(cwd, { recursive: true });
-      } catch (e) {
-        throw `Phaethon couldn’t prepare a folder for Gemini CLI: ${errText(e)}`;
-      }
-      env.GEMINI_CLI_TRUST_WORKSPACE = "true";
-    }
     const ran = await runOnce(this.cli, s.bin, [...(s.launchArgs ?? []), ...args], input, {
       cwd,
       configDir: s.configDir,

@@ -1,5 +1,7 @@
 /**
- * The three coding-agent CLIs Phaethon can answer through, and what differs
+ * The three coding-agent CLIs Phaethon can answer through (the "gemini" one is
+ * Google's Antigravity CLI, `agy`, since Gemini CLI stopped serving personal
+ * Google accounts; the id stays for saved settings and sessions), and what differs
  * between them: names, setup-folder variables, the variables a parent session
  * leaves behind, how each says "not signed in" or "that session is gone", and
  * the user-facing messages (kept byte-exact from the Rust core).
@@ -28,12 +30,12 @@ export function cliOfBackend(backend: unknown): CliId | null {
 
 export const MISSING_CLI_MESSAGE = "Claude Code was not found. Install it, then connect it in Settings › AI & Models.";
 export const CODEX_MISSING_MESSAGE = "Codex was not found. Install Codex, then sign in to it in Settings › AI & Models.";
-export const GEMINI_MISSING_MESSAGE = "Gemini CLI was not found. Install Gemini CLI, then sign in to it in Settings › AI & Models.";
+export const GEMINI_MISSING_MESSAGE = "The Antigravity CLI isn’t installed. The Antigravity app doesn’t include it: install it in Settings › AI & Models, then sign in with your Google account.";
 export const NOT_LOGGED_IN_MESSAGE = "Claude Code isn’t signed in. Sign in to this connection in Settings › AI & Models, then retry.";
 export const OWN_SETTINGS_MESSAGE =
-  "This space has its own Gemini CLI settings folder (.gemini), which could let Gemini CLI change files or reach beyond the space. Move or delete that folder to use Gemini CLI here, or choose another assistant in Settings.";
+  "This space has its own Antigravity settings folder (.agents, .agent or .gemini), whose rules, hooks or tools could let Antigravity change files or reach beyond the space. Move or delete that folder to use Antigravity here, turn on full access for this space, or choose another assistant in Settings.";
 export const INELIGIBLE_MESSAGE =
-  "Gemini CLI is signed in, but Google no longer lets it answer with this account: the free plan for individuals now points to Google’s Antigravity instead. A Gemini API key set up in Gemini CLI itself, or a Google Cloud or paid plan, still works. Or choose another assistant in Settings.";
+  "Antigravity is signed in, but Google doesn’t let this account use it. Sign in with another Google account in Settings › AI & Models, use a Gemini API key, or choose another assistant.";
 export const BUSY_MESSAGE = "This space is still answering the previous message. Stop it or wait for it to finish.";
 export const FULL_ACCESS_NOTE =
   "# Full access\n\nThe user turned on full access for this space: you may read and change files anywhere on this computer, run any command and use the internet, without asking. Do only what the user asked, and say in your reply exactly which files you changed or created (full paths) and which commands you ran that changed anything.";
@@ -51,6 +53,8 @@ type Meta = {
   inheritedVars: readonly string[];
   /** Credentials a named account must not inherit from the parent environment. */
   credentialVars: readonly string[];
+  /** Its sign-in belongs to the person's account on this computer, not to the setup folder. */
+  accountWideLogin?: boolean;
   notLoggedIn: (s: string) => boolean;
   isStale: (s: string) => boolean;
   login: string;
@@ -94,12 +98,16 @@ export const CLI: Record<CliId, Meta> = {
     login: "codex login",
   },
   gemini: {
-    name: "Gemini CLI",
+    name: "Antigravity",
+    // Phaethon passes the folder itself (`--gemini-dir <home>/.gemini`); the variable only marks the child's home.
     configVar: "GEMINI_CLI_HOME",
     ownHome: true,
     sessionTag: "gemini",
     missing: GEMINI_MISSING_MESSAGE,
     inheritedVars: [
+      "ANTIGRAVITY_AGENT",
+      "ANTIGRAVITY_CONVERSATION_ID",
+      "ANTIGRAVITY_SESSION_ID",
       "GEMINI_CLI",
       "GEMINI_SYSTEM_MD",
       "GEMINI_WRITE_SYSTEM_MD",
@@ -113,9 +121,11 @@ export const CLI: Record<CliId, Meta> = {
       "GEMINI_CLI_IDE_WORKSPACE_PATH",
     ],
     credentialVars: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"],
-    notLoggedIn: (s) => s.includes("FatalAuthenticationError") || s.includes("Please set an Auth method") || s.includes("must specify the GEMINI_API_KEY"),
-    isStale: (s) => s.includes("Error resuming session"),
-    login: "gemini",
+    accountWideLogin: true,
+    notLoggedIn: (s) =>
+      /not signed in|please sign in|sign in to (?:view|continue|use)|run '(?:agy|antigravity) login'|unauthenticated|authentication required|FatalAuthenticationError|must specify the GEMINI_API_KEY/i.test(s),
+    isStale: (s) => /Error resuming session|(?:session|conversation) (?:not found|does not exist)|no (?:such )?(?:session|conversation)/i.test(s),
+    login: "agy login",
   },
 };
 
@@ -126,11 +136,12 @@ export function cliName(cli: CliId): string {
 /** The command that signs the person in, for them to run themselves; names the setup folder when there is one. */
 export function loginCommand(cli: CliId, configDir: string | null): string {
   const meta = CLI[cli];
-  return configDir ? `${meta.configVar}="${configDir}" ${meta.login}` : meta.login;
+  return configDir && !meta.accountWideLogin ? `${meta.configVar}="${configDir}" ${meta.login}` : meta.login;
 }
 
 export function notLoggedInMessage(cli: CliId, configDir: string | null): string {
   if (cli === "claude" && configDir === null) return NOT_LOGGED_IN_MESSAGE;
+  if (CLI[cli].accountWideLogin) return `${cliName(cli)} isn’t signed in. Sign in with your Google account in Settings › AI & Models, then send your message again.`;
   if (CLI[cli].ownHome) {
     return `${cliName(cli)} isn’t signed in for this Phaethon folder yet. Sign in to it in Settings › AI & Models, then send your message again.`;
   }
@@ -153,7 +164,8 @@ export function isValidCliModel(name: unknown): name is string {
 const REASONING: Record<CliId, readonly string[]> = {
   claude: ["low", "medium", "high", "xhigh", "max"],
   codex: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
-  gemini: [],
+  // Antigravity's thinking levels (`--effort`); each model offers some of them.
+  gemini: ["none", "low", "medium", "high", "xhigh", "max"],
 };
 
 export function validReasoning(cli: string, level: string): boolean {
@@ -176,9 +188,9 @@ export function lastLine(s: string): string {
   return "";
 }
 
-/** Whether Gemini CLI rejected this account/client tier (e.g. free plan migration to Antigravity). */
+/** Whether Google refused this account or client tier (Antigravity's tier check, or Gemini CLI's old migration notice). */
 export function isGeminiIneligible(s: string): boolean {
-  return /IneligibleTierError|no longer supported for Gemini Code Assist|antigravity\.google|not eligible/i.test(s);
+  return /IneligibleTierError|no longer supported for Gemini Code Assist|not eligible/i.test(s);
 }
 
 /** How one run of a CLI ended, as its output said. */

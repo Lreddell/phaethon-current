@@ -87,7 +87,7 @@ describe("sight", () => {
     a = alert(1, "Test 1’s material", sight("unknown", false))!;
     expect(a.kind).toBe("unknown");
     expect(a.text.startsWith("Phaethon can’t tell whether your model (gpt-3.5-turbo) can look at pictures, and 1 page of Test 1’s material is handwriting or a diagram.")).toBe(true);
-    expect(alert(3, "this course", { sees: "yes", model: "Gemini CLI", shown: false })!.kind).toBe("notShown");
+    expect(alert(3, "this course", { sees: "yes", model: "Antigravity", shown: false })!.kind).toBe("notShown");
   });
 
   it("a space's sight follows the backend and its model", () => {
@@ -96,7 +96,7 @@ describe("sight", () => {
     fs.writeFileSync(settings, JSON.stringify({ backend: "claude-cli" }));
     expect(sightForSpace("school")).toEqual({ sees: "yes", model: "Claude Code", shown: true });
     fs.writeFileSync(settings, JSON.stringify({ backend: "gemini-cli" }));
-    expect(sightForSpace("school")).toEqual({ sees: "yes", model: "Gemini CLI", shown: false });
+    expect(sightForSpace("school")).toEqual({ sees: "yes", model: "Antigravity", shown: false });
     fs.writeFileSync(settings, JSON.stringify({ backend: "phaethon", provider: "openai", providerModels: { openai: "gpt-3.5-turbo" } }));
     expect(sightForSpace("school")).toEqual({ sees: "no", model: "gpt-3.5-turbo", shown: false });
     fs.writeFileSync(settings, JSON.stringify({ backend: "phaethon" }));

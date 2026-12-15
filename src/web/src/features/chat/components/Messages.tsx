@@ -15,12 +15,15 @@ import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { threadLoad } from "../api";
 import { describeAgentError } from "../lib/agent-error";
+import { MentionText } from "@/features/people/MentionText";
+import { plainMentions } from "@/features/people/mentions";
 import { replyText, segments, type AssistantMessage as Reply, type Attachment, type UserMessage as Ask } from "../lib/timeline";
 import { useChats } from "../store";
 import { CopyButton } from "./CodeBlock";
 import { isLimit } from "./LimitCard";
+import { elementTextWithTex } from "../lib/copy-math";
 import { Markdown } from "./Markdown";
-import { AccessCard, ApprovalCard, QuestionCard, RecordLine } from "./PendingCards";
+import { AccessCard, ApprovalCard, QuestionCard, RecordLine, ToolApprovalCard } from "./PendingCards";
 import { useSmoothText } from "./smooth";
 import { ProgressLine, trackSpan, useNow, WorkGroup } from "./WorkGroup";
 
@@ -157,7 +160,7 @@ export const UserMessage = memo(function UserMessage({ m, space, onEdit, canEdit
     <MessageMenu
       items={
         <>
-          <ContextMenuItem onClick={() => void copyText(m.text, "Message copied")}>
+          <ContextMenuItem onClick={() => void copyText(plainMentions(m.text), "Message copied")}>
             <Icon icon={icons.copy} />
             Copy
           </ContextMenuItem>
@@ -183,7 +186,7 @@ export const UserMessage = memo(function UserMessage({ m, space, onEdit, canEdit
           {m.attachments.length ? <Attachments list={m.attachments} space={space} /> : null}
           {m.text.trim() ? (
             <div className="max-w-full rounded-2xl bg-message px-3.5 py-2 text-base text-message-foreground">
-              <ClampedText text={m.text} lines={12} />
+              <ClampedText text={m.text} lines={12} render={(t) => <MentionText text={t} space={space} />} />
             </div>
           ) : null}
           {/* Under the bubble, out of the flow, so a hover row never pushes the reply down. */}
@@ -194,7 +197,7 @@ export const UserMessage = memo(function UserMessage({ m, space, onEdit, canEdit
                 <Icon icon={icons.edit} />
               </MessageAction>
             ) : null}
-            <CopyButton text={m.text} label="Copy message" />
+            <CopyButton text={plainMentions(m.text)} label="Copy message" />
           </div>
         </div>
       </motion.div>
@@ -297,14 +300,15 @@ export const AssistantMessage = memo(function AssistantMessage({
   const lastSeg = segs[segs.length - 1];
   const err = m.error ? describeAgentError(m.error.code, m.error.retryAfterSecs) : null;
   const canRetry = last && !running && !streaming;
-  const workRunning = lastSeg?.type === "work" && lastSeg.tools.some((t) => t.status === "running");
+  // Work at the end of a live reply has its own line, which also says what happens between steps.
+  const workLast = lastSeg?.type === "work";
   // An approval or access card is open: the work above it is waiting on the person, not running.
-  const waiting = !!m.approval || !!m.access;
+  const waiting = !!m.approval || !!m.access || !!m.toolApproval;
   return (
     <MessageMenu
       items={
         <>
-          <ContextMenuItem disabled={!text} onClick={() => void copyText(body.current?.innerText.trim() || text, "Reply copied")}>
+          <ContextMenuItem disabled={!text} onClick={() => void copyText((body.current && elementTextWithTex(body.current)) || text, "Reply copied")}>
             <Icon icon={icons.copy} />
             Copy
           </ContextMenuItem>
@@ -340,6 +344,8 @@ export const AssistantMessage = memo(function AssistantMessage({
                     key={s.key}
                     tools={s.tools}
                     live={streaming}
+                    tail={s === lastSeg}
+                    idleText={m.toolStatus}
                     waiting={waiting}
                     space={space}
                     spaceName={spaceName(space)}
@@ -370,9 +376,10 @@ export const AssistantMessage = memo(function AssistantMessage({
             <ThoughtToggle state="thinking" label="Thinking…" open={false} onOpenChange={() => {}} className="pointer-events-none" />
           </div>
         ) : null}
-        {streaming && m.toolStatus && !workRunning ? <ProgressLine text={m.toolStatus} since={startedAt} waiting={waiting} /> : null}
+        {streaming && m.toolStatus && !workLast ? <ProgressLine text={m.toolStatus} since={startedAt} waiting={waiting} /> : null}
         {m.approval ? <ApprovalCard approval={m.approval} onAnswer={(allow) => chats().approve(space, m.approval!.id, allow)} /> : null}
         {m.access ? <AccessCard access={m.access} spaceName={spaceName} onAnswer={(a) => chats().answerAccess(space, m.access!.id, a)} /> : null}
+        {m.toolApproval ? <ToolApprovalCard key={m.toolApproval.id} approval={m.toolApproval} onAnswer={(a) => chats().answerTool(space, m.toolApproval!.id, a)} /> : null}
         {m.question && last ? <QuestionCard question={m.question} space={space} disabled={running} onAnswer={(a) => chats().answerLesson(space, m.question!.question.id, a)} /> : null}
         {/* The newest reply's limit errors sit over the composer (LimitCard); older ones stay where they happened. */}
         {err && m.error && !(last && isLimit(m.error.code)) ? (

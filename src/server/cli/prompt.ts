@@ -9,6 +9,7 @@ import { profilesForPrompt } from "../memory/profile.ts";
 import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
+import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
 
 /** Said to a fresh session before a conversation it never saw. */
 export const HISTORY_INTRO =
@@ -116,6 +117,13 @@ const CLI_WEB_NOTE =
 
 export function systemText(o: { space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean }): string {
   const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_WEB_NOTE, appGuideCliSection()];
+  // Live course updates: Phaethon's `course_updates` tool, where this space sees a course's announcements or due dates.
+  try {
+    const live = courseUpdatesPromptSection(o.space);
+    if (live) parts.push(live);
+  } catch {
+    // the course folders still answer
+  }
   // Who the user is, and only the memories this message touches (the CLI has no memory tools; the daily review keeps memory current).
   for (const f of [() => profilesForPrompt(o.space), () => memoryPromptSection(o.space, o.turn, { cli: true }), () => (mailEnabledFor(o.space) ? undefined : emailBlockPrompt(o.space))]) {
     try {

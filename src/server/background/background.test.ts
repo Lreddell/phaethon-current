@@ -7,6 +7,7 @@ import { setSetting } from "../settings/settings.ts";
 import { readItems, writeItems, type MemoryItem } from "../memory/items.ts";
 import { _resetJobs, registerJob, tick, type JobDef } from "../jobs/scheduler.ts";
 import { _resetBackground, inQuiet, notify, openTarget, parseNotify, recentNotifications, setBackgroundSettings, setNotifySettings, subscribe, trayState, type AppEvent } from "./background.ts";
+import { handlerFor } from "../rpc/registry.ts";
 import { remindDue } from "./commands.ts";
 
 const env = tempHome();
@@ -104,5 +105,22 @@ describe("pausing automations", () => {
     await tick(Date.now() + 120_000);
     await new Promise((r) => setTimeout(r, 10));
     expect(runs).toContain("schedule:x");
+  });
+});
+
+describe("queued messages keep a closed window", () => {
+  it("each window's count adds up in the menu's state, and goes when that window does", async () => {
+    const report = handlerFor("chat_queue_report")!;
+    const one = new AbortController();
+    const two = new AbortController();
+    await report({ count: 2 }, { signal: one.signal });
+    await report({ count: 1 }, { signal: two.signal });
+    expect(trayState().queued).toBe(3);
+    await report({ count: 0 }, { signal: one.signal });
+    expect(trayState().queued).toBe(1);
+    await report({ count: -4 }, { signal: one.signal });
+    expect(trayState().queued).toBe(1);
+    two.abort();
+    expect(trayState().queued).toBe(0);
   });
 });

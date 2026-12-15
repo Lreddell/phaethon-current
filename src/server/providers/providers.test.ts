@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { HostCookie, HostEventBody, HostOp } from "#shared/host.ts";
+import type { HostCookie, HostEventBody, HostOp, SignInPage } from "#shared/host.ts";
 import { tempHome } from "../../../tests/harness.ts";
-import { saveIuCredentials } from "../core/iu-credentials.ts";
+import { clearIuCredentials, saveIuCredentials } from "../core/iu-credentials.ts";
 import { ensureVault } from "../core/vault.ts";
 import { keychainGet, providerAccount, resetMemoryKeychain } from "../core/secrets.ts";
 import { host, setHost, type Host } from "../host.ts";
@@ -610,6 +610,8 @@ describe("commands", () => {
 class FakeLoginHost implements Host {
   readonly available = true;
   ops: HostOp[] = [];
+  /** What the window's page asks for, as `windowInspect` reports it. */
+  page: SignInPage | null = null;
   localStorage = new Map<string, string | null>();
   jar: HostCookie[] = [];
   listeners = new Set<(e: HostEventBody) => void>();
@@ -632,6 +634,8 @@ class FakeLoginHost implements Host {
         return Promise.resolve(this.jar.map((c) => ({ ...c })) as T);
       case "windowAutofill":
         return Promise.resolve({ filled: true, submitted: Boolean(op.submit) } as T);
+      case "windowInspect":
+        return Promise.resolve((this.page ? { ...this.page } : null) as T);
       case "windowClose":
         if (this.open.delete(op.window)) this.emit({ kind: "windowClosed", window: op.window });
         return Promise.resolve(null as T);
@@ -712,7 +716,7 @@ describe("IU REALLMS sign-in window", () => {
         title: "Sign in to IU REALLMS",
         width: 960,
         height: 780,
-        show: true,
+        show: false,
       });
       h.localStorage.set(`${srv.url}\0token`, token);
       h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
@@ -839,6 +843,57 @@ describe("IU REALLMS sign-in window", () => {
       h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
       expect(await done).toEqual({ keyExpiresAt: exp * 1000 });
     } finally {
+      await srv.close();
+    }
+  });
+
+  it("signs in with the saved IU login out of sight, and shows the window only when IU waits for the person", async () => {
+    const exp = inDays(6);
+    const token = jwt(exp);
+    const srv = await fakeServer([
+      { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "u" }) },
+      { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "u" }) },
+    ]);
+    process.env.PHAETHON_TEST = "1";
+    process.env.PHAETHON_REALLMS_BASE_URL = `${srv.url}/api/v1`;
+    const FORM: SignInPage = { password: true, username: true, duo: false, frames: [] };
+    const IU = "https://idp.login.iu.edu/idp/profile/SAML2/Redirect/SSO";
+    const shows = (h: FakeLoginHost) => h.ops.filter((o) => o.op === "windowShow").length;
+    try {
+      // A saved login: filled in and sent with nothing shown, the form up a while as IU answers.
+      saveIuCredentials({ username: "jstudent", password: "secret-password", autoFill: true });
+      let h = new FakeLoginHost();
+      setHost(h);
+      setReallmsLoginTimingForTests(15, 60_000, { duoGrace: 60, formGrace: 40, stall: 300, submittedStall: 900 });
+      let done = signInReallms();
+      let id = await waitForWindow(h);
+      h.page = FORM;
+      h.emit({ kind: "windowNavigated", window: id, url: IU });
+      await pause(150);
+      expect(h.ops.filter((o) => o.op === "windowAutofill")).toHaveLength(1);
+      expect(shows(h)).toBe(0);
+      h.page = null;
+      h.localStorage.set(`${srv.url}\0token`, token);
+      h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
+      expect(await done).toEqual({ keyExpiresAt: exp * 1000 });
+      expect(shows(h)).toBe(0);
+
+      // No saved login: IU's form is shown to the person straight away.
+      clearIuCredentials();
+      h = new FakeLoginHost();
+      setHost(h);
+      done = signInReallms();
+      id = await waitForWindow(h);
+      h.page = FORM;
+      h.emit({ kind: "windowNavigated", window: id, url: IU });
+      await expect.poll(() => shows(h), { timeout: 400 }).toBe(1);
+      expect(h.ops.some((o) => o.op === "windowAutofill")).toBe(false);
+      h.page = null;
+      h.localStorage.set(`${srv.url}\0token`, token);
+      h.emit({ kind: "windowNavigated", window: id, url: `${srv.url}/` });
+      expect(await done).toEqual({ keyExpiresAt: exp * 1000 });
+    } finally {
+      clearIuCredentials();
       await srv.close();
     }
   });

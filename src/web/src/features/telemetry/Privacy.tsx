@@ -205,7 +205,8 @@ function UsageObserver() {
   useEffect(() => {
     let lastView = "";
     let lastSpace: string | null = null;
-    let lastFile: unknown = null;
+    // The tabs a space kept from before (app/store.ts › fileTabs) aren't files being opened.
+    let lastFile: unknown = useNav.getState().viewer;
     const observe = () => {
       const nav = useNav.getState();
       const view = nav.settings ? "settings" : nav.view;
@@ -213,13 +214,14 @@ function UsageObserver() {
         lastView = view;
         void api.telemetryUsage("view_opened", { view }).catch(() => {});
       }
+      const sameSpace = lastSpace === null || nav.activeSpace === lastSpace;
       if (nav.activeSpace) {
         if (lastSpace !== null && nav.activeSpace !== lastSpace) {
           void api.telemetryUsage("action_completed", { action: "space_switched" }).catch(() => {});
         }
         lastSpace = nav.activeSpace;
       }
-      if (nav.viewer && nav.viewer !== lastFile) {
+      if (nav.viewer && nav.viewer !== lastFile && sameSpace) {
         void api.telemetryUsage("action_completed", { action: "file_opened" }).catch(() => {});
       }
       lastFile = nav.viewer;

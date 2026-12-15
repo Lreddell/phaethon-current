@@ -129,7 +129,7 @@ export function friendlyModelLabel(pick: ModelPick): string {
     const label = isIu ? "ChatGPT Edu" : "Codex";
     return pick.model ? `${label} (${pick.model})` : label;
   }
-  if (pick.backend === "gemini-cli") return pick.model ? `Gemini CLI (${pick.model})` : "Gemini CLI";
+  if (pick.backend === "gemini-cli") return pick.model ? `Antigravity (${pick.model})` : "Antigravity";
   const ref = pick.model ? parseRef(pick.model) : defaultRef(settings);
   if (!ref) return chosen(settings).name;
   if (ref.provider.id === "anthropic") return claudeShortName(ref.model) ?? `Anthropic (${ref.model})`;
@@ -163,7 +163,7 @@ export function shortFailureReason(code: ErrorCode, message: string): string {
     default: {
       if (/timed out|ECONN|ENOTFOUND|network|couldn[’']t reach/i.test(message)) return "couldn’t be reached";
       if (/rate[ _-]?limit|\b429\b|quota/i.test(message)) return "hit its rate limit";
-      if (/\.gemini/i.test(message)) return "couldn’t run in this space";
+      if (/\.gemini|\.agents?\b/i.test(message)) return "couldn’t run in this space";
       return "was unavailable";
     }
   }

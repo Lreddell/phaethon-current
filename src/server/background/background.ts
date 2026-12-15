@@ -190,8 +190,8 @@ export function openTarget(target: AppTarget): void {
 
 // ---- The menu bar ----------------------------------------------------------------------
 
-type TrayParts = Pick<TrayState, "running" | "sending" | "automations">;
-let parts: () => TrayParts = () => ({ running: 0, sending: [], automations: { on: 0 } });
+type TrayParts = Pick<TrayState, "running" | "queued" | "sending" | "automations">;
+let parts: () => TrayParts = () => ({ running: 0, queued: 0, sending: [], automations: { on: 0 } });
 
 /** The modules that know (runs, outbox, jobs) give their part of the menu. */
 export function setTrayParts(f: () => TrayParts): void {
@@ -207,7 +207,7 @@ export function trayState(): TrayState {
   try {
     p = parts();
   } catch {
-    p = { running: 0, sending: [], automations: { on: 0 } };
+    p = { running: 0, queued: 0, sending: [], automations: { on: 0 } };
   }
   return { keepRunning: b.keepRunning, openAtLogin: b.openAtLogin, ...p, automations: { ...p.automations, ...(b.pausedUntil ? { pausedUntil: b.pausedUntil } : {}) }, recent: recent.slice(0, 6), unseen };
 }

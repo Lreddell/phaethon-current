@@ -79,10 +79,21 @@ export function findBinary(cli: CliId): string | null {
     const home = homeDir();
     return findOnPath("claude", process.platform === "win32" ? commonBinDirs() : home ? [path.join(home, ".local", "bin")] : []);
   }
+  if (cli === "gemini") return findAntigravity();
   return findOnPath(cli, commonBinDirs());
 }
 
-/** PATH for a Codex or Gemini child: the usual one, then the CLI's own folder and the installers' folders, so a JavaScript CLI finds `node`. */
+/**
+ * Google's Antigravity CLI: `agy`, where its official installer puts it
+ * (~/.local/bin, or %LOCALAPPDATA%\agy\bin on Windows), or on PATH.
+ */
+function findAntigravity(): string | null {
+  const extra = commonBinDirs();
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) extra.push(path.join(process.env.LOCALAPPDATA, "agy", "bin"));
+  return findOnPath("agy", extra) ?? findOnPath("antigravity", extra);
+}
+
+/** PATH for a Codex or Antigravity child: the usual one, then the CLI's own folder and the installers' folders, so a JavaScript CLI finds `node`. */
 export function childPath(bin: string): string {
   const dirs = pathDirs();
   for (const d of [path.dirname(bin), ...commonBinDirs()]) if (!dirs.includes(d)) dirs.push(d);

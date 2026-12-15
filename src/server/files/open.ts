@@ -3,13 +3,17 @@ import path from "node:path";
 import { Refusal, messageOf } from "../rpc/registry.ts";
 import { host } from "../host.ts";
 import { cleanRel, resolveIn } from "../core/resolve.ts";
+import { realpath } from "../core/fsx.ts";
+import { homeDir } from "../env.ts";
+import { isFullAccess } from "../fullaccess/fullaccess.ts";
 import { resolveCoursePath } from "../lms/access.ts";
 import { resolveLoosely } from "./find.ts";
 
 /**
  * Opening a file in its default app, or showing it in the file manager. Only
  * files inside the space (or a `courses/...` path this space may see) can be
- * named; anything that can run a program is only ever shown, never opened.
+ * named, except in a space with full access, which may name any file on this
+ * computer; anything that can run a program is only ever shown, never opened.
  * The desktop shell does the launching (`openPath`/`revealPath`).
  */
 
@@ -37,6 +41,16 @@ export function coursesParts(p: string): string[] | undefined {
   }
 }
 
+/** A full-access space's path anywhere on this computer (absolute, `~/…`, or relative to the space), if it exists. */
+function anywhere(spaceRoot: string, p: string): string | null {
+  const home = p === "~" || p.startsWith("~/") || p.startsWith("~\\") ? path.join(homeDir(), p.slice(1)) : p;
+  try {
+    return realpath(path.resolve(spaceRoot, home));
+  } catch {
+    return null;
+  }
+}
+
 /** Where `p` (relative to the space) really is, after every wall. Folders are allowed. */
 export function target(spaceId: string, spaceRoot: string, p: string): string {
   const trimmed = p.trim();
@@ -53,6 +67,8 @@ export function target(spaceId: string, spaceRoot: string, p: string): string {
   try {
     return resolveIn(spaceRoot, trimmed, true);
   } catch (e) {
+    const outside = isFullAccess(spaceId) ? anywhere(spaceRoot, trimmed) : null;
+    if (outside) return outside;
     if (messageOf(e).endsWith("does not exist")) throw new Refusal(`“${trimmed}” isn’t in this space any more. It may have been moved or deleted.`);
     throw new Refusal(`“${trimmed}” can’t be opened: only files inside this space can be opened from here.`);
   }

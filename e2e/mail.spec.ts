@@ -81,13 +81,12 @@ test("an email the agent was asked to send counts down; Stop, Edit and Send work
   await expect(card.locator("p", { hasText: "Stopped. Nothing was sent." })).toBeVisible();
   expect(sentLines(mailFile)).toEqual([]);
 
-  // Edit in place: the subject saves when you leave it.
+  // Edit in place, then Send straight away: the save on leaving the subject doesn't swallow the click.
   await card.getByRole("textbox", { name: "Subject" }).fill("Out sick today (back tomorrow)");
-  await card.getByRole("textbox", { name: "Message" }).click();
+  await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
   await expect.poll(() => JSON.parse(fs.readFileSync(fs.readdirSync(path.join(core!.home, "Phaethon/default/spaces/school/.phaethon/outbox")).map((f) => path.join(core!.home, "Phaethon/default/spaces/school/.phaethon/outbox", f))[0]!, "utf8")).subject).toBe("Out sick today (back tomorrow)");
 
-  // Send: a short undo window, then it is sent with the edit.
-  await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
+  // A short undo window, then it is sent with the edit.
   await expect(card.locator('[data-slot="draft-status"]')).toHaveText(/Sending in 0:0\d/);
   await expect(card.locator('[data-slot="draft-status"]')).toHaveText(/^Sent/, { timeout: 15_000 });
   const sent = sentLines(mailFile);
@@ -95,6 +94,14 @@ test("an email the agent was asked to send counts down; Stop, Edit and Send work
   expect(sent[0]).toMatchObject({ to: ["dana@example.edu"], subject: "Out sick today (back tomorrow)", sender: "Alex Morgan <me@example.edu>" });
   const dana = JSON.parse(fs.readFileSync(path.join(core.home, "Phaethon/default/memory/people/dana-reyes.json"), "utf8"));
   expect(dana.interactions.at(-1)).toMatchObject({ channel: "email", direction: "out", summary: "Sent “Out sick today (back tomorrow)”" });
+
+  // Her name on the sent card opens her card beside the chat, with the email just sent in her history.
+  await card.getByRole("button", { name: "Show Dana Reyes" }).click();
+  const panel = page.getByRole("complementary", { name: "People" });
+  await expect(panel.getByRole("heading", { name: "Dana Reyes" })).toBeVisible();
+  await expect(panel.getByText("manager")).toBeVisible();
+  await expect(panel.getByText("dana@example.edu")).toBeVisible();
+  await expect(panel.locator('[data-slot="person-history"]')).toContainText("Sent “Out sick today (back tomorrow)”");
 });
 
 test("a draft never sends by itself; the agent's memory shows under the reply with Undo", async ({ page }) => {
@@ -248,10 +255,92 @@ test("an email can carry files from the space: each opens in the viewer before i
   await attached.getByRole("button", { name: "Remove draft-old.txt" }).click();
   await expect(attached.getByRole("button", { name: /^draft-old\.txt/ })).toHaveCount(0);
 
+  // One more from the computer, with the paperclip: saved in the space's attachments, then on the email.
+  const chooser = page.waitForEvent("filechooser");
+  await card.getByRole("button", { name: "Attach files" }).click();
+  await (await chooser).setFiles({ name: "budget.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("cells") });
+  await expect(attached.getByRole("button", { name: /^budget\.xlsx/ })).toBeVisible();
+
+  // Cc and Bcc open beside To; an address typed there becomes a recipient.
+  await card.getByRole("button", { name: "Bcc", exact: true }).click();
+  await card.getByRole("textbox", { name: "Add a Bcc recipient" }).fill("records@example.edu");
+  await card.getByRole("textbox", { name: "Add a Bcc recipient" }).press("Enter");
+  await expect(card.locator('[data-slot="recipient"]', { hasText: "records@example.edu" })).toBeVisible();
+
   await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
   await expect(card.locator('[data-slot="draft-status"]')).toHaveText(/^Sent/, { timeout: 15_000 });
   const sent = sentLines(mailFile);
   expect(sent).toHaveLength(1);
-  expect(sent[0].attachments).toHaveLength(1);
+  expect(sent[0].bcc).toEqual(["records@example.edu"]);
+  expect(sent[0].attachments).toHaveLength(2);
   expect(sent[0].attachments[0]).toMatch(/essay-notes\.md$/);
+  expect(sent[0].attachments[1]).toMatch(/attachments[\\/]\d{4}-\d{2}-\d{2}[\\/]budget\.xlsx$/);
+});
+
+test("moving mail and saving an attachment only happen after Approve on their cards; Decline changes nothing", async ({ page }) => {
+  let mailFile = "";
+  const ref = (id: number) => Buffer.from(JSON.stringify(["fake", "school", "INBOX", String(id)])).toString("base64url");
+  const mailbox = (id: number) => JSON.parse(fs.readFileSync(mailFile, "utf8")).messages.find((m: { id: number }) => m.id === id).mailbox as string;
+  core = await startCore({
+    setup: (home) => {
+      mailFile = setupMail(home);
+      const s = JSON.parse(fs.readFileSync(mailFile, "utf8"));
+      s.messages[0].attachments = [{ name: "itinerary.pdf", content: "%PDF-itinerary", mime: "application/pdf" }];
+      s.messages.push({ account: "school", mailbox: "INBOX", id: 2, from: "Campus News <newsletter@example.edu>", to: ["me@example.edu"], subject: "This week on campus", date: "2026-10-02T15:00:00Z", body: "News." });
+      fs.writeFileSync(mailFile, JSON.stringify(s));
+    },
+    env: { PHAETHON_FAKE_MAIL: "__HOME__/fake-mail.json" },
+    script: {
+      claude: true,
+      steps: [
+        {
+          tools: [
+            { name: "mail_move", id: "m1", input: { refs: [ref(2)], mailbox: "archive" } },
+            { name: "mail_move", id: "m2", input: { refs: [ref(1)], mailbox: "archive" } },
+            { name: "mail_save_attachment", id: "s1", input: { ref: ref(1), name: "itinerary.pdf" } },
+            { name: "mail_move", id: "m3", input: { refs: [ref(1)], mailbox: "trash" } },
+          ],
+        },
+        { text: "I've asked to archive two emails and save the itinerary." },
+      ],
+    },
+  });
+  await core.open(page);
+  await composer(page).fill("Archive the newsletter and Dana's email, and save her itinerary");
+  await page.keyboard.press("Enter");
+
+  const cards = page.locator('[data-slot="mail-action"]');
+  // Three requests; the move to the trash was refused, so it has no card.
+  await expect(cards).toHaveCount(3);
+  await expect(page.getByText("I've asked to archive two emails and save the itinerary.")).toBeVisible();
+  const news = cards.filter({ hasText: "This week on campus" });
+  const dana = cards.filter({ hasText: "Move 1 email to Archive" }).filter({ hasText: "Vacation approved" });
+  const save = cards.filter({ hasText: "itinerary.pdf" });
+  await expect(news.getByText("Move 1 email to Archive")).toBeVisible();
+  await expect(news.locator('[data-slot="mail-action-status"]')).toHaveText("Nothing moves unless you approve.");
+  await expect(save.locator('[data-slot="mail-action-status"]')).toHaveText("Nothing is saved unless you approve.");
+  const attachments = path.join(core.home, "Phaethon/default/spaces/school/mail-attachments");
+  expect(mailbox(1)).toBe("INBOX");
+  expect(mailbox(2)).toBe("INBOX");
+  expect(fs.existsSync(attachments)).toBe(false);
+
+  await news.getByRole("button", { name: "Approve" }).click();
+  await expect(news.locator('[data-slot="mail-action-status"]')).toHaveText("Moved to Archive.");
+  await expect(news.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  expect(mailbox(2)).toBe("Archive");
+  expect(mailbox(1)).toBe("INBOX");
+
+  await save.getByRole("button", { name: "Approve" }).click();
+  await expect(save.locator('[data-slot="mail-action-status"]')).toHaveText("Saved as mail-attachments/itinerary.pdf.");
+  expect(fs.readFileSync(path.join(attachments, "itinerary.pdf"), "utf8")).toBe("%PDF-itinerary");
+
+  await dana.getByRole("button", { name: "Decline" }).click();
+  await expect(dana.locator('[data-slot="mail-action-status"]')).toHaveText("Declined. Nothing was changed.");
+  expect(mailbox(1)).toBe("INBOX");
+
+  // A reload shows the same cards in the state they reached.
+  await page.reload();
+  await expect(page.locator('[data-slot="mail-action"][data-status="done"]')).toHaveCount(2);
+  await expect(page.locator('[data-slot="mail-action"][data-status="declined"]')).toHaveCount(1);
+  await expect(page.locator('[data-slot="mail-action"]').getByRole("button", { name: "Approve" })).toHaveCount(0);
 });

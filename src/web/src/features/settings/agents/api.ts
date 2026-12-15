@@ -67,11 +67,12 @@ export const removeInstance = (id: string) => invoke<void>("agent_instance_remov
 export const signInInstance = (id: string, opts: { sso?: boolean } = {}) => invoke<SignInOutcome>("agent_instance_sign_in", { id, ...opts });
 export const cancelInstanceSignIn = (id: string) => invoke<boolean>("agent_instance_sign_in_cancel", { id });
 export type InstallOutcome = { status: "installed" | "failed" | "cancelled" | "busy" | "unsupported"; message: string };
-/** Runs the maker's own installer (claude.ai/install.sh, chatgpt.com/codex/install.sh); resolves when it finishes or is stopped. */
+/** Runs the maker's own installer (claude.ai/install.sh, chatgpt.com/codex/install.sh, antigravity.google/cli/install.sh); resolves when it finishes or is stopped. */
 export const installCli = (cli: CliId) => invoke<InstallOutcome>("agent_cli_install", { cli });
 export const cancelCliInstall = (cli: CliId) => invoke<boolean>("agent_cli_install_cancel", { cli });
 export const signOutInstance = (id: string) => invoke<void>("agent_instance_sign_out", { id });
-export const instanceUsage = (id: string) => invoke<Usage>("agent_instance_usage", { id });
+/** The core reuses a reading for five minutes; `fresh` asks the CLI again (Refresh usage). */
+export const instanceUsage = (id: string, fresh = false) => invoke<Usage>("agent_instance_usage", fresh ? { id, maxAgeSecs: 0 } : { id });
 export const instanceModels = (id: string) => invoke<CliModels>("agent_instance_models", { id });
 
 export const getSpaceModel = (space: string) => invoke<string | null>("space_model_get", { space });
@@ -93,7 +94,7 @@ export const bindWorkspace = (id: string, token: string) => invoke<WorkspaceView
 export const clearWorkspace = (id: string) => invoke<WorkspaceView>("space_workspace_clear", { id });
 
 /** Each CLI's name, maker, install command, the site Phaethon's own install comes from (when it has one), and docs. */
-export const CLI_INFO: Readonly<Record<CliId, { name: string; company: string; install: string; installer?: string; docs: string }>> = {
+export const CLI_INFO: Readonly<Record<CliId, { name: string; company: string; install: string; installer?: string; docs: string; setupName?: string; setupBody?: string }>> = {
   claude: {
     name: "Claude Code",
     company: "Anthropic",
@@ -108,11 +109,16 @@ export const CLI_INFO: Readonly<Record<CliId, { name: string; company: string; i
     install: "npm install -g @openai/codex",
     docs: "https://developers.openai.com/codex/cli",
   },
+  // Google's Antigravity CLI (`agy`): Gemini CLI no longer answers for personal Google accounts.
   gemini: {
-    name: "Gemini CLI",
+    name: "Antigravity",
     company: "Google",
-    install: "npm install -g @google/gemini-cli",
-    docs: "https://github.com/google-gemini/gemini-cli",
+    installer: "antigravity.google",
+    install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    docs: "https://antigravity.google",
+    // The Antigravity app doesn't include the CLI that Phaethon (and T3 Code) drive.
+    setupName: "Antigravity CLI",
+    setupBody: "Phaethon uses the Antigravity CLI, which the Antigravity app doesn’t include. Phaethon installs it from antigravity.google, then opens Google sign-in in your browser.",
   },
 };
 export const CLI_IDS: readonly CliId[] = ["claude", "codex", "gemini"];
