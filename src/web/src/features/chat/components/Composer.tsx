@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SpaceView } from "@/app/api";
 import { useViewActive } from "@/app/Header";
-import { useNav, useOpenThread } from "@/app/store";
+import { chatKey, useNav, useOpenThread } from "@/app/store";
 import { ConnectionLost, FieldError } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -38,6 +38,8 @@ const editsText = (el: Element | null): boolean => el instanceof HTMLInputElemen
 
 /** Files picked but not sent yet, per conversation (`draftKey`), kept while another conversation is shown. */
 const stashes = new Map<string, { files: File[]; kept: Attachment[] }>();
+/** What was in the composer before a queued message was opened in it, per conversation; it comes back when the edit ends. */
+const queueStash = new Map<string, { text: string; files: File[] }>();
 const pending = (file: File): Pending => ({ id: `${file.name}-${file.size}-${Math.random()}`, file, previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined });
 
 const TUTOR: { id: TutorMode; label: string; hint?: string }[] = [
@@ -194,6 +196,10 @@ export function Composer({
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const [files, setFiles] = useState<Pending[]>(() => stashes.get(draftKey)?.files.map(pending) ?? []);
   const [kept, setKept] = useState<Attachment[]>(() => stashes.get(draftKey)?.kept ?? []);
+  // While a reply is being written, a new message is queued (lib/queue.ts); a queued one can be opened here to edit.
+  const convKey = chatKey(space.id, openThread);
+  const queue = useChats((s) => s.queues[convKey]);
+  const queueEditing = queue?.editing ?? null;
   // Coming back to a conversation with an edit under way keeps what was typed rather than starting the edit over.
   const restored = useRef(drafts.has(draftKey) || stashes.has(draftKey));
   const [problem, setProblem] = useState<string | null>(null);
@@ -277,6 +283,28 @@ export function Composer({
     area.current?.focus();
   }, [edit]);
 
+  // Opening a queued message puts it here and keeps what was being written; closing the edit brings that back.
+  useEffect(() => {
+    const item = queueEditing ? queue?.items.find((x) => x.id === queueEditing) : undefined;
+    if (item && !queueStash.has(draftKey)) {
+      queueStash.set(draftKey, { text, files: files.map((f) => f.file) });
+      setText(item.text);
+      setFiles(item.files.map(pending));
+      setKept([]);
+      setProblem(null);
+      requestAnimationFrame(() => {
+        area.current?.focus();
+        area.current?.setSelectionRange(item.text.length, item.text.length);
+      });
+    } else if (!item && queueStash.has(draftKey)) {
+      const before = queueStash.get(draftKey)!;
+      queueStash.delete(draftKey);
+      setText(before.text);
+      setFiles(before.files.map(pending));
+    }
+  }, [queueEditing, draftKey]);
+  const cancelQueueEdit = () => chats().editQueued(space.id, null, openThread);
+
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
@@ -349,7 +377,8 @@ export function Composer({
     if (group?.ready) void loadModels(group.id);
   }, [group, loadModels]);
   const busy = chat.running;
-  const canSend = !busy && status === "open" && (text.trim().length > 0 || files.length > 0 || kept.length > 0);
+  const hasContent = text.trim().length > 0 || files.length > 0 || kept.length > 0;
+  const canSend = status === "open" && hasContent && !(busy && edit);
 
   // The plan of the coding agent that answers here: a quiet line from 80% of a window, and one question before sending from 95%.
   const windows = usePlanUsage(pick?.backend, busy);
@@ -373,6 +402,20 @@ export function Composer({
 
   const send = async () => {
     if (!canSend) return;
+    if (queueEditing) {
+      chats().updateQueued(space.id, queueEditing, { text, files: files.map((f) => f.file) }, openThread);
+      return;
+    }
+    if (busy) {
+      chats().enqueue(space.id, text, files.map((f) => f.file), openThread);
+      drafts.set(draftKey, "");
+      stashes.delete(draftKey);
+      setText("");
+      setFiles([]);
+      setKept([]);
+      setProblem(null);
+      return;
+    }
     if (warning?.level === "critical" && warnKey && !sentAnyway.has(warnKey) && !asking) {
       setAsking(true);
       return;
@@ -419,6 +462,15 @@ export function Composer({
               setKept([]);
             }}
           >
+            Cancel
+          </button>
+        </div>
+      ) : null}
+      {queueEditing ? (
+        <div className="flex items-center gap-2 px-1 text-muted-foreground text-xs" data-slot="queue-edit-bar">
+          <Icon icon={icons.edit} className="size-3.5" />
+          <span className="flex-1">Editing a queued message · it still sends in its turn</span>
+          <button type="button" className="font-medium text-foreground hover:underline" onClick={cancelQueueEdit}>
             Cancel
           </button>
         </div>
@@ -477,7 +529,7 @@ export function Composer({
           rows={hero ? 3 : 2}
           aria-label="Message"
           data-slot="composer-input"
-          placeholder={edit ? "Edit your message" : "Ask anything…"}
+          placeholder={edit ? "Edit your message" : queueEditing ? "Edit the queued message" : busy ? "Queue a message for when this reply finishes" : "Ask anything…"}
           onChange={(e) => {
             setText(e.target.value);
             syncCaret(e.target);
@@ -517,13 +569,22 @@ export function Composer({
               e.preventDefault();
               void send();
             }
+            // Up in an empty box opens the last queued message, as in T3 Code and most chat apps.
+            if (e.key === "ArrowUp" && !text && !files.length && !edit && !queueEditing && queue?.items.length) {
+              e.preventDefault();
+              chats().editQueued(space.id, queue.items.at(-1)!.id, openThread);
+            }
             if (e.key === "Escape" && edit) onEditDone();
+            if (e.key === "Escape" && queueEditing) {
+              e.preventDefault();
+              cancelQueueEdit();
+            }
           }}
           className="block max-h-56 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base outline-none placeholder:text-placeholder [overflow-wrap:anywhere]"
         />
         <div className="flex items-center gap-1 px-2.5 pb-2.5">
           <Tooltip>
-            <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} disabled={busy} />}>
+            <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
               <Icon icon={icons.attach} />
             </TooltipTrigger>
             <TooltipPopup>Attach files · images, PDFs, Word, text</TooltipPopup>
@@ -541,6 +602,25 @@ export function Composer({
               <span className="h-7 w-28 animate-skeleton rounded-lg bg-muted" />
             )}
             <span className="w-0.5" />
+            {queueEditing || (busy && hasContent && !edit) ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={queueEditing ? "Update queued message" : "Queue message"}
+                      disabled={!canSend}
+                      onClick={() => void send()}
+                      className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 font-medium text-sm transition-colors hover:bg-accent disabled:opacity-50"
+                    />
+                  }
+                >
+                  {queueEditing ? <Icon icon={icons.check} className="size-3.5" /> : <Icon icon={icons.time} className="size-3.5" />}
+                  {queueEditing ? "Save" : "Queue"}
+                </TooltipTrigger>
+                <TooltipPopup>{queueEditing ? "Save the queued message · Enter" : "Sends when this reply finishes · Enter"}</TooltipPopup>
+              </Tooltip>
+            ) : null}
             <AnimatePresence mode="popLayout" initial={false}>
               {busy ? (
                 <motion.span key="stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ type: "spring", duration: 0.25, bounce: 0.3 }} className="inline-flex">
@@ -551,7 +631,7 @@ export function Composer({
                     <TooltipPopup>Stop</TooltipPopup>
                   </Tooltip>
                 </motion.span>
-              ) : (
+              ) : queueEditing ? null : (
                 <motion.button
                   key="send"
                   type="button"

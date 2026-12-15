@@ -1,9 +1,12 @@
 import { create } from "zustand";
 import type { AccessAnswer, AgentEvent, LessonAnswer } from "#shared/agent.ts";
 import { chatKey, DRAFT, openOf, useNav, useOpenThread } from "@/app/store";
-import { Channel, errorText, onCoreStatus } from "@/lib/core";
+import { Channel, errorText, invoke, onCoreStatus } from "@/lib/core";
+import { toast } from "@/components/toast";
 import { invalidate } from "@/lib/query";
 import * as chat from "./api";
+import { mediaTypeOf, toBase64 } from "./lib/attachments";
+import * as Q from "./lib/queue";
 import { applyEvent, continueReply, fromUi, mergeSaved, needsYou, newKey, startReply, type Attachment, type AssistantMessage, type Message } from "./lib/timeline";
 
 /**
@@ -22,6 +25,8 @@ import { applyEvent, continueReply, fromUi, mergeSaved, needsYou, newKey, startR
  * act on the conversation the space shows (what the composer and the cards on
  * screen mean).
  */
+
+export type { Queue, Queued } from "./lib/queue";
 
 export type ConvChat = {
   status: "idle" | "loading" | "ready" | "error";
@@ -68,6 +73,20 @@ type Chats = {
   setPick(space: string, pick: chat.ModelPick, thread?: string): Promise<void>;
   dismissError(space: string, key: string, thread?: string): void;
   setEdit(space: string, thread: string, edit: EditDraft | null): void;
+
+  /** Messages written while a conversation was replying, by `chatKey`; see lib/queue.ts. */
+  queues: Record<string, Q.Queue>;
+  enqueue(space: string, text: string, files: File[], thread?: string): void;
+  updateQueued(space: string, id: string, patch: { text: string; files: File[] }, thread?: string): void;
+  /** Takes one back out of the queue; `restoreQueued` puts it back (Undo). */
+  removeQueued(space: string, id: string, thread?: string): { item?: Q.Queued; index: number };
+  restoreQueued(space: string, item: Q.Queued, index: number, thread?: string): void;
+  moveQueued(space: string, id: string, by: -1 | 1, thread?: string): void;
+  /** Which queued message the composer is editing (null: none). */
+  editQueued(space: string, id: string | null, thread?: string): void;
+  /** Sends it next: now if the conversation is free, else the reply stops and it goes. */
+  sendQueuedNow(space: string, id: string, thread?: string): Promise<void>;
+  resumeQueue(space: string, thread?: string): void;
 };
 
 /** The core's automatic title for a first message, so the new row reads right before the list catches up. */
@@ -83,6 +102,62 @@ export const useChats = create<Chats>((set, get) => {
       const cur = s.convs[key] ?? EMPTY;
       return { convs: { ...s.convs, [key]: { ...cur, ...f(cur) } } };
     });
+  const queueOf = (key: string) => get().queues[key] ?? Q.EMPTY_QUEUE;
+  const setQueue = (key: string, f: (q: Q.Queue) => Q.Queue) =>
+    set((s) => {
+      const next = f(s.queues[key] ?? Q.EMPTY_QUEUE);
+      const { [key]: _, ...rest } = s.queues;
+      return { queues: next.items.length || next.editing ? { ...rest, [key]: next } : rest };
+    });
+  /** Conversations whose reply the person stopped (the queue then waits for them) or stopped to send a queued message now. */
+  const stopping = new Set<string>();
+  const sendingNow = new Set<string>();
+
+  /** Sends the next queued message if the conversation is free and its queue isn't held. */
+  const drain = (space: string, thread: string) => {
+    const key = chatKey(space, thread);
+    if (get().convs[key]?.running) return;
+    const item = Q.next(queueOf(key));
+    if (!item) return;
+    // Counted from before it leaves the queue until its turn is over, so a closed window waits for it (reportQueued).
+    draining++;
+    setQueue(key, (q) => Q.remove(q, item.id).queue);
+    void (async () => {
+      try {
+        let uploads: chat.Upload[];
+        try {
+          uploads = await Promise.all(item.files.map(async (f) => ({ name: f.name, mediaType: mediaTypeOf(f), data: await toBase64(f) })));
+        } catch (e) {
+          // Back where it was, held, with the reason.
+          setQueue(key, (q) => ({ ...Q.restore(q, item, 0), held: "failed" }));
+          toast.error("A queued message couldn’t be sent", `An attachment couldn’t be read: ${errorText(e)}`);
+          return;
+        }
+        // Something was sent meanwhile: it goes back to the front and waits for that reply.
+        if (get().convs[key]?.running) {
+          setQueue(key, (q) => Q.restore(q, item, 0));
+          return;
+        }
+        const shown: Attachment[] = item.files.map((f) => ({ name: f.name, mediaType: mediaTypeOf(f), previewUrl: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined, size: f.size }));
+        await get().send(space, { prompt: item.text, uploads, shown }, thread);
+      } finally {
+        draining--;
+        reportQueued();
+      }
+    })();
+  };
+
+  /** A turn ended: the queue goes on, or waits when the reply was stopped, failed or asked something. */
+  const afterTurn = (space: string, thread: string) => {
+    const key = chatKey(space, thread);
+    const stopped = stopping.delete(key);
+    const now = sendingNow.delete(key);
+    if (!queueOf(key).items.length) return;
+    const last = get().convs[key]?.messages.at(-1);
+    const held: Q.Held = now ? null : stopped ? "stopped" : last?.role === "assistant" && (last.error || last.status === "failed") ? "failed" : needsYou(last) ? "asked" : null;
+    setQueue(key, (q) => ({ ...q, held: held ?? (now ? null : q.held) }));
+    drain(space, thread);
+  };
 
   /** Applies an event to the reply being written (the conversation's last message). */
   const onEvent = (key: string) => (e: AgentEvent) => {
@@ -147,6 +222,7 @@ export const useChats = create<Chats>((set, get) => {
       ch.close();
       patch(key, () => ({ running: false, startedAt: undefined }));
       await settle(space, thread);
+      afterTurn(space, thread);
     }
   };
 
@@ -223,7 +299,11 @@ export const useChats = create<Chats>((set, get) => {
         }
         const moved = get().convs[key]!;
         const next = chatKey(space, id);
-        set((s) => ({ convs: { ...s.convs, [next]: moved, [key]: { ...EMPTY, status: "ready", loaded: true, pick: moved.pick } } }));
+        // Anything queued while the new chat was being made goes with it.
+        set((s) => {
+          const { [key]: queued, ...queues } = s.queues;
+          return { convs: { ...s.convs, [next]: moved, [key]: { ...EMPTY, status: "ready", loaded: true, pick: moved.pick } }, queues: queued ? { ...queues, [next]: queued } : queues };
+        });
         useNav.getState().adoptDraft(space, id, titleFrom(input.prompt, input.shown));
         thread = id;
         key = next;
@@ -259,6 +339,8 @@ export const useChats = create<Chats>((set, get) => {
 
     async stop(space, thread = openOf(space)) {
       if (thread === DRAFT) return;
+      const key = chatKey(space, thread);
+      if (get().convs[key]?.running) stopping.add(key);
       try {
         await chat.agentCancel(space, thread);
       } catch {
@@ -316,7 +398,79 @@ export const useChats = create<Chats>((set, get) => {
         return { edits: edit ? { ...rest, [key]: edit } : rest };
       });
     },
+
+    queues: {},
+
+    enqueue(space, text, files, thread = openOf(space)) {
+      setQueue(chatKey(space, thread), (q) => Q.enqueue(q, { id: Q.queuedId(), text, files, at: Date.now() }));
+    },
+
+    updateQueued(space, id, change, thread = openOf(space)) {
+      setQueue(chatKey(space, thread), (q) => ({ ...Q.update(q, id, change), editing: q.editing === id ? null : q.editing }));
+      drain(space, thread);
+    },
+
+    removeQueued(space, id, thread = openOf(space)) {
+      let out: { item?: Q.Queued; index: number } = { index: -1 };
+      setQueue(chatKey(space, thread), (q) => {
+        const r = Q.remove(q, id);
+        out = { item: r.item, index: r.index };
+        return r.queue;
+      });
+      return out;
+    },
+
+    restoreQueued(space, item, index, thread = openOf(space)) {
+      setQueue(chatKey(space, thread), (q) => Q.restore(q, item, index));
+      drain(space, thread);
+    },
+
+    moveQueued(space, id, by, thread = openOf(space)) {
+      setQueue(chatKey(space, thread), (q) => Q.move(q, id, by));
+    },
+
+    editQueued(space, id, thread = openOf(space)) {
+      setQueue(chatKey(space, thread), (q) => ({ ...q, editing: id && q.items.some((x) => x.id === id) ? id : null }));
+      if (!id) drain(space, thread);
+    },
+
+    async sendQueuedNow(space, id, thread = openOf(space)) {
+      const key = chatKey(space, thread);
+      setQueue(key, (q) => ({ ...Q.toFront(q, id), held: null, editing: q.editing === id ? null : q.editing }));
+      if (get().convs[key]?.running) {
+        sendingNow.add(key);
+        await get().stop(space, thread);
+      } else drain(space, thread);
+    },
+
+    resumeQueue(space, thread = openOf(space)) {
+      setQueue(chatKey(space, thread), (q) => ({ ...q, held: null }));
+      drain(space, thread);
+    },
   };
+});
+
+/**
+ * Tells the core how many queued messages will go out by themselves (not
+ * held, not open in the message box, plus one being sent), so a window
+ * closed meanwhile stays, hidden, until they have (desktop/main.ts).
+ */
+let draining = 0;
+let reported = -1;
+function reportQueued(): void {
+  const n = Object.values(useChats.getState().queues).reduce((a, q) => a + (q.held ? 0 : q.items.filter((x) => x.id !== q.editing).length), 0) + draining;
+  if (n === reported) return;
+  reported = n;
+  invoke("chat_queue_report", { count: n }).catch(() => {
+    reported = -1;
+  });
+}
+useChats.subscribe(reportQueued);
+// A new connection to the core starts from nothing.
+onCoreStatus((st) => {
+  if (st !== "open") return;
+  reported = -1;
+  reportQueued();
 });
 
 /** One conversation's state. */

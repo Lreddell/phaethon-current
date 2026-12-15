@@ -39,6 +39,7 @@ function untilTomorrow(now = new Date()): number {
 export function menuTemplate(state: TrayState, h: TrayHandlers, now = Date.now()): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [{ label: `Open ${IDENTITY.productName}`, click: () => h.open() }, { type: "separator" }];
   if (state.running) items.push({ label: state.running === 1 ? "Writing a reply…" : `Writing ${state.running} replies…`, enabled: false });
+  if (state.queued) items.push({ label: state.queued === 1 ? "1 message queued" : `${state.queued} messages queued`, enabled: false });
   for (const s of state.sending) {
     items.push({ label: `Sending “${s.subject || "(no subject)"}” to ${s.to} ${when(s.sendAt, now)}`, enabled: false });
     items.push({ label: "Stop sending", click: () => h.action({ kind: "stopSend", space: s.space, id: s.id }) });
@@ -59,7 +60,7 @@ export function menuTemplate(state: TrayState, h: TrayHandlers, now = Date.now()
       ],
     });
   }
-  if (state.running || state.sending.length || a.on || a.pausedUntil) items.push({ type: "separator" });
+  if (state.running || state.queued || state.sending.length || a.on || a.pausedUntil) items.push({ type: "separator" });
   if (state.recent.length) {
     items.push({ label: "Recent", enabled: false });
     for (const n of state.recent.slice(0, 5)) items.push({ label: n.title.length > 60 ? `${n.title.slice(0, 59)}…` : n.title, toolTip: n.body, click: () => h.open(n.target) });
@@ -77,7 +78,7 @@ export function createTray(h: TrayHandlers): { update: (state: TrayState) => voi
   icon.setTemplateImage(true);
   const tray = new Tray(icon);
   tray.setToolTip(IDENTITY.productName);
-  let state: TrayState = { keepRunning: true, openAtLogin: false, running: 0, sending: [], automations: { on: 0 }, recent: [], unseen: 0 };
+  let state: TrayState = { keepRunning: true, openAtLogin: false, running: 0, queued: 0, sending: [], automations: { on: 0 }, recent: [], unseen: 0 };
   let refreshTimer: NodeJS.Timeout | undefined;
   const scheduleRefresh = () => {
     if (refreshTimer) {

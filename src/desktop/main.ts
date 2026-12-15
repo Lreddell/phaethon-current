@@ -688,11 +688,11 @@ function applyTrayState(state: TrayState): void {
   const before = trayState;
   trayState = state;
   tray?.update(state);
-  if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] state: ${JSON.stringify({ running: state.running, sending: state.sending.length, automations: state.automations.on, recent: state.recent.length, unseen: state.unseen, keepRunning: state.keepRunning })}`);
+  if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] state: ${JSON.stringify({ running: state.running, queued: state.queued, sending: state.sending.length, automations: state.automations.on, recent: state.recent.length, unseen: state.unseen, keepRunning: state.keepRunning })}`);
   // Start at login, in the menu bar only (packaged builds: a dev build would register Electron itself).
   if (app.isPackaged && before?.openAtLogin !== state.openAtLogin) app.setLoginItemSettings({ openAtLogin: state.openAtLogin, args: ["--hidden"] });
   // A window closed while a reply was being written was only hidden; once nothing runs, it goes (and its memory with it).
-  if (state.running === 0 && mainWindow && !mainWindow.isVisible() && hiddenForReply) {
+  if (state.running === 0 && !state.queued && mainWindow && !mainWindow.isVisible() && hiddenForReply) {
     hiddenForReply = false;
     mainWindow.destroy();
   }
@@ -716,12 +716,13 @@ function openApp(target?: AppTarget): void {
  * Closing the window keeps Phaethon in the menu bar (unless the person turned
  * that off): the window is destroyed, so its memory goes with it, and only the
  * small main process and the core stay. A window closed while a reply is being
- * written is hidden until the reply ends, so the reply isn't cut off.
+ * written, or with messages queued behind it, is hidden until they end, so
+ * nothing is cut off.
  */
 function watchMainWindow(window: BrowserWindow): void {
   window.on("close", (event) => {
     if (quitting || !keepRunning()) return;
-    if ((trayState?.running ?? 0) > 0) {
+    if ((trayState?.running ?? 0) > 0 || (trayState?.queued ?? 0) > 0) {
       event.preventDefault();
       hiddenForReply = true;
       window.hide();

@@ -92,6 +92,8 @@ export type TrayState = {
   openAtLogin: boolean;
   /** Replies being written right now (a window closed mid-reply stays alive, hidden, until they finish). */
   running: number;
+  /** Messages queued in a window that will go out by themselves when the reply before them ends (kept alive like `running`). */
+  queued: number;
   /** Emails counting down to send. */
   sending: { space: string; id: string; to: string; subject: string; sendAt: number }[];
   /** Automations: how many are on, the next one, and whether they're paused. */

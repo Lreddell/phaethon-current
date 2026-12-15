@@ -18,6 +18,7 @@ import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { groupIdOf, useCatalog } from "./catalog";
 import { Composer, type EditTarget } from "./components/Composer";
+import { QueuedMessages } from "./components/QueuedMessages";
 import { HistoryRail, type RailItem } from "./components/HistoryRail";
 import { AssistantMessage, UserMessage } from "./components/Messages";
 import { warmMermaid } from "./components/MermaidBlock";
@@ -81,6 +82,7 @@ export function ChatView({ space }: { space: SpaceView }) {
   const chat = useConv(space.id, thread);
   const load = useChats((s) => s.load);
   const edit = useChats((s) => s.edits[key] ?? null);
+  const queueEditing = useChats((s) => !!s.queues[key]?.editing);
   const setEdit = (e: EditTarget | null) => useChats.getState().setEdit(space.id, thread, e);
   const spaces = useNav((s) => s.spaces.data) ?? NO_SPACES;
   const loadCatalog = useCatalog((s) => s.load);
@@ -217,7 +219,7 @@ export function ChatView({ space }: { space: SpaceView }) {
           <div ref={scroll.content} className="mx-auto flex w-full max-w-(--chat-max-width) flex-col gap-4 px-4 pt-6 pb-8 [overflow-anchor:none]">
             {(complete ? chat.messages : chat.messages.slice(from, to)).map((m, j) =>
               m.role === "user" ? (
-                <UserMessage key={m.key} m={m} space={space.id} canEdit={!chat.running && m.index !== undefined && m.index === lastUserIndex} onEdit={editMessage} />
+                <UserMessage key={m.key} m={m} space={space.id} canEdit={!chat.running && !queueEditing && m.index !== undefined && m.index === lastUserIndex} onEdit={editMessage} />
               ) : (complete ? j : from + j) === count - 1 ? (
                 <AssistantMessage key={m.key} m={m} space={space.id} last running={chat.running} startedAt={chat.startedAt} spaceName={spaceName} onRetry={retry} />
               ) : (
@@ -225,6 +227,7 @@ export function ChatView({ space }: { space: SpaceView }) {
                 <AssistantMessage key={m.key} m={m} space={space.id} last={false} running={false} spaceName={spaceName} onRetry={retry} />
               ),
             )}
+            <QueuedMessages space={space.id} thread={thread} running={chat.running} editBlocked={!!edit} />
           </div>
           <div aria-hidden data-slot="chat-end" className="h-px [overflow-anchor:auto]" />
           </div>
