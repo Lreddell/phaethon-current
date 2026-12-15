@@ -876,7 +876,6 @@ if (hasSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     if (scheduledLaunch && !launcher.optedIn()) { app.quit(); return; }
-    if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId(IDENTITY.appIdentifier);
     lockPermissions(session.defaultSession, APP_PERMISSIONS, true);
     core = await startCore({
       entry: path.join(distDir, "server", "main.mjs"),
