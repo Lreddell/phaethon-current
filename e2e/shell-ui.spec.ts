@@ -196,6 +196,22 @@ test("math copies as its TeX source, once, from a selection and from the reply's
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone.");
 });
 
+test("a teaching mode that is on names itself in the message box, however narrow", async ({ page }) => {
+  core = await startCore({
+    setup: (home) => {
+      fs.mkdirSync(path.join(spaceDir(home), ".phaethon"), { recursive: true });
+      fs.writeFileSync(path.join(spaceDir(home), ".phaethon", "space.json"), JSON.stringify({ name: "School", educationEnabled: true, tutorMode: "socratic" }));
+    },
+  });
+  await page.setViewportSize({ width: 420, height: 720 });
+  await core.open(page);
+  const picker = page.getByRole("button", { name: "Teaching mode: Socratic" });
+  await expect(picker).toBeVisible();
+  // Not just a coloured icon, which reads as Normal.
+  await expect(picker.getByText("Socratic", { exact: true })).toBeVisible();
+  await page.screenshot({ path: path.resolve(import.meta.dirname, "..", "ui-shots", "shell", "teaching-mode-narrow.png") });
+});
+
 test("tool steps read in plain words; technical details are opt-in", async ({ page }) => {
   core = await startCore({
     setup: withNotes,

@@ -122,7 +122,7 @@ function TutorPicker({ mode, setMode, disabled }: { mode: TutorMode; setMode: (m
           }
         >
           <Icon icon={icons.teacher} />
-          {on ? <span className="@max-md/composer:hidden">{current.label}</span> : null}
+          {on ? <span>{current.label}</span> : null}
         </TooltipTrigger>
         <TooltipPopup>{on ? current.label : "Teaching mode"}</TooltipPopup>
       </Tooltip>
