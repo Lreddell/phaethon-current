@@ -46,6 +46,7 @@ export type UiRecord =
   | { kind: "profile"; scope: "vault" | "space"; text: string }
   /** An email draft; the card reads its live state from the outbox. */
   | { kind: "mailDraft"; id: string; intent: "draft" | "send" }
+  | { kind: "textDraft"; id: string; intent: "draft" | "send" }
   /** A change to mail the agent asked for (move, save an attachment); the card reads its live state and nothing happens until the person approves. */
   | { kind: "mailAction"; id: string }
   /** A schedule the agent suggested; off until the person turns it on. */

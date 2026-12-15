@@ -314,6 +314,8 @@ Where art goes: **empty states and onboarding only.** The dot field (`DotMatrix`
 | announcement / path / map / flag | Megaphone01 / Route01 / Maps / Flag01 | Phosphor Megaphone, Path, MapTrifold, Flag |
 | stats | Analytics01 | Phosphor ChartBar |
 | message | Message01 | Phosphor ChatText, ChatCenteredText, ChatTeardropText, ChatsCircle |
+| group | UserGroup | (new: a group conversation in Messages) |
+| verified | CheckmarkBadge01 | (new: someone Phaethon knows, from People or Contacts) |
 | sent / like / dislike | Sent / ThumbsUp / ThumbsDown | — |
 
 File kinds (`features/viewer/FileIcon.tsx`) use the `file*` concepts. Work steps in chat use `read`, `list`, `search`, `write`, `terminal`, `step`.

@@ -23,7 +23,7 @@ describe("chat actions", () => {
     expect(CHAT_ACTION_IDS).toEqual([
       "add-files", "add-folder", "attach-files", "show-folder", "import-courses", "new-space",
       "settings-assistant", "settings-appearance", "settings-accessibility", "settings-spaces", "settings-courses",
-      "settings-memory", "settings-people", "settings-mail", "settings-automations", "settings-about",
+      "settings-memory", "settings-people", "settings-mail", "settings-messages", "settings-automations", "settings-about",
     ]);
     expect(SETTINGS_SECTION["settings-accessibility"]).toBe("appearance");
     expect(fileManagerName("MacIntel")).toBe("Finder");

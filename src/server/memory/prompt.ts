@@ -1,5 +1,7 @@
 import { accountsFor } from "../mail/access.ts";
 import { mailGuidance } from "../mail/tools.ts";
+import { conversationsFor } from "../messages/access.ts";
+import { messagesGuidance } from "../messages/tools.ts";
 import { describePerson, peopleFor, personRefs } from "../people/people.ts";
 import { describeItem, formatWhen, itemsFor, memorySettings } from "./items.ts";
 import { peopleNamed, selectRelevant } from "./relevance.ts";
@@ -63,6 +65,13 @@ export function memoryPromptSection(space: string, ctx: TurnContext | undefined,
   }
   if (accounts.length) {
     parts.push(mailGuidance(accounts));
+  }
+
+  try {
+    const conversations = conversationsFor(space);
+    if (conversations.length) parts.push(messagesGuidance(conversations));
+  } catch {
+    // Messages can't be read right now (no Full Disk Access): the tools say so if used
   }
 
   if (ctx?.text) {

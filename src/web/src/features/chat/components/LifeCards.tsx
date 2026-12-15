@@ -12,19 +12,20 @@ import { cn } from "@/lib/utils";
 import { setScheduleEnabled, updateMemory } from "@/features/life/api";
 import { EmailCard } from "./EmailCard";
 import { MailActionCard } from "./MailActionCard";
+import { TextCard } from "./TextCard";
 
 /**
  * What the agent did for the person's life outside the files, in chat: a quiet
  * line when it remembered or closed something (with Undo), added to a person
  * or a profile; a card for a schedule it suggests (off until turned on); and
- * the email card, which shows exactly what would go, from which account, and
- * counts down before anything is sent.
+ * the email and text cards, which show exactly what would go, from which
+ * account or to which conversation, and count down before anything is sent.
  */
 
-type LifeRecord = Extract<UiRecord, { kind: "memory" | "person" | "profile" | "mailDraft" | "mailAction" | "schedule" }>;
+type LifeRecord = Extract<UiRecord, { kind: "memory" | "person" | "profile" | "mailDraft" | "textDraft" | "mailAction" | "schedule" }>;
 
 export function isLifeRecord(r: UiRecord): r is LifeRecord {
-  return r.kind === "memory" || r.kind === "person" || r.kind === "profile" || r.kind === "mailDraft" || r.kind === "mailAction" || r.kind === "schedule";
+  return r.kind === "memory" || r.kind === "person" || r.kind === "profile" || r.kind === "mailDraft" || r.kind === "textDraft" || r.kind === "mailAction" || r.kind === "schedule";
 }
 
 function Line({ icon, children }: { icon: IconData; children: React.ReactNode }) {
@@ -137,6 +138,8 @@ export function LifeRecordView({ record, space }: { record: LifeRecord; space: s
       return <ScheduleCard record={record} />;
     case "mailDraft":
       return <EmailCard space={space} id={record.id} intent={record.intent} />;
+    case "textDraft":
+      return <TextCard space={space} id={record.id} intent={record.intent} />;
     case "mailAction":
       return <MailActionCard space={space} id={record.id} />;
   }

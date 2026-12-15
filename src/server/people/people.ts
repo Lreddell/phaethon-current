@@ -264,6 +264,29 @@ export function findByEmail(email: string): Person | undefined {
   return allPeople().find((p) => p.emails.includes(e));
 }
 
+/**
+ * A phone number as a key two spellings of it share: digits only, and the
+ * last ten of them when there are more ("+1 (812) 555-0100" and
+ * "812.555.0100" match). Short codes and shorter numbers keep every digit.
+ */
+export function phoneKey(phone: string): string {
+  const d = phone.replace(/\D/g, "");
+  return d.length > 10 ? d.slice(-10) : d;
+}
+
+/** A Messages handle (a phone number or an email address) as a key: an address lowercased, a number by {@link phoneKey}. */
+export function handleKey(handle: string): string {
+  const h = handle.trim();
+  return h.includes("@") ? normalEmail(h) : phoneKey(h);
+}
+
+/** The person whose card has this phone number or email address (a Messages handle). */
+export function findByHandle(handle: string): Person | undefined {
+  const k = handleKey(handle);
+  if (!k) return undefined;
+  return allPeople().find((p) => (handle.includes("@") ? p.emails.includes(k) : p.phones.some((n) => phoneKey(n) === k)));
+}
+
 /** Adds an interaction, skipping one already logged for the same mail message or conversation summary. */
 export function logInteraction(id: string, i: Interaction): boolean {
   const p = readPerson(id);

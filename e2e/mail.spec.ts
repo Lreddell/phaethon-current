@@ -81,13 +81,12 @@ test("an email the agent was asked to send counts down; Stop, Edit and Send work
   await expect(card.locator("p", { hasText: "Stopped. Nothing was sent." })).toBeVisible();
   expect(sentLines(mailFile)).toEqual([]);
 
-  // Edit in place: the subject saves when you leave it.
+  // Edit in place, then Send straight away: the save on leaving the subject doesn't swallow the click.
   await card.getByRole("textbox", { name: "Subject" }).fill("Out sick today (back tomorrow)");
-  await card.getByRole("textbox", { name: "Message" }).click();
+  await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
   await expect.poll(() => JSON.parse(fs.readFileSync(fs.readdirSync(path.join(core!.home, "Phaethon/default/spaces/school/.phaethon/outbox")).map((f) => path.join(core!.home, "Phaethon/default/spaces/school/.phaethon/outbox", f))[0]!, "utf8")).subject).toBe("Out sick today (back tomorrow)");
 
-  // Send: a short undo window, then it is sent with the edit.
-  await card.getByRole("button", { name: "Send to Dana Reyes" }).click();
+  // A short undo window, then it is sent with the edit.
   await expect(card.locator('[data-slot="draft-status"]')).toHaveText(/Sending in 0:0\d/);
   await expect(card.locator('[data-slot="draft-status"]')).toHaveText(/^Sent/, { timeout: 15_000 });
   const sent = sentLines(mailFile);

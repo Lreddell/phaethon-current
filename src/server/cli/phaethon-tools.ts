@@ -5,6 +5,7 @@ import { messageOf } from "../rpc/registry.ts";
 import { LIFE_TOOL_NAMES, lifeDetail, lifeLabel, lifeTarget, lifeTools, runLifeTool } from "../agent/tools/life.ts";
 // ---- mail tools ----
 import { MAIL_CARD_TOOLS } from "../mail/tools.ts";
+import { MESSAGES_CARD_TOOLS } from "../messages/tools.ts";
 // ---- end mail tools ----
 import { callExposed, resultText, serverOf, type Approver, type Exposed } from "../mcp/manager.ts";
 import { argsSummary } from "./tools.ts";
@@ -41,7 +42,7 @@ export type ToolHost = {
 export const MCP_SERVER = "phaethon";
 
 /** Tools a person sees as their own line or card (remembered, added to people, the email card), not as a work-log step. */
-export const CARD_TOOLS = new Set<string>(["remember", "update_memory", "update_person", "note_profile", "schedule_task", ...MAIL_CARD_TOOLS]);
+export const CARD_TOOLS = new Set<string>(["remember", "update_memory", "update_person", "note_profile", "schedule_task", ...MAIL_CARD_TOOLS, ...MESSAGES_CARD_TOOLS]);
 
 /** Phaethon's tools for the space, and `mcp`, the MCP servers' tools that reach it (`toolsFor`). */
 export function toolHost(ctx: ToolHostContext, mcp: Exposed[] = []): ToolHost {

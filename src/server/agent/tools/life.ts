@@ -20,6 +20,8 @@ import { addNotice, readProfile } from "../../memory/profile.ts";
 import { contentWords, scoreItems, stem } from "../../memory/relevance.ts";
 import { CHANNELS, describePerson, findPeople, logInteraction, newPerson, normalEmail, personRefs, readPerson, savePerson, canSee, type Channel_, type Person } from "../../people/people.ts";
 import { mailEnabledFor } from "../../mail/access.ts";
+import { messagesEnabledFor } from "../../messages/access.ts";
+import { MESSAGES_TOOL_NAMES, messagesDetail, messagesLabel, messagesTarget, messagesToolNamed, messagesTools, runMessagesTool } from "../../messages/tools.ts";
 // ---- mail tools (src/server/mail/tools.ts) ----
 import { MAIL_TOOL_NAMES, mailDetail, mailLabel, mailTarget, mailToolNamed, mailTools, runMailTool } from "../../mail/tools.ts";
 // ---- end mail tools ----
@@ -173,7 +175,7 @@ export function shortcutTool(names: string[]): ToolDef {
   };
 }
 
-export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...COURSE_TOOL_NAMES]);
+export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...MESSAGES_TOOL_NAMES, ...COURSE_TOOL_NAMES]);
 
 /** The tools offered in a space right now, in a fixed order. */
 export function lifeTools(space: string, opts: { unattended?: boolean } = {}): ToolDef[] {
@@ -182,6 +184,7 @@ export function lifeTools(space: string, opts: { unattended?: boolean } = {}): T
   if (s.capture) out.push(REMEMBER, UPDATE_MEMORY, UPDATE_PERSON);
   if (s.profileLearning) out.push(NOTE_PROFILE);
   if (mailEnabledFor(space)) out.push(...mailTools(opts));
+  if (messagesEnabledFor(space)) out.push(...messagesTools());
   const shortcuts = allowedShortcuts(space);
   if (shortcuts.length && !opts.unattended) out.push(shortcutTool(shortcuts));
   if (!opts.unattended) out.push(SCHEDULE_TASK);
@@ -194,6 +197,7 @@ export function lifeToolNamed(name: string, space: string): ToolDef | undefined 
   if (name === "run_shortcut") return shortcutTool(allowedShortcuts(space));
   if (COURSE_TOOL_NAMES.has(name)) return COURSE_UPDATES;
   if (MAIL_TOOL_NAMES.has(name)) return mailToolNamed(name);
+  if (MESSAGES_TOOL_NAMES.has(name)) return messagesToolNamed(name);
   return [RECALL, PERSON, WEB_SEARCH, WEB_FETCH, REMEMBER, UPDATE_MEMORY, UPDATE_PERSON, NOTE_PROFILE, SCHEDULE_TASK].find((t) => t.name === name);
 }
 
@@ -508,6 +512,11 @@ export async function runLifeTool(name: string, input: unknown, ctx: LifeCtx): P
     if (!mailEnabledFor(ctx.space)) throw new Refusal("no mail account is set up for this space");
     return runMailTool(name, i, ctx);
   }
+  // Messages: only where a conversation is verified for this space.
+  if (MESSAGES_TOOL_NAMES.has(name)) {
+    if (!messagesEnabledFor(ctx.space)) throw new Refusal("no Messages conversation is verified for this space");
+    return runMessagesTool(name, i, ctx);
+  }
   switch (name) {
     case "remember":
       return remember(ctx, i);
@@ -545,6 +554,7 @@ export function lifeLabel(name: string, input: unknown): { status: string; categ
   if (WEB_TOOL_NAMES.has(name)) return webLabel(name, input);
   if (COURSE_TOOL_NAMES.has(name)) return courseLabel(name, input);
   if (MAIL_TOOL_NAMES.has(name)) return mailLabel(name, input);
+  if (MESSAGES_TOOL_NAMES.has(name)) return messagesLabel(name, input);
   const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const q = (k: string) => (typeof i[k] === "string" ? String(i[k]).slice(0, 80) : "");
   switch (name) {
@@ -574,6 +584,7 @@ export function lifeTarget(name: string, input: unknown): string | undefined {
   if (WEB_TOOL_NAMES.has(name)) return webTarget(name, input);
   if (COURSE_TOOL_NAMES.has(name)) return courseTarget(name, input);
   if (MAIL_TOOL_NAMES.has(name)) return mailTarget(name, input);
+  if (MESSAGES_TOOL_NAMES.has(name)) return messagesTarget(name, input);
   const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const q = (k: string) => (typeof i[k] === "string" && String(i[k]).trim() ? String(i[k]).trim().slice(0, 120) : "");
   switch (name) {
@@ -593,6 +604,7 @@ export function lifeDetail(name: string, text: string): string {
   if (WEB_TOOL_NAMES.has(name)) t = webDetail(name, t);
   if (COURSE_TOOL_NAMES.has(name)) t = courseDetail(name, t);
   if (MAIL_TOOL_NAMES.has(name)) t = mailDetail(name, t);
+  if (MESSAGES_TOOL_NAMES.has(name)) t = messagesDetail(name, t);
   // What's addressed to the model (message references, hints, ids) stays out of what the person reads.
   t = t
     .replace(/ ref=[A-Za-z0-9_-]+/g, "")
