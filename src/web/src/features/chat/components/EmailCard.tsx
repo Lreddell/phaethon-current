@@ -53,9 +53,14 @@ const PEOPLE_KEY = ["people:list"] as const;
 const draftKey = (space: string, id: string) => ["mail:draft", space, id] as const;
 
 type Known = { name: string; id: string; spaces: string[] };
-function namesFrom(list: PersonListed[] | undefined): Map<string, Known> {
+/** Each address's card, one the space can see first when two cards share it. */
+function namesFrom(list: PersonListed[] | undefined, space: string): Map<string, Known> {
   const m = new Map<string, Known>();
-  for (const p of list ?? []) for (const e of p.emails) m.set(e.toLowerCase(), { name: p.name, id: p.id, spaces: p.spaces });
+  for (const p of list ?? [])
+    for (const e of p.emails) {
+      const had = m.get(e.toLowerCase());
+      if (!had || (!seenIn(had, space) && seenIn(p, space))) m.set(e.toLowerCase(), { name: p.name, id: p.id, spaces: p.spaces });
+    }
   return m;
 }
 
@@ -85,7 +90,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<MailAccount[]>(() => getQueryData<MailAccount[]>(["mail:accounts", space]) ?? []);
-  const [names, setNames] = useState<Map<string, Known>>(() => namesFrom(getQueryData<PersonListed[]>(PEOPLE_KEY)));
+  const [names, setNames] = useState<Map<string, Known>>(() => namesFrom(getQueryData<PersonListed[]>(PEOPLE_KEY), space));
   const [subject, setSubject] = useState(initial?.subject ?? "");
   const [body, setBody] = useState(initial?.body ?? "");
   const [showCc, setShowCc] = useState(false);
@@ -112,7 +117,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
         (e) => alive && !d && setLoadError(errorText(e)),
       );
     fetchQuery(["mail:accounts", space], () => accountsFor(space)).then((a) => alive && setAccounts(a), () => {});
-    fetchQuery(PEOPLE_KEY, () => listPeople()).then((list) => alive && setNames(namesFrom(list)), () => {});
+    fetchQuery(PEOPLE_KEY, () => listPeople()).then((list) => alive && setNames(namesFrom(list, space)), () => {});
     return () => {
       alive = false;
     };

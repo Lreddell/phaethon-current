@@ -298,6 +298,23 @@ export function saveFilesIn(dir: string, files: { name: string; data: string }[]
   const empty = ready.find((r) => !r.bytes.length);
   if (empty) throw new Refusal(`${empty.label} is empty, so nothing was added.`);
   if (ready.reduce((n, r) => n + r.bytes.length, 0) > MAX_TOTAL) throw new Refusal("These files are too large together (the limit is 30 MB at once), so nothing was added.");
+  return writeAll(dir, ready);
+}
+
+/**
+ * Copies files from outside the space (a coding agent's project folder) into
+ * its `attachments/<date>/`, so a draft keeps them by their place in the
+ * space. Sizes are the caller's to check. All or none.
+ */
+export function copyFilesIn(dir: string, reals: string[]): string[] {
+  if (!reals.length) return [];
+  return writeAll(
+    dir,
+    reals.map((real) => ({ label: displayName(path.basename(real)), name: cleanName(path.basename(real)), bytes: fs.readFileSync(real) })),
+  );
+}
+
+function writeAll(dir: string, ready: { label: string; name: string; bytes: Uint8Array }[]): string[] {
   const dirRel = `${FOLDER}/${today()}`;
   const target = resolveIn(dir, dirRel, false);
   const written: string[] = [];

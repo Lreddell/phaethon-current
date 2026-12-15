@@ -18,7 +18,8 @@ import {
 } from "../../memory/items.ts";
 import { addNotice, readProfile } from "../../memory/profile.ts";
 import { contentWords, scoreItems, stem } from "../../memory/relevance.ts";
-import { CHANNELS, describePerson, findPeople, logInteraction, newPerson, normalEmail, personRefs, readPerson, savePerson, canSee, type Channel_, type Person } from "../../people/people.ts";
+import { CHANNELS, allPeople, findByEmail, findByHandle, findPeople, logInteraction, mergeDuplicates, newPerson, normalEmail, personRefs, readPerson, savePerson, canSee, shareWith, type Channel_, type Person } from "../../people/people.ts";
+import { describeIn } from "../../people/scope.ts";
 import { mailEnabledFor } from "../../mail/access.ts";
 import { messagesEnabledFor } from "../../messages/access.ts";
 import { MESSAGES_TOOL_NAMES, messagesDetail, messagesLabel, messagesTarget, messagesToolNamed, messagesTools, runMessagesTool } from "../../messages/tools.ts";
@@ -31,6 +32,7 @@ import { addSchedule, describeSchedule } from "../../jobs/schedules.ts";
 import { runWebTool, WEB_FETCH, WEB_SEARCH, WEB_TOOL_NAMES, webDetail, webLabel, webTarget } from "../../web/tools.ts";
 // Live course updates (lms/live.ts): announcements and what's coming up, read from the course site.
 import { COURSE_TOOL_NAMES, COURSE_UPDATES, courseDetail, courseLabel, courseTarget, courseTools, runCourseTool } from "../../lms/live-tool.ts";
+import { COURSE_SCOPE, COURSE_SCOPE_TOOL, runScopeTool, scopeTools } from "../../study/scope-tool.ts";
 
 /**
  * The agent's tools for the person's life outside a space's files: memory
@@ -176,7 +178,7 @@ export function shortcutTool(names: string[]): ToolDef {
   };
 }
 
-export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...MESSAGES_TOOL_NAMES, ...COURSE_TOOL_NAMES]);
+export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...MESSAGES_TOOL_NAMES, ...COURSE_TOOL_NAMES, "course_scope"]); // course_scope: study/scope-tool.ts (a literal: that module imports back into this one)
 
 /** The tools offered in a space right now, in a fixed order. */
 export function lifeTools(space: string, opts: { unattended?: boolean } = {}): ToolDef[] {
@@ -191,12 +193,15 @@ export function lifeTools(space: string, opts: { unattended?: boolean } = {}): T
   if (!opts.unattended) out.push(SCHEDULE_TASK);
   // Live course updates: wherever the space sees a course's announcements or due dates.
   out.push(...courseTools(space));
+  // What each exam covers, mapped from the course's files: wherever the space sees a course.
+  if (!opts.unattended) out.push(...scopeTools(space));
   return out;
 }
 
 export function lifeToolNamed(name: string, space: string): ToolDef | undefined {
   if (name === "run_shortcut") return shortcutTool(allowedShortcuts(space));
   if (COURSE_TOOL_NAMES.has(name)) return COURSE_UPDATES;
+  if (name === COURSE_SCOPE_TOOL) return COURSE_SCOPE;
   if (MAIL_TOOL_NAMES.has(name)) return mailToolNamed(name);
   if (MESSAGES_TOOL_NAMES.has(name)) return messagesToolNamed(name);
   return [RECALL, PERSON, WEB_SEARCH, WEB_FETCH, REMEMBER, UPDATE_MEMORY, UPDATE_PERSON, NOTE_PROFILE, SCHEDULE_TASK].find((t) => t.name === name);
@@ -388,7 +393,7 @@ async function recall(ctx: LifeCtx, i: Record<string, unknown>): Promise<LifeRes
   }
   if (profileHits.length) out.push(`## Profile\n${profileHits.slice(0, 10).join("\n")}`);
   const people = findPeople(ctx.space, query).slice(0, 3);
-  if (people.length) out.push(`## People\n${people.map((p) => describePerson(p, 6)).join("\n\n")}`);
+  if (people.length) out.push(`## People\n${people.map((p) => describeIn(p, ctx.space, 6)).join("\n\n")}`);
   const words = contentWords(query).slice(0, 4);
   const hits = new Map<string, { title: string; updated: number; n: number; snips: string[] }>();
   for (const w of words.length ? words : [query]) {
@@ -417,7 +422,7 @@ function person(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
   const found = findPeople(ctx.space, q).slice(0, 3);
   if (!found.length) return { text: `No one this space knows matches “${q}”. Ask the user who they mean, and add them with update_person.`, records: [] };
   const mailHint = mailEnabledFor(ctx.space) ? "\n\nFor their full email history use mail_search with from set to their address (and mailbox sent for what the user sent them)." : "";
-  return { text: found.map((p) => describePerson(p)).join("\n\n---\n\n") + mailHint, records: [] };
+  return { text: found.map((p) => describeIn(p, ctx.space)).join("\n\n---\n\n") + mailHint, records: [] };
 }
 
 function updatePerson(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
@@ -425,15 +430,30 @@ function updatePerson(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
   const note = optLine(i.note);
   if (note) guardText(note, undefined, "person note");
   let p: Person | null = null;
+  let made = false;
   if (typeof i.id === "string" && i.id) {
     p = readPerson(i.id);
     if (!p || !canSee(p, ctx.space)) throw new Refusal(`no person with id ${i.id} is visible in this space`);
   } else {
     const name = line(i.name, "name or id", 120);
     p = findPeople(ctx.space, name).find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? null;
-    if (!p) p = newPerson({ name }, ctx.space, "agent");
+    // Someone another space already has a card for (the same email or number, or the same full name)
+    // is that card, now seen here too, never a second one.
+    if (!p) {
+      const emails = Array.isArray(i.emails) ? i.emails.filter((e): e is string => typeof e === "string") : [];
+      const phones = Array.isArray(i.phones) ? i.phones.filter((e): e is string => typeof e === "string") : [];
+      const same =
+        emails.map((e) => findByEmail(e)).find(Boolean) ??
+        phones.map((n) => findByHandle(n)).find(Boolean) ??
+        (name.trim().split(/\s+/).length > 1 ? allPeople().find((x) => x.name.toLowerCase() === name.toLowerCase()) : undefined);
+      if (same) p = shareWith(same, ctx.space);
+    }
+    if (!p) {
+      p = newPerson({ name }, ctx.space, "agent");
+      made = true;
+    }
   }
-  const created = p.interactions.length === 0 && p.updated === p.created && p.source === "agent";
+  const created = made;
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim()) : []);
   const changes: string[] = [];
   const aliases = strs(i.aliases).filter((a) => !p!.aliases.some((x) => x.toLowerCase() === a.toLowerCase()));
@@ -471,6 +491,8 @@ function updatePerson(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
     changes.push("a note");
   }
   p = savePerson(p);
+  // An email or number just added may be one another card has: they become one card.
+  if (mergeDuplicates()) p = readPerson(p.id) ?? p;
   const inter = i.interaction as Record<string, unknown> | undefined;
   if (inter && typeof inter.summary === "string" && inter.summary.trim()) {
     const at = parseTime(inter.at, "interaction.at") ?? Date.now();
@@ -545,6 +567,9 @@ export async function runLifeTool(name: string, input: unknown, ctx: LifeCtx): P
     // Live course updates.
     case "course_updates":
       return { text: await runCourseTool(name, i, { space: ctx.space, signal: ctx.signal }), records: [] };
+    case COURSE_SCOPE_TOOL:
+      if (ctx.unattended) throw new Refusal("a scheduled task can't map a course");
+      return { text: await runScopeTool(i, { space: ctx.space, signal: ctx.signal }), records: [] };
     default:
       throw new Refusal(`there is no tool named ${name}`);
   }
@@ -575,6 +600,8 @@ export function lifeLabel(name: string, input: unknown): { status: string; categ
       return { status: `Running the shortcut “${q("name")}”`, category: "other", label: "Running a shortcut" };
     case "schedule_task":
       return { status: `Suggesting a schedule: ${q("title")}`, category: "other", label: "Suggesting a schedule" };
+    case COURSE_SCOPE_TOOL:
+      return { status: `Checking what ${q("exam") || "the exams"} cover${q("exam") ? "s" : ""}`, category: "read", label: "Checking what the exam covers" };
     default:
       return { status: "Using tool", category: "other", label: "Using tool" };
   }
@@ -594,6 +621,8 @@ export function lifeTarget(name: string, input: unknown): string | undefined {
       return q("query") ? `“${q("query")}”` : undefined;
     case "run_shortcut":
       return q("name") || undefined;
+    case COURSE_SCOPE_TOOL:
+      return [q("course"), q("exam")].filter(Boolean).join(" · ") || undefined;
     default:
       return undefined;
   }

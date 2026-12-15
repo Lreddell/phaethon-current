@@ -130,9 +130,23 @@ export function parsePerson(raw: unknown): Person | null {
 
 export function readPerson(id: string): Person | null {
   try {
-    return parsePerson(readJson<unknown>(fileOf(id), null));
+    const p = parsePerson(readJson<unknown>(fileOf(id), null));
+    if (p) return p;
   } catch {
-    return null;
+    // Read as missing.
+  }
+  // A card merged into another (mergeDuplicates) answers by its old id too, for links saved in conversations.
+  const into = mergedInto()[id];
+  return into && into !== id ? readPerson(into) : null;
+}
+
+/** Old ids of merged cards → the card they became, in `memory/people/.merged.json`. */
+function mergedInto(): Record<string, string> {
+  try {
+    const v = readJson<Record<string, unknown>>(path.join(peopleDir(), ".merged.json"), {});
+    return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string" && isValidPersonId(e[1])));
+  } catch {
+    return {};
   }
 }
 
@@ -167,6 +181,81 @@ export const MENTION = /@\[([^\]\n]{1,120})\]\(person:([a-z0-9][a-z0-9-]{0,63})\
 /** The ids of the people a message @mentions, in order, once each. */
 export function mentionedIds(text: string): string[] {
   return [...new Set([...text.matchAll(MENTION)].map((m) => m[2]!))];
+}
+
+/** The keys a card can be told apart by: each email, and each phone number's `phoneKey`. */
+function contactKeys(p: Pick<Person, "emails" | "phones">): string[] {
+  return [...p.emails.map((e) => `e:${normalEmail(e)}`), ...p.phones.map(phoneKey).filter(Boolean).map((k) => `p:${k}`)];
+}
+
+/**
+ * One card per person. Cards that share an email or a phone number are the
+ * same person (made twice when an agent in one space couldn't see the card
+ * another space had): they become one, the one with the most history kept,
+ * seen in every space either was, with both names, contact points, notes and
+ * histories. The old id still finds it. Returns how many cards were folded in.
+ */
+export function mergeDuplicates(): number {
+  const people = allPeople();
+  const owner = new Map<string, number>();
+  const parent = people.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+  people.forEach((p, i) => {
+    for (const k of contactKeys(p)) {
+      const j = owner.get(k);
+      if (j === undefined) owner.set(k, i);
+      else parent[find(i)] = find(j);
+    }
+  });
+  const groups = new Map<number, Person[]>();
+  people.forEach((p, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), p]));
+  let folded = 0;
+  const redirects = mergedInto();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const [keep, ...rest] = [...group].sort((a, b) => b.interactions.length - a.interactions.length || a.created - b.created);
+    const merged: Person = { ...keep!, aliases: [...keep!.aliases], emails: [...keep!.emails], phones: [...keep!.phones], links: [...keep!.links], spaces: [...keep!.spaces], notes: [...keep!.notes], interactions: [...keep!.interactions] };
+    const add = <T>(list: T[], items: T[], same: (a: T, b: T) => boolean) => {
+      for (const x of items) if (!list.some((y) => same(x, y))) list.push(x);
+    };
+    const ci = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    for (const o of rest) {
+      add(merged.aliases, [o.name, ...o.aliases].filter((n) => !ci(n, merged.name)), ci);
+      add(merged.emails, o.emails, ci);
+      add(merged.phones, o.phones, (a, b) => phoneKey(a) === phoneKey(b));
+      add(merged.links, o.links, (a, b) => a.url === b.url);
+      add(merged.notes, o.notes, ci);
+      merged.spaces = merged.spaces.includes("*") || o.spaces.includes("*") ? ["*"] : [...new Set([...merged.spaces, ...o.spaces])];
+      for (const k of ["relation", "org", "title"] as const) merged[k] ??= o[k];
+      add(merged.interactions, o.interactions, (a, b) => a.at === b.at && a.summary === b.summary);
+      merged.created = Math.min(merged.created, o.created);
+    }
+    merged.interactions.sort((a, b) => a.at - b.at);
+    savePerson(merged);
+    for (const o of rest) {
+      deletePerson(o.id);
+      redirects[o.id] = merged.id;
+      for (const [from, to] of Object.entries(redirects)) if (to === o.id) redirects[from] = merged.id;
+      folded++;
+    }
+  }
+  if (folded) writeJsonAtomic(path.join(peopleDir(), ".merged.json"), redirects, { newline: true });
+  return folded;
+}
+
+/** `p` seen in `space` as well, unless it already is. */
+export function shareWith(p: Person, space: string): Person {
+  return canSee(p, space) ? p : savePerson({ ...p, spaces: [...p.spaces, space] });
+}
+
+/**
+ * What of a card's history a space is shown: what happened in that space's
+ * conversations, mail from accounts assigned to it, and anything not tied to
+ * a place. A card seen in two spaces doesn't carry one space's chats into the
+ * other.
+ */
+export function historyIn(p: Person, space: string, mailAccounts: readonly string[]): Interaction[] {
+  return p.interactions.filter((i) => !i.ref || ("thread" in i.ref ? i.ref.space === space : mailAccounts.includes(i.ref.account)));
 }
 
 export function canSee(p: Person, space: string): boolean {
@@ -271,9 +360,11 @@ export function findPeople(space: string, query: string): Person[] {
   return scored.map((x) => x.p);
 }
 
-export function findByEmail(email: string): Person | undefined {
+/** The card with this email; given a space, one it can see comes first. */
+export function findByEmail(email: string, space?: string): Person | undefined {
   const e = normalEmail(email);
-  return allPeople().find((p) => p.emails.includes(e));
+  const all = allPeople().filter((p) => p.emails.includes(e));
+  return (space ? all.find((p) => canSee(p, space)) : undefined) ?? all[0];
 }
 
 /**
@@ -293,10 +384,12 @@ export function handleKey(handle: string): string {
 }
 
 /** The person whose card has this phone number or email address (a Messages handle). */
-export function findByHandle(handle: string): Person | undefined {
+/** The card with this email or number; given a space, one it can see comes first. */
+export function findByHandle(handle: string, space?: string): Person | undefined {
   const k = handleKey(handle);
   if (!k) return undefined;
-  return allPeople().find((p) => (handle.includes("@") ? p.emails.includes(k) : p.phones.some((n) => phoneKey(n) === k)));
+  const all = allPeople().filter((p) => (handle.includes("@") ? p.emails.includes(k) : p.phones.some((n) => phoneKey(n) === k)));
+  return (space ? all.find((p) => canSee(p, space)) : undefined) ?? all[0];
 }
 
 /** Adds an interaction, skipping one already logged for the same mail message or conversation summary. */
@@ -316,7 +409,7 @@ export function logInteraction(id: string, i: Interaction): boolean {
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** The card as text for the model: who they are, how to reach them, the dynamic, the latest interactions. */
-export function describePerson(p: Person, recent = 12): string {
+export function describePerson(p: Person, recent = 12, history: Interaction[] = p.interactions): string {
   const lines = [`${p.name} [${p.id}]`];
   if (p.aliases.length) lines.push(`Also called: ${p.aliases.join(", ")}`);
   const role = [p.title, p.org].filter(Boolean).join(" at ");
@@ -325,10 +418,10 @@ export function describePerson(p: Person, recent = 12): string {
   if (p.phones.length) lines.push(`Phone: ${p.phones.join(", ")}`);
   for (const l of p.links) lines.push(`${l.label}: ${l.url}`);
   if (p.notes.length) lines.push(`Notes:\n${p.notes.map((n) => `- ${n}`).join("\n")}`);
-  const last = p.interactions.slice(-recent);
+  const last = history.slice(-recent);
   if (last.length) {
     lines.push(
-      `Latest interactions (oldest first, ${p.interactions.length} in all):\n${last
+      `Latest interactions (oldest first, ${history.length} in all):\n${last
         .map((i) => {
           const where = i.ref ? ("thread" in i.ref ? ` [conversation ${i.ref.space}/${i.ref.thread}]` : ` [mail ${i.ref.account} ${i.ref.message}]`) : "";
           return `- ${when(i.at)} ${i.channel}${i.direction ? ` ${i.direction === "in" ? "from them" : "to them"}` : ""}: ${i.summary}${where}`;

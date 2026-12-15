@@ -84,18 +84,52 @@ export function escapeCurrencyDollars(prose: string): string {
   });
 }
 
+/** Where an unescaped `$$` is in `line`, from `from`; -1 when there is none. */
+function fenceAt(line: string, from = 0): number {
+  for (let i = line.indexOf("$$", from); i !== -1; i = line.indexOf("$$", i + 2)) if (i === 0 || line[i - 1] !== "\\") return i;
+  return -1;
+}
+
 /**
- * A line that is only `$$…$$` is display math, as its writer meant;
- * remark-math would read it as inline math in a paragraph.
+ * Display math gets its `$$` on lines of their own, the only form remark-math
+ * reads as a block. A line that is only `$$…$$` would be inline math in a
+ * paragraph; a block written `$$\begin{pmatrix}…` over several lines and
+ * closed `…\end{pmatrix}$$` was never closed at all, so everything after it
+ * (pictures, the next question) was drawn as one red formula error.
  */
 function displayLines(prose: string): string {
-  return prose
-    .split("\n")
-    .map((line) => {
-      const m = /^(\s{0,3})\$\$(?!\$)(.+?)(?<!\\)\$\$\s*$/.exec(line);
-      return m && !m[2].includes("$$") ? `${m[1]}$$\n${m[1]}${m[2].trim()}\n${m[1]}$$` : line;
-    })
-    .join("\n");
+  const out: string[] = [];
+  let indent: string | null = null;
+  for (const line of prose.split("\n")) {
+    if (indent === null) {
+      const one = /^(\s{0,3})\$\$(?!\$)(.+?)(?<!\\)\$\$\s*$/.exec(line);
+      if (one && !one[2].includes("$$")) {
+        out.push(`${one[1]}$$`, `${one[1]}${one[2].trim()}`, `${one[1]}$$`);
+        continue;
+      }
+      const open = /^(\s{0,3})\$\$(?!\$)(.*)$/.exec(line);
+      if (open && fenceAt(open[2]) === -1) {
+        indent = open[1];
+        out.push(`${indent}$$`);
+        if (open[2].trim()) out.push(`${indent}${open[2].trim()}`);
+        continue;
+      }
+      out.push(line);
+      continue;
+    }
+    const close = fenceAt(line);
+    if (close === -1) {
+      out.push(line);
+      continue;
+    }
+    const before = line.slice(0, close);
+    const after = line.slice(close + 2);
+    if (before.trim()) out.push(before.trimEnd());
+    out.push(`${indent}$$`);
+    if (after.trim()) out.push(after.trim());
+    indent = null;
+  }
+  return out.join("\n");
 }
 
 /**

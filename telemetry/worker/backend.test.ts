@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeAll, test } from "vitest";
+import { afterEach, beforeAll, test, vi } from "vitest";
 import worker from "./index.ts";
 import { RATE_LIMITS } from "./auth.ts";
 import { maintain } from "./maintain.ts";
@@ -458,15 +458,21 @@ test("staff mutations and audit records commit or roll back together", async () 
 });
 
 test("login and public ingestion are rate limited with short-lived digests only", async () => {
-  const h = harness();
-  // Invalid schemas avoid expensive hashing and still consume the IP budget.
-  for (let i = 0; i < RATE_LIMITS.login.perAddress; i++) assert.equal((await h.post("/api/login", {}, { "CF-Connecting-IP": "192.0.2.8" })).status, 401);
-  assert.equal((await h.post("/api/login", {}, { "CF-Connecting-IP": "192.0.2.8" })).status, 429);
-  for (let i = 0; i < RATE_LIMITS.ingest.perAddress; i++) assert.equal((await h.post("/api/ingest", {}, { "CF-Connecting-IP": "192.0.2.9" })).status, 400);
-  assert.equal((await h.post("/api/ingest", {}, { "CF-Connecting-IP": "192.0.2.9" })).status, 429);
-  const rows = h.DB.sql.prepare("SELECT * FROM rate_limits").all();
-  for (const row of rows) { assert.match(String(row.key), /^[0-9a-f]{64}$/); assert(Number(row.expires_at) <= Date.now() + 15 * 60_000); }
-  assert(!JSON.stringify(rows).includes("192.0.2."));
+  // The limits count per fixed window: a slow run crossing a minute's edge would start a new count, so the clock holds inside one.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+  try {
+    const h = harness();
+    // Invalid schemas avoid expensive hashing and still consume the IP budget.
+    for (let i = 0; i < RATE_LIMITS.login.perAddress; i++) assert.equal((await h.post("/api/login", {}, { "CF-Connecting-IP": "192.0.2.8" })).status, 401);
+    assert.equal((await h.post("/api/login", {}, { "CF-Connecting-IP": "192.0.2.8" })).status, 429);
+    for (let i = 0; i < RATE_LIMITS.ingest.perAddress; i++) assert.equal((await h.post("/api/ingest", {}, { "CF-Connecting-IP": "192.0.2.9" })).status, 400);
+    assert.equal((await h.post("/api/ingest", {}, { "CF-Connecting-IP": "192.0.2.9" })).status, 429);
+    const rows = h.DB.sql.prepare("SELECT * FROM rate_limits").all();
+    for (const row of rows) { assert.match(String(row.key), /^[0-9a-f]{64}$/); assert(Number(row.expires_at) <= Date.now() + 15 * 60_000); }
+    assert(!JSON.stringify(rows).includes("192.0.2."));
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("list and NDJSON export paginate ties without gaps and respect days/category filters", async () => {

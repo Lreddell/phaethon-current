@@ -160,7 +160,7 @@ export const DRAFT_EMAIL: ToolDef = {
       attachments: {
         type: "array",
         items: { type: "string" },
-        description: "Files in this space to attach, by path as the file tools show them (\"files/essay.pdf\"); at most 10, 20 MB together. The user sees each on the card and can open or remove it before it sends.",
+        description: "Files to attach: a file in this space by its path there (\"files/essay.pdf\") or its full path, or a file in the project folder you work in (copied into the space's attachments/ folder); at most 10, 20 MB together. A file you just wrote or compiled can be attached the same way. The user sees each on the card and can open or remove it before it sends.",
       },
       intent: { type: "string", enum: ["draft", "send"] },
     },

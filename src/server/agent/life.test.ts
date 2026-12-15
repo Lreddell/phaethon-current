@@ -254,7 +254,7 @@ describe("mail through the agent loop", () => {
     expect(readDraft("work", drafts[0]!.id).attachments).toEqual([{ path: "files/essay.pdf", name: "essay.pdf", size: 8 }]);
     const results = JSON.stringify(srv.seen[1]!.json.messages.at(-1));
     expect(results).toContain("Attached: essay.pdf.");
-    expect(results).toContain("must be a path inside this space");
+    expect(results).toContain("is outside this space, so it can’t be attached");
   });
 });
 

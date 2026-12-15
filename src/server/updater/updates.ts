@@ -1,5 +1,6 @@
 import { UPDATE_FEED, type UpdateCheckResult, type UpdateDownloadResult, type UpdateError, type UpdateFound } from "#shared/host.ts";
 import { canSelfUpdate } from "../diagnostics/build.ts";
+import { isTest } from "../env.ts";
 import { host } from "../host.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { telemetry } from "../telemetry/client.ts";
@@ -262,7 +263,8 @@ export async function install(onEvent: Channel<InstallEvent>): Promise<void> {
 }
 
 export function scheduleLaunchCheck(): void {
-  if (!setup().ready) return;
+  // A test run never asks the real release feed: a newer release there would put "Update available" over the test.
+  if (!setup().ready || isTest()) return;
   launchTimer = setTimeout(() => void runCheck("launch"), LAUNCH_DELAY_MS);
   launchTimer.unref();
 }

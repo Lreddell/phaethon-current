@@ -126,6 +126,20 @@ describe("math", () => {
     expect(prepareMath("$$a+b$$")).toBe("$$\na+b\n$$");
   });
 
+  test("a display block written over several lines with its $$ on the math's own lines is closed", () => {
+    // As a reply wrote it: everything after the matrix was drawn as one red formula error.
+    const text = "Add across:\n\n$$\\begin{pmatrix} 0 & 1 \\\\ 1 & 0 \\end{pmatrix}\n\\;\\to\\;\n\\begin{pmatrix} 1 \\\\ 1 \\end{pmatrix}$$\n\nHere's why.";
+    expect(prepareMath(text)).toBe(
+      "Add across:\n\n$$\n\\begin{pmatrix} 0 & 1 \\\\ 1 & 0 \\end{pmatrix}\n\\;\\to\\;\n\\begin{pmatrix} 1 \\\\ 1 \\end{pmatrix}\n$$\n\nHere's why.",
+    );
+    expect(prepareMath("$$\nx\ny$$")).toBe("$$\nx\ny\n$$");
+    expect(prepareMath("$$a\n$$")).toBe("$$\na\n$$");
+    // Already on lines of their own: unchanged.
+    expect(prepareMath("$$\nx\n$$")).toBe("$$\nx\n$$");
+    // Words after the close move to their own line.
+    expect(prepareMath("$$x\ny$$ so it holds")).toBe("$$\nx\ny\n$$\nso it holds");
+  });
+
   test("a dollar amount stays text, math with digits stays math", () => {
     expect(escapeCurrencyDollars("It costs $5 and $10.")).toBe("It costs \\$5 and \\$10.");
     expect(escapeCurrencyDollars("Rent is $1,200.50 a month")).toBe("Rent is \\$1,200.50 a month");

@@ -104,7 +104,7 @@ export function formatHandle(h: string): string {
 export function whoIs(handle: string, space?: string): Who {
   let p: Person | undefined;
   try {
-    p = findByHandle(handle);
+    p = findByHandle(handle, space);
   } catch {
     p = undefined;
   }

@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tempHome } from "../../../tests/harness.ts";
 import { ensureVault, spaceDir, vaultRoot } from "../core/vault.ts";
 import { RECOGNISED } from "./lms.ts";
-import { BUDGET, chunks, clean, courses, gather, matchLabel, sample } from "./sources.ts";
+import { BUDGET, chunks, clean, courses, gather, makeTextCopies, matchLabel, sample } from "./sources.ts";
+import { testPdf } from "../lms/text/test-pdfs.ts";
 import { ALL, fixture, put } from "./testing.ts";
 import { Visible, visibleFor } from "./visible.ts";
 
@@ -83,6 +84,24 @@ describe("sources", () => {
     expect(gather(dir, vis, ["courses"], null, BUDGET).labels).toEqual(m.labels);
     expect(gather(dir, vis, [`${c}/files/HW/Test 1 Review.pdf`], null, BUDGET).labels).toEqual([`${c}/files/HW/Test 1 Review.pdf`]);
     expect(err(() => gather(dir, vis, [`${c}/files/HW/Problem set 01.pdf`], null, BUDGET))).toContain("no text copy");
+  });
+
+  it("a_pdf_attached_in_chat_is_read_when_a_quiz_is_made_from_it", async () => {
+    resetCourses();
+    const vis = fixture("s", []);
+    const dir = spaceDir("s");
+    const rel = "attachments/2026-01-01/Review sheet.pdf";
+    fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), testPdf("Find the eigenvalues of the matrix"));
+    expect(err(() => gather(dir, vis, [rel], null, BUDGET))).toContain("no text copy");
+    await makeTextCopies(dir, vis, [rel]);
+    const m = gather(dir, vis, [rel], null, BUDGET);
+    expect(m.labels).toEqual([rel]);
+    expect(m.text).toContain("Find the eigenvalues of the matrix");
+    // A copy already there is kept as it is.
+    fs.writeFileSync(path.join(dir, `${rel}.md`), "# Text of Review sheet.pdf\n\nEdited by hand.");
+    await makeTextCopies(dir, vis, [rel]);
+    expect(gather(dir, vis, [rel], null, BUDGET).text).toContain("Edited by hand.");
   });
 
   it("only_the_parts_the_space_may_see_are_material", () => {

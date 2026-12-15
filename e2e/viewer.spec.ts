@@ -73,6 +73,34 @@ test("one file mentioned three ways opens one tab", async ({ page }) => {
   await expect(tabs(page).getByRole("tab")).toHaveCount(1);
 });
 
+test("file:// links, escaped names and line suffixes in a reply open the file; a link to nothing is plain words", async ({ page }) => {
+  core = await startCore({
+    setup: (home) => {
+      seed(home);
+      fs.writeFileSync(space(home, "notes", "week 7.md"), "# Week 7\n\nRecursion.\n");
+      // The reply names real paths, so it is written once the home is known.
+      const url = `file://${space(home, "notes", "week 7.md").split(path.sep).join("/").replace(/ /g, "%20")}`;
+      const text = `Read [week seven](${url}), then [week six](${space(home, "notes", "week6.md")}:2). See [above](#top).`;
+      fs.writeFileSync(path.join(home, "fake-script.json"), JSON.stringify({ claude: true, steps: [{ text }] }));
+    },
+    script: { claude: true, steps: [] },
+  });
+  await core.open(page);
+  await composer(page).fill("which notes");
+  await page.keyboard.press("Enter");
+  const reply = page.locator('[data-role="assistant"]').last();
+  await expect(reply).toContainText("See above.");
+  await reply.locator('[data-slot="file-chip"]', { hasText: "week seven" }).click();
+  await expect(tabs(page).getByRole("tab", { name: "week 7.md" })).toHaveAttribute("aria-selected", "true");
+  await expect(viewer(page)).toContainText("Recursion.");
+  await reply.locator('[data-slot="file-chip"]', { hasText: "week six" }).click();
+  await expect(tabs(page).getByRole("tab", { name: "week6.md" })).toHaveAttribute("aria-selected", "true");
+  await expect(viewer(page)).toContainText("Graphs and trees.");
+  // Nothing in the reply looks like a link and does nothing.
+  await expect(reply.locator(".md-link")).toHaveCount(0);
+  await expect(reply.locator('[data-slot="file-chip"]')).toHaveCount(2);
+});
+
 test("the viewer stays away from Study and is back as it was on Files", async ({ page }) => {
   core = await startCore({ setup: seed, script: { claude: true, steps: [{ text: "Done." }] } });
   await core.open(page);

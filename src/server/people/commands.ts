@@ -1,15 +1,25 @@
 import { commands, Refusal } from "../rpc/registry.ts";
 import { isValidSpaceId } from "../core/vault.ts";
 import { conversationsFor } from "../messages/access.ts";
-import { allPeople, canSee, deletePerson, newPerson, parsePerson, readPerson, savePerson, type Person } from "./people.ts";
+import { onStart } from "../lifecycle.ts";
+import { allPeople, canSee, deletePerson, mergeDuplicates, newPerson, parsePerson, readPerson, savePerson, type Person } from "./people.ts";
+import { historyFor } from "./scope.ts";
+
+// Cards made twice before an agent could find a card another space had: one card each.
+onStart("people: merge duplicate cards", () => mergeDuplicates());
 
 /** Settings › People. */
 
 commands({
   people_list: ({ space }: { space?: string }) => {
     const all = allPeople();
-    const list = space ? all.filter((p) => p.spaces.includes("*") || p.spaces.includes(space)) : all;
-    return list.map((p) => ({ ...p, interactions: p.interactions.slice(-1), interactionCount: p.interactions.length }));
+    if (!space) return all.map((p) => ({ ...p, interactions: p.interactions.slice(-1), interactionCount: p.interactions.length }));
+    return all
+      .filter((p) => canSee(p, space))
+      .map((p) => {
+        const seen = historyFor(p, space);
+        return { ...p, interactions: seen.slice(-1), interactionCount: seen.length };
+      });
   },
 
   person_get: ({ id }: { id: string }) => {
@@ -35,7 +45,7 @@ commands({
     } catch {
       // Messages off, or its database out of reach: the card stands alone.
     }
-    return { person: p, conversations };
+    return { person: { ...p, interactions: historyFor(p, space) }, conversations };
   },
 
   person_create: ({ name, space }: { name: string; space: string }) => {
