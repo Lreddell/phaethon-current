@@ -410,10 +410,14 @@ export function Composer({
   const add = useCallback(
     (list: File[]) => {
       const { ok, problems } = admit(list, MAX_FILES - files.length - kept.length);
+      if ([...files.map((p) => p.file), ...ok].reduce((total, f) => total + f.size, 0) > 30 * 1024 * 1024) {
+        setProblem("Choose fewer files. A message can carry up to 30 MB.");
+        return;
+      }
       setProblem(problems[0] ?? null);
       setFiles((cur) => [...cur, ...ok.map(pending)]);
     },
-    [files.length, kept.length],
+    [files, kept.length],
   );
 
   const pick = chat.pick?.pick;
@@ -642,7 +646,7 @@ export function Composer({
             <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
               <Icon icon={icons.attach} />
             </TooltipTrigger>
-            <TooltipPopup>Attach files · images, PDFs, Word, text</TooltipPopup>
+            <TooltipPopup>Attach files · up to 30 MB per message</TooltipPopup>
           </Tooltip>
           <input ref={picker} type="file" multiple hidden onChange={(e) => (add([...(e.target.files ?? [])]), (e.target.value = ""))} />
           {space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
