@@ -1,14 +1,14 @@
 /**
  * Course sites for the whole vault, shared by the Courses view and Settings ›
  * Courses: connections, the access map across spaces, and the one import that
- * may be running. The run is moved along by lib/import-run.ts and ends on the
+ * may be running. The manual run ends on the
  * stream's terminal event (lib/stream.ts).
  */
 import { create } from "zustand";
 import { cleanMessage } from "@/components/errors";
 import { toast } from "@/components/toast";
 import * as api from "./api";
-import { applyImportEvent, finishRun, newRun, type Run } from "./lib/import-run";
+import { applyImportEvent, finishRun, newRun, type Run } from "#shared/course-import.ts";
 import { connectionName } from "./lib/sites";
 import type { CourseAccessView, CourseInfo, CoursePart, LmsConnection, LmsCourse, SpaceSummary } from "./lib/types";
 
@@ -21,18 +21,33 @@ type Courses = {
   access: Load<CourseAccessView>;
   spaces: SpaceSummary[];
   run: Run | null;
+  syncRun: Run | null;
   load(): Promise<void>;
   loadConnections(): Promise<void>;
   loadAccess(): Promise<void>;
   setParts(space: string, course: string, parts: CoursePart[]): Promise<void>;
   startImport(connection: LmsConnection, courses: Pick<LmsCourse, "id" | "name">[], spaces: string[], space: string): void;
   startUpdate(space: string, courses: CourseInfo[]): void;
-  cancelImport(): Promise<void>;
-  dismissRun(): void;
+  receiveSyncRun(run: Run): void;
+  cancelImport(run?: Run): Promise<void>;
+  dismissRun(run?: Run): void;
   disconnect(id: string): Promise<void>;
 };
 
 let runKey = 0;
+let dismissedSync = 0;
+
+/** Prefer the work the user started, then the live or newest background result. */
+export function selectCourseRun({ run, syncRun }: Pick<Courses, "run" | "syncRun">): Run | null {
+  if (run?.status === "running") return run;
+  if (syncRun?.status === "running") return syncRun;
+  return syncRun && (!run || syncRun.key > run.key) ? syncRun : run;
+}
+
+function nextRunKey(): number {
+  runKey = Math.max(Date.now(), runKey + 1);
+  return runKey;
+}
 
 /** The core imports one site at a time. Keep one run and progress bar across all sites. */
 async function importSites(sites: ImportSite[], run: Run, get: () => Courses, set: (s: Partial<Courses>) => void) {
@@ -89,6 +104,7 @@ export const useCourses = create<Courses>((set, get) => ({
   access: { loading: true },
   spaces: [],
   run: null,
+  syncRun: null,
 
   async load() {
     await Promise.all([get().loadConnections(), get().loadAccess(), api.spacesList().then((spaces) => set({ spaces }), () => {})]);
@@ -128,15 +144,15 @@ export const useCourses = create<Courses>((set, get) => ({
   },
 
   startImport(connection, courses, spaces, space) {
-    if (get().run?.status === "running") return;
-    const key = ++runKey;
+    if (selectCourseRun(get())?.status === "running") return;
+    const key = nextRunKey();
     const run = newRun(key, space, spaces, connection.id, connectionName(connection), courses);
     set({ run });
     void importSites([{ connection, courses }], run, get, set).finally(get().load);
   },
 
   startUpdate(space, courses) {
-    if (get().run?.status === "running") return;
+    if (selectCourseRun(get())?.status === "running") return;
     const targets = new Map<string, ImportSite>();
     const connections = new Map(get().connections.data?.map((c) => [c.id, c]));
     for (const c of courses) {
@@ -150,25 +166,43 @@ export const useCourses = create<Courses>((set, get) => ({
     if (!sites.length) return;
     const rows = sites.flatMap(({ connection, courses }) => courses.map((c) => ({ id: `${connection.id}/${c.id}`, name: c.name })));
     const school = sites.length === 1 ? connectionName(sites[0].connection) : "";
-    const run = { ...newRun(++runKey, space, [], sites[0].connection.id, school, rows), update: true };
+    const run = { ...newRun(nextRunKey(), space, [], sites[0].connection.id, school, rows), update: true };
     set({ run });
     void importSites(sites, run, get, set).finally(get().load);
   },
 
-  async cancelImport() {
-    const r = get().run;
+  receiveSyncRun(run) {
+    const prior = get().syncRun;
+    if (run.key <= dismissedSync || (prior && run.key < prior.key)) return;
+    if (run.status === "running" && prior?.key === run.key) run = { ...run, cancelling: prior.cancelling, cancelError: prior.cancelError };
+    set({ syncRun: run });
+    if (run.status !== "running" && (prior?.key !== run.key || prior.status === "running")) void get().load();
+  },
+
+  async cancelImport(r = selectCourseRun(get()) ?? undefined) {
     if (!r || r.status !== "running") return;
-    set({ run: { ...r, cancelling: true, cancelError: undefined } });
+    const field = r.autoSync ? "syncRun" : "run";
+    const current = get()[field];
+    if (current?.key !== r.key || current.status !== "running") return;
+    set({ [field]: { ...current, cancelling: true, cancelError: undefined } });
     try {
-      await api.lmsImportCancel(r.connection);
+      if (r.autoSync) await api.lmsAutoSyncCancel(r.key);
+      else await api.lmsImportCancel(current.connection);
     } catch (e) {
-      const now = get().run;
-      if (now?.key === r.key) set({ run: { ...now, cancelling: false, cancelError: cleanMessage(e) } });
+      const now = get()[field];
+      if (now?.key === r.key && now.status === "running") set({ [field]: { ...now, cancelling: false, cancelError: cleanMessage(e) } });
     }
   },
 
-  dismissRun() {
-    if (get().run?.status !== "running") set({ run: null });
+  dismissRun(r = selectCourseRun(get()) ?? undefined) {
+    if (!r || r.status === "running") return;
+    if (r.autoSync) {
+      if (get().syncRun?.key !== r.key) return;
+      dismissedSync = r.key;
+      set({ syncRun: null });
+    } else if (get().run?.key === r.key) {
+      set({ run: null });
+    }
   },
 
   async disconnect(id) {

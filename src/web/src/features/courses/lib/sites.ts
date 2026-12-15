@@ -44,8 +44,7 @@ export function checkAddress(raw: string, example: string): { ok: true; address:
   return { ok: true, address: u.origin };
 }
 
-/** The session has expired. */
-export const isSignedOut = (e: unknown) => /signed ?out/i.test(String(e));
+export { isSignedOut } from "#shared/course-import.ts";
 /** The sign-in window was closed before signing in. */
 export const isCancelled = (e: unknown) => String(e).trim().toLowerCase() === "cancelled";
 
