@@ -27,7 +27,7 @@ The existing Electron and Node process boundary handles all three platforms. A s
 
 ## Connect mail for coding-agent chats
 
-In **Settings → Mail & connectors → Connected apps**, open ChatGPT apps or Claude connectors and connect Gmail or Outlook there if your account offers it. Select **Manage**, choose a Space, and refresh. Both panels list connected apps that the selected coding agent can use. App discovery and consent happen on the provider’s site, and Space access starts off. A Space grant allows vetted read operations. Sending mail and saving a mailbox draft use a separately configured account under **Mail apps** and the existing draft approval.
+In **Settings → Mail & connectors → Connected apps**, open ChatGPT apps or Claude connectors and connect Gmail or Outlook there if your account offers it. Select **Manage**, choose a Space, and refresh. Both panels list connected apps that the selected coding agent can use. App discovery and consent happen on the provider’s site, and Space access starts off. Claude connectors report which tools are read-only. Grant access only to connectors you trust. Sending mail and saving a mailbox draft use a separately configured account under **Mail apps** and the existing draft approval.
 
 On macOS, **Mail apps** shows Apple Mail and supported classic Outlook installations. On Windows it shows classic Outlook when that integration is available. Open the mail app and sign in there first, then connect it from Phaethon and assign an account to a Space. Existing account assignments, drafts, and Shortcuts grants continue to use their stored identifiers.
 
@@ -84,6 +84,8 @@ On macOS, open **Settings → Automations → Shortcuts agents may run**. Choose
 On Windows, **Settings → Automations → Power Automate for desktop** accepts the run URL from a flow’s Properties panel. The URL must contain the environment ID and flow ID. **Open flow** requests an attended run. Power Automate handles sign-in, licensing, input prompts, confirmation, cancellation and completion. Phaethon records when it requested the launch and labels it accordingly. Check the Power Automate console for the result. A real run requires a signed-in, licensed installation and access to the registered flow. [Microsoft desktop flow run URLs](https://learn.microsoft.com/en-us/power-automate/desktop-flows/run-desktop-flows-url-shortcuts).
 
 ## Relaunch for scheduled tasks
+
+When enabled, the system checks every 15 minutes and can reopen Phaethon after you quit, even if no task is due. Phaethon stays running. Turn this off before uninstalling, particularly on macOS so Phaethon removes the LaunchAgent. Scheduled shortcuts still need your approval.
 
 In the packaged Windows app, enable **Settings → Notifications → Relaunch for scheduled tasks** to register a per-user task for the current Phaethon installation. Windows checks every 15 minutes while that user is signed in. The task starts Phaethon without a window when it was closed. It sends a scheduler check to Phaethon if it was already running. The task does not wake a sleeping computer. Phaethon checks schedules on resume. Use **Turn off** to remove the task or **Repair** if the registration changed. A normal uninstall removes the task and its opt-in marker. [Windows Task Scheduler settings](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings).
 

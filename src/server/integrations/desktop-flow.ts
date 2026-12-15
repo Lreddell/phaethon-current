@@ -28,7 +28,7 @@ const available = () => (supported() ? host().call<boolean>({ op: "desktopFlowAv
 commands({
   desktop_flows_get: async () => ({ available: await available(), flows: supported() ? flows() : [] }),
   desktop_flow_register: ({ name, url }: { name: unknown; url: unknown }) => {
-    authorizeIntegration("modify", "user", supported());
+    authorizeIntegration(supported());
     if (typeof name !== "string" || !name.trim() || name.trim().length > 80 || /[\r\n]/.test(name)) throw new Refusal("Enter a name under 80 characters.");
     const refs = typeof url === "string" ? desktopFlowIds(url) : null;
     if (!refs) throw new Refusal("Paste the run URL with environment and flow IDs from Power Automate’s flow properties.");
@@ -40,7 +40,7 @@ commands({
     });
   },
   desktop_flow_launch: async ({ id }: { id: string }, ctx) => {
-    authorizeIntegration("execute", "user", supported());
+    authorizeIntegration(supported());
     const flow = flows().find((item) => item.id === id);
     if (!flow) throw new Refusal("Register this flow before opening it.");
     const result = await trackWorkflow({ ...flow, provider: "power-automate" }, ctx.signal, async (signal) => {
@@ -56,7 +56,7 @@ commands({
     return { status: result.run.status };
   },
   desktop_flow_remove: ({ id }: { id: string }) => {
-    authorizeIntegration("delete", "user", supported() && !workflowActive(id));
+    authorizeIntegration(supported() && !workflowActive(id));
     save((previous) => previous.filter((item) => item.id !== id));
   },
 });

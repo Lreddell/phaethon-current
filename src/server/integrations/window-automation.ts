@@ -17,7 +17,7 @@ let busy = false;
 let proof = 0;
 
 function available(): boolean { return host().available && adapter.available(); }
-function requireAccess() { authorizeIntegration("modify", "user", available()); }
+function requireAccess() { authorizeIntegration(available()); }
 
 function clear(): void {
   selected?.signal.removeEventListener("abort", clear);
@@ -108,7 +108,7 @@ commands({
   },
   window_automation_cancel: ({ id }: { id: unknown }) => { if (review?.id === id) review = undefined; },
   window_automation_apply: ({ id }: { id: unknown }, ctx) => exclusively(async () => {
-    authorizeIntegration("execute", "user", available());
+    authorizeIntegration(available());
     const confirmed = review;
     review = undefined;
     if (!confirmed || confirmed.id !== id || confirmed.expires <= Date.now() || selection(ctx.signal) !== confirmed.selection)

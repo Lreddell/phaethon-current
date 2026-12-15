@@ -20,7 +20,7 @@ commands({
     ? host().call<SchedulerStatus>({ op: "backgroundLauncher", action: "status" })
     : { provider: null, state: "unsupported", enabled: false },
   background_launcher_set: ({ enabled }: { enabled?: unknown }) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     if (typeof enabled !== "boolean") throw new Refusal("Choose whether to allow background launch.");
     return host().call<SchedulerStatus>({ op: "backgroundLauncher", action: enabled ? "enable" : "disable" });
   },

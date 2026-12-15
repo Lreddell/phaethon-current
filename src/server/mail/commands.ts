@@ -162,18 +162,18 @@ commands({
 
   mail_standards_status: async () => ({ desktop: await standardsPromptAvailable(), accounts: standardsAuth.accounts() }),
   mail_standards_connect: async (input: { key?: unknown; email?: unknown; server?: unknown; smtp?: unknown; port?: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    authorizeIntegration(host().available && offeredApps().includes("imap-smtp"));
     const account = await standardsAuth.connect(input ?? {}, ctx.signal);
     syncStandardsMail();
     return account;
   },
   mail_standards_disable_smtp: ({ key }: { key: string }) => {
-    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    authorizeIntegration(host().available && offeredApps().includes("imap-smtp"));
     standardsAuth.disableSmtp(key);
     syncStandardsMail();
   },
   mail_standards_disconnect: ({ key }: { key: string }) => {
-    authorizeIntegration("modify", "user", host().available && offeredApps().includes("imap-smtp"));
+    authorizeIntegration(host().available && offeredApps().includes("imap-smtp"));
     standardsAuth.disconnect(key);
     syncStandardsMail(key);
   },

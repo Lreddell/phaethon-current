@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type SchedulerStatus } from "#shared/os-scheduler";
+import { SCHEDULER_INTERVAL, type SchedulerStatus } from "#shared/os-scheduler";
 import { SkeletonRows } from "@/components/skeletons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -49,7 +49,7 @@ function BackgroundLauncherRow() {
   if (!state?.provider || state.state === "unsupported") return null;
   if (state.state === "active" || state.state === "off") {
     return <SwitchRow label="Relaunch for scheduled tasks"
-      description="Open Phaethon quietly when a scheduled task needs to run after you quit."
+      description={`After you quit, the system checks every ${SCHEDULER_INTERVAL} minutes and reopens Phaethon quietly. It stays open even if no tasks are due.`}
       checked={state.enabled} pending={pending} onCheckedChange={(enabled) => void change(enabled)} />;
   }
   return (

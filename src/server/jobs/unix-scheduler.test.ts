@@ -20,7 +20,7 @@ it("quotes the macOS bundle, runs in the desktop session, and passes only the sc
     const file = path.join(home, "fixture.plist");
     fs.writeFileSync(file, plist);
     const parsed = JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }));
-    expect(parsed).toMatchObject({ Label: id, ProgramArguments: ["/usr/bin/open", "-g", "-a", bundle, "--args", SCHEDULER_FLAG], StartInterval: 60 * SCHEDULER_INTERVAL });
+    expect(parsed).toMatchObject({ Label: id, ProgramArguments: ["/usr/bin/open", "-g", "-n", "-a", bundle, "--args", SCHEDULER_FLAG], StartInterval: 60 * SCHEDULER_INTERVAL });
   }
 });
 

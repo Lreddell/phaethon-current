@@ -138,7 +138,7 @@ async function finish(current: Capture): Promise<void> {
 commands({
   speech_status: status,
   speech_choose_engine: async (_, ctx) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     const paths = await host().call<string[] | null>({ op: "pickFiles", title: "Choose the whisper.cpp executable", multiple: false,
       ...(process.platform === "win32" ? { filters: [{ name: "whisper-cli", extensions: ["exe"] }] } : {}) });
     ctx.signal.throwIfAborted();
@@ -149,7 +149,7 @@ commands({
     return { token, path: engine.path };
   },
   speech_register_engine: async ({ token }: { token: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available && !capture);
+    authorizeIntegration(host().available && !capture);
     if (!selection || selection.token !== token || selection.deadline < Date.now() || !engineIsCurrent(selection.engine)) throw new Refusal("Choose the speech engine again before connecting it.");
     const { engine } = selection;
     selection = undefined;
@@ -161,13 +161,13 @@ commands({
     return status();
   },
   speech_set_language: ({ language }: { language: unknown }) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     if (!isSpeechLanguage(language)) throw new Refusal("Choose a supported speech language.");
     save({ ...settings(), language });
     return status();
   },
   speech_install_model: async ({ onProgress }: { onProgress?: Channel<number> }, ctx) => {
-    authorizeIntegration("modify", "user", host().available && !capture);
+    authorizeIntegration(host().available && !capture);
     if (download) throw new Refusal("A speech model download is already running.");
     const abort = new AbortController();
     download = abort;
@@ -182,13 +182,13 @@ commands({
   },
   speech_cancel_download: () => { download?.abort(); },
   speech_clear_setup: async () => {
-    authorizeIntegration("delete", "user", host().available && !download && !capture);
+    authorizeIntegration(host().available && !download && !capture);
     await fsp.rm(speechModelPath(), { force: true });
     verifiedModel = undefined;
     return status();
   },
   speech_prepare: async (input: { meeting?: RecordingInfo; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
-    authorizeIntegration("execute", "user", host().available && !capture && !download);
+    authorizeIntegration(host().available && !capture && !download);
     const id = typeof input.id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.id) ? input.id : randomUUID();
     const current: Capture = { id, abort: new AbortController(), stage: "preparing" };
     if (input.meeting) {

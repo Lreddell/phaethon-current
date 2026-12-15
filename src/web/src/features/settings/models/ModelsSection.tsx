@@ -618,7 +618,7 @@ export function ModelsSection() {
               <SwitchRow
                 label={C.fallback.label}
                 description={C.fallback.description}
-                checked={settings.autoFallback ?? false}
+                checked={settings.autoFallback ?? true}
                 pending={fallbackBusy}
                 onCheckedChange={(checked) => void toggleFallback(data, checked)}
               />

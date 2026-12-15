@@ -149,7 +149,7 @@ export function SpeechInput({ disabled, onTranscript, focusComposer, openSetup }
           void invoke("voice_dictation_start").catch((e) => toast.error("Couldn’t start dictation", errorText(e)));
         } else openSetup();
       }} />}><Icon icon={icons.mic} /></TooltipTrigger>
-      <TooltipPopup>{label}</TooltipPopup>
+      <TooltipPopup>{canRecord && !state.data.ready ? "Download the voice model (31 MB) and dictate locally" : label}</TooltipPopup>
     </Tooltip>
   );
 }

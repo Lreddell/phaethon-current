@@ -129,7 +129,7 @@ export async function runShortcut(space: string, name: string, input: string, si
   signal.throwIfAborted();
   if (confirmed !== true) throw new Refusal("The user declined this shortcut.");
   if (!allowedShortcuts(space).includes(name)) throw new Refusal("The Space’s approval for this shortcut was removed.");
-  authorizeIntegration("execute", "user", true);
+  authorizeIntegration(true);
   const result = await trackWorkflow({ id, name, provider: "apple-shortcuts", space }, signal, async (attempt) => ({
     output: await performShortcut(name, input, attempt),
   }), (error) => error instanceof Refusal ? error.message : "The shortcut did not finish. Check it in the Shortcuts app.");
