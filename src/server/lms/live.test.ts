@@ -1,3 +1,4 @@
+import { canSymlinkFiles, symlink } from "../../../tests/fs.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -408,9 +409,13 @@ describe("live course updates", () => {
       const outside = path.join(home.home, "outside.md");
       fs.writeFileSync(outside, "mine\n");
       fs.rmSync(file);
-      fs.symlinkSync(outside, file);
+      // On unprivileged Windows, use a real directory junction at the
+      // protected path. Keep the file-link assertion wherever supported.
+      if (canSymlinkFiles) symlink(outside, file);
+      else symlink(fs.mkdtempSync(path.join(home.home, "outside-")), file);
       const dir = path.join(root, "courses/Discrete");
       expect(mergeAnnouncementsFile(dir, "Discrete Math", [a("1", "T", "2026-12-01T12:00:00Z")])).toEqual({ wrote: false, added: [] });
+      expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
       expect(fs.readFileSync(outside, "utf8")).toBe("mine\n");
     });
   });
