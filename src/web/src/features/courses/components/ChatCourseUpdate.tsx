@@ -10,7 +10,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { relativeTime } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import { endText } from "#shared/course-import.ts";
+import { endText, type Run } from "#shared/course-import.ts";
 import { visibleCourses } from "../lib/selection";
 import { whenText } from "../lib/sites";
 import type { LmsConnection } from "../lib/types";
@@ -67,9 +67,15 @@ export function useChatCourseUpdate(space: SpaceView) {
   const timestamp = updated ? `Oldest course update · ${whenText(updated, now)}` : status;
   const busy = run?.status === "running";
   const rows = run?.courses.filter((row) => courses.some((c) => c.key === row.id));
-  const canvasRun = run?.update && rows?.length
+  const failed = rows?.find((row) => row.failed);
+  const canvasRun: Run | null = run?.update && rows?.length
     ? run.autoSync
-      ? { ...run, courses: rows, signInConnection: courses.some((c) => c.connection === run.signInConnection) ? run.signInConnection : undefined }
+      ? {
+          ...run, courses: rows, notes: [], school: "",
+          status: busy || run.status === "cancelled" ? run.status : failed ? "failed" : "done",
+          error: failed?.failed,
+          signInConnection: rows.some((row) => row.failed && row.id.startsWith(run.signInConnection + "/")) ? run.signInConnection : undefined,
+        }
       : run.space === space.id && rows.length === run.courses.length ? run : null
     : null;
   const running = canvasRun?.status === "running";

@@ -92,6 +92,10 @@ function useAppEvents() {
       if (status === "lost") reconnect = true;
       if (status === "open" && reconnect) {
         reconnect = false;
+        // A restarted core has no run to replay. Discard the stale lock before
+        // the live subscription restores any run that is still in progress.
+        ch.close();
+        useCourses.setState({ syncRun: null });
         ch = new Channel<AppEvent>(onEvent);
         void invoke("app_events", { onEvent: ch }).catch(() => {});
       }

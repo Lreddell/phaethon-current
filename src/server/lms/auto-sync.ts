@@ -80,7 +80,8 @@ export function canvasSyncCron(intervalHours: SyncIntervalHours = readLmsSyncSet
   return `0 */${intervalHours} * * *`;
 }
 
-let active: { key: number; abort: AbortController; result: Promise<string> } | undefined;
+type Sync = { key: number; abort: AbortController; result: Promise<string>; request: { notify: boolean } };
+let active: Sync | undefined;
 let lastKey = 0;
 
 export function cancelCanvasSync(key: unknown): boolean {
@@ -90,21 +91,31 @@ export function cancelCanvasSync(key: unknown): boolean {
 }
 
 export function runCanvasAutoSync(options: { signal?: AbortSignal; notify?: boolean } = {}): Promise<string> {
-  if (active) return active.result;
-  const key = lastKey = Math.max(Date.now(), lastKey + 1);
-  const abort = new AbortController();
-  const signal = options.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
-  const result = syncCanvas(key, signal, options.notify !== false).finally(() => { active = undefined; });
-  active = { key, abort, result };
-  return result;
+  if (!active) {
+    const key = lastKey = Math.max(Date.now(), lastKey + 1);
+    const abort = new AbortController();
+    const request = { notify: options.notify !== false };
+    if (options.signal?.aborted) abort.abort();
+    const result = syncCanvas(key, abort.signal, request).finally(() => { active = undefined; });
+    active = { key, abort, result, request };
+  }
+  const current = active;
+  current.request.notify ||= options.notify !== false;
+  const signal = options.signal;
+  if (!signal) return current.result;
+  const stop = () => current.abort.abort();
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
+  return current.result.finally(() => signal.removeEventListener("abort", stop));
 }
 
-async function syncCanvas(key: number, signal: AbortSignal, notify: boolean): Promise<string> {
+async function syncCanvas(key: number, signal: AbortSignal, request: { notify: boolean }): Promise<string> {
   const canvasConnections = connections().filter((c) => c.kind === "canvas" && c.courses.length > 0);
   if (!canvasConnections.length) return "No imported Canvas courses to sync.";
   const started = performance.now();
   let needsDuoSignIn = false;
-  const hasIu = canvasConnections.some((c) => { try { return isIuServiceHost(new URL(c.address).hostname); } catch { return false; } });
+  const iu = (c: { address: string }) => { try { return isIuServiceHost(new URL(c.address).hostname); } catch { return false; } };
+  const hasIu = canvasConnections.some(iu);
   const saved = load(vaultRoot());
   const sites = canvasConnections.map((connection) => ({
     connection,
@@ -163,7 +174,7 @@ async function syncCanvas(key: number, signal: AbortSignal, notify: boolean): Pr
       }
       if (signal.aborted) break;
       if (signedOut) {
-        if (hasIu) needsDuoSignIn = true;
+        if (iu(connection)) needsDuoSignIn = true;
         markSignedIn(connection.id, false);
         needsSignInSites++;
         site = applyImportEvent(site, { type: "error", message: SIGNED_OUT }).run;
@@ -185,7 +196,7 @@ async function syncCanvas(key: number, signal: AbortSignal, notify: boolean): Pr
     publishCanvasSync(run);
   }
 
-  if (needsSignInSites > 0 && notify) {
+  if (needsSignInSites > 0 && request.notify && !signal.aborted) {
     notifyLater({
       kind: "job",
       title: "Canvas needs sign-in",
@@ -222,7 +233,7 @@ async function syncCanvas(key: number, signal: AbortSignal, notify: boolean): Pr
 
   const signInPhrase = needsDuoSignIn ? "Canvas needs Duo sign-in." : "Canvas needs sign-in.";
   if (signal.aborted) return endText(run);
-  if (needsSignInSites === 0 && run.status === "failed") return "Canvas sync finished with errors.";
+  if (needsSignInSites === 0 && run.status === "failed") return endText(run) + ". Canvas sync finished with errors.";
   if (totalUpdatedCourses > 0 && needsSignInSites === 0) {
     return `Updated ${totalUpdatedCourses} course${totalUpdatedCourses === 1 ? "" : "s"} across ${syncedSites} Canvas site${syncedSites === 1 ? "" : "s"}.`;
   }
