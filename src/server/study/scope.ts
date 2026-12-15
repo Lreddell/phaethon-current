@@ -921,7 +921,7 @@ export function promptSection(visible: Visible): string | null {
     "Stay inside these when you advise the user what to study or explain course material: never teach, quiz or recommend a topic, term or notation the course hasn't covered, and never stretch an exam past its scope. " +
     'Cite the course\'s own words for every claim about what a course covers or teaches, as [source: courses/<folder>/<file> "words copied exactly from that file"] (the file\'s path as it is under courses/, for a PDF the PDF\'s own name). ' +
     "Phaethon checks each citation against the file and shows the user whether it was found, so copy the words exactly and never cite what you haven't read. " +
-    "A quick check question while you explain is fine; a new practice set, practice test or flashcards is offered with a phaethon-study block instead of written in chat. Reviewing existing quizzes in chat is allowed, including reproducing their original questions and answer choices and explaining completed attempts. For new material, use the block with \"exam\" set when they are for an exam.\n\n" +
+    "A quick check question while you explain is fine when a tutor mode is on or the user asks for one; a new practice set, practice test or flashcards is offered with a phaethon-study block instead of written in chat, and a printable practice test (a PDF) is a file you make from the course's material within the exam's scope. Reviewing existing quizzes in chat is allowed, including reproducing their original questions and answer choices and explaining completed attempts. For new material, use the block with \"exam\" set when they are for an exam.\n\n" +
     parts.join("\n\n")
   );
 }

@@ -14,7 +14,13 @@ describe("study prompt sections", () => {
   it("allow a check question in chat but route practice sets through a study block", () => {
     expect(STUDY_CHAT_PROMPT).toContain("```" + STUDY_FENCE + "\n{");
     expect(STUDY_CHAT_PROMPT).toContain("you may ask a quick check question");
-    expect(STUDY_CHAT_PROMPT).toContain("Never write one in the chat yourself");
+    // A paper practice test is a file the assistant makes, never a refusal.
+    expect(STUDY_CHAT_PROMPT).toContain("A practice test on paper is a file, and you make it.");
+    expect(STUDY_CHAT_PROMPT).toContain("Never refuse a practice test");
+    // Normal mode answers directly: no question tacked on the end, and "stop asking" holds.
+    expect(STUDY_CHAT_PROMPT).toContain("don't end a reply with a question for them to answer");
+    expect(STUDY_CHAT_PROMPT).toContain("stop for the rest of the conversation");
+    expect(STUDY_CHAT_PROMPT).toContain("Don't write one into the chat yourself");
     expect(STUDY_CHAT_PROMPT).not.toContain("never write practice questions, a practice test, quiz questions or flashcards in the chat yourself, not even one or two");
   });
 
