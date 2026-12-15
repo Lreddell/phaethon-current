@@ -28,6 +28,9 @@ describe("links in replies", () => {
     expect(linkTarget("/Users/me/repo/src/chat.rs:42")).toEqual({ kind: "file", path: "/Users/me/repo/src/chat.rs" });
     expect(linkTarget("/Users/me/repo/src/chat.rs:42:7")).toEqual({ kind: "file", path: "/Users/me/repo/src/chat.rs" });
     expect(linkTarget("/Users/me/50%off.txt")).toEqual({ kind: "file", path: "/Users/me/50%off.txt" });
+    // A Windows path, as markdown hands it over: backslashes percent-escaped.
+    expect(linkTarget("C:%5CUsers%5Cme%5Cnotes%5Cweek6.md:2")).toEqual({ kind: "file", path: "C:\\Users\\me\\notes\\week6.md" });
+    expect(linkTarget("C:\\Users\\me\\a.md")).toEqual({ kind: "file", path: "C:\\Users\\me\\a.md" });
   });
 
   test("a link that climbs out of the space is not a file", () => {

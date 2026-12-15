@@ -187,13 +187,13 @@ test("math copies as its TeX source, once, from a selection and from the reply's
     getSelection()!.addRange(range);
     document.execCommand("copy");
   });
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone.");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()).then((t) => t.replace(/\r\n/g, "\n"))).toBe("Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone.");
 
   // With nothing selected, right-click offers the reply's own menu.
   await page.evaluate(() => (getSelection()!.removeAllRanges(), navigator.clipboard.writeText("")));
   await reply.getByText("Done.").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone.");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()).then((t) => t.replace(/\r\n/g, "\n"))).toBe("Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone.");
 });
 
 test("a teaching mode that is on names itself in the message box, however narrow", async ({ page }) => {

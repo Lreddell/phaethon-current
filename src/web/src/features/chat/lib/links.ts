@@ -9,8 +9,8 @@ import { spacePathOf } from "../../viewer/kinds.ts";
 export type LinkTarget = { kind: "external"; url: string } | { kind: "file"; path: string } | { kind: "anchor" } | { kind: "none" };
 
 const EXTERNAL = /^(https?:|mailto:)/i;
-/** An absolute path on this computer (a rooted link like /notes/x.md means the space's root instead). */
-const REAL_PATH = /^(file:\/\/|~\/|\/(Users|home|private|var|tmp|mnt|Volumes|opt|srv)\/|[a-zA-Z]:[\\/])/i;
+/** An absolute path on this computer (a rooted link like /notes/x.md means the space's root instead). Markdown hands a Windows path over with its backslashes escaped (C:%5CUsers…). */
+const REAL_PATH = /^(file:\/\/|~\/|\/(Users|home|private|var|tmp|mnt|Volumes|opt|srv)\/|[a-zA-Z]:([\\/]|%5C))/i;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 export function linkTarget(href: string | undefined | null): LinkTarget {

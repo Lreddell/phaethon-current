@@ -190,6 +190,9 @@ describe("attachments", () => {
     fs.mkdirSync(path.join(spaceDir("school"), "files"), { recursive: true });
     fs.writeFileSync(path.join(spaceDir("school"), "files", "grades.txt"), "A");
     expect(() => checkAttachments("work", ["/etc/hosts"])).toThrow(/is outside this space, so it can’t be attached/);
+    // Outside is refused as outside whether or not the file is there (no probing what exists elsewhere).
+    expect(() => checkAttachments("work", [path.resolve("/no/such/place/secret.pdf")])).toThrow(/is outside this space, so it can’t be attached/);
+    expect(() => checkAttachments("work", [path.join(spaceDir("work"), "files", "nope.pdf")])).toThrow(/doesn’t exist/);
     expect(() => checkAttachments("work", ["../school/files/grades.txt"])).toThrow(/must be a path inside this space/);
     expect(() => checkAttachments("work", [".phaethon/outbox"])).toThrow(/Phaethon's own state/);
     expect(() => checkAttachments("work", ["files/missing.pdf"])).toThrow(/does not exist/);

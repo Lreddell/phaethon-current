@@ -183,16 +183,19 @@ function placeOf(space: string, raw: string): { rel: string } | { outside: strin
     if (project && !fs.existsSync(path.join(root, given)) && fs.existsSync(path.join(project, given))) return placeOf(space, path.join(project, given));
     return { rel: given };
   }
+  const outside = new Refusal(`"${raw}" is outside this space, so it can’t be attached. Save a copy in the space first (write it there, or ask the user to add it with the paperclip on the card)`);
+  const reachable = (p: string) => !!inside(root, p) || !!inside(spaceDir(space), p) || (project !== null && (!!inside(project, p) || !!inside(realpath(project), p))) || isFullAccess(space);
   let real: string;
   try {
     real = realpath(given);
   } catch {
-    throw new Refusal(`"${raw}" doesn’t exist`);
+    // Somewhere it may not reach is refused as that, whether or not it exists there.
+    throw reachable(path.resolve(given)) ? new Refusal(`"${raw}" doesn’t exist`) : outside;
   }
   const rel = inside(root, real);
   if (rel) return { rel };
   if ((project && inside(realpath(project), real)) || isFullAccess(space)) return { outside: real };
-  throw new Refusal(`"${raw}" is outside this space, so it can’t be attached. Save a copy in the space first (write it there, or ask the user to add it with the paperclip on the card)`);
+  throw outside;
 }
 
 /**
