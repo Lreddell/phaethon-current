@@ -52,7 +52,7 @@ export function launchAgentPlist(label: string, bundle: string): string {
 <dict>
   <key>Label</key><string>${label}</string>
   <key>ProgramArguments</key><array>
-    <string>/usr/bin/open</string><string>-g</string><string>-a</string><string>${xml}</string>
+    <string>/usr/bin/open</string><string>-g</string><string>-n</string><string>-a</string><string>${xml}</string>
     <string>--args</string><string>${SCHEDULER_FLAG}</string>
   </array>
   <key>LimitLoadToSessionType</key><string>Aqua</string>

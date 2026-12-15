@@ -88,7 +88,7 @@ const ledgerFile = () => path.join(vaultStateDir(), "calendar-creates.json");
 const readLedger = () => readJson<Record<string, Creation>>(ledgerFile(), {});
 
 async function reviewedTarget(provider: CalendarProvider, account: CalendarAccount, calendar: string, signal: AbortSignal): Promise<string> {
-  authorizeIntegration("modify", "user", account.canWrite);
+  authorizeIntegration(account.canWrite);
   const target = (await provider.calendars(account.key, signal)).find((item) => item.id === calendar);
   if (!target?.canEdit) throw new Refusal("Choose a calendar this account can edit.");
   return target.name;
@@ -122,13 +122,13 @@ async function createOnce(provider: CalendarProvider, change: Extract<CalendarMu
 commands({
   calendar_status: () => ({ desktop: host().available, accounts: providersForSession().flatMap((provider) => provider.accounts()) }),
   calendar_microsoft_connect: async (input: { clientId?: unknown; key?: unknown; scope?: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     return graphCalendarAuth.connect(input ?? {}, ctx.signal);
   },
   calendar_microsoft_disconnect: ({ key }: { key: string }) => graphCalendarAuth.disconnect(key),
   calendar_microsoft_cancel: () => graphCalendarAuth.cancel(),
   calendar_google_connect: (input: { key?: unknown; editing?: unknown; replaceClient?: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     return googleCalendarAuth.connect(input, ctx.signal);
   },
   calendar_google_disconnect: ({ key }: { key: string }) => googleCalendarAuth.disconnect(key),

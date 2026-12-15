@@ -29,6 +29,7 @@ export function ServiceHeader({
     <button
       type="button"
       aria-label={label}
+      aria-description={label ? status?.text ?? setupLabel : undefined}
       aria-expanded={open}
       aria-controls={panelId}
       onClick={onToggle}

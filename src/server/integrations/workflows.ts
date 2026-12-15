@@ -71,7 +71,7 @@ function verifyFile(file: string, digest: string): void {
 function register(token: unknown): WorkflowRegistration {
   if (!selection || selection.candidate.token !== token || selection.expires <= Date.now()) throw new Refusal("Choose the script again before registering it.");
   const { candidate } = selection;
-  authorizeIntegration("modify", "user", candidate.provider === platform() && host().available);
+  authorizeIntegration(candidate.provider === platform() && host().available);
   verifyFile(candidate.path, candidate.digest);
   const { token: _, ...registration } = candidate;
   const previous = workflowState().workflows.find((w) => w.path === candidate.path);
@@ -88,7 +88,7 @@ function register(token: unknown): WorkflowRegistration {
 async function run(id: string, digest: string, raw: unknown, requester: AbortSignal): Promise<{ run: WorkflowRun; output?: string; error?: string }> {
   const workflow = workflowState().workflows.find((w) => w.id === id);
   if (!workflow || workflow.digest !== digest) throw new Refusal("Review the current workflow before running it.");
-  authorizeIntegration("execute", "user", workflow.provider === platform() && host().available);
+  authorizeIntegration(workflow.provider === platform() && host().available);
   requester.throwIfAborted();
   if (typeof raw !== "string" || Buffer.byteLength(raw) > MAX_INPUT_BYTES) throw new Refusal("Enter a JSON object under 32 KB.");
   let input: unknown;
@@ -109,7 +109,7 @@ commands({
     catch (error) { return { names: [], error: messageOf(error), allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed }; }
   },
   shortcuts_allowed_set: ({ space, names }: { space: string; names: string[] }) => {
-    authorizeIntegration("modify", "user", shortcutsAvailable());
+    authorizeIntegration(shortcutsAvailable());
     if (!isValidSpaceId(space)) throw new Refusal("That isn’t a space.");
     return setAllowedShortcuts(space, Array.isArray(names) ? names.filter((name) => typeof name === "string") : []);
   },
@@ -119,7 +119,7 @@ commands({
   workflow_run: ({ id, digest, input }: { id: string; digest: string; input: unknown }, ctx) => run(id, digest, input, ctx.signal),
   workflow_cancel: ({ id }: { id: string }) => cancelWorkflow(id),
   workflow_remove: ({ id }: { id: string }) => {
-    authorizeIntegration("delete", "user", !workflowActive(id));
+    authorizeIntegration(!workflowActive(id));
     updateWorkflows((entry) => { entry.workflows = entry.workflows.filter((w) => w.id !== id); });
   },
 });

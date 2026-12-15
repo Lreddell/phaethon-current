@@ -59,7 +59,7 @@ export async function codexCatalog(
 }
 
 export const CLAUDE_CONNECTOR_ARGS = ["--restricted", "--setting-sources", "", "--no-chrome", "--disable-slash-commands"];
-export const CLAUDE_CONNECTOR_ENV = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_I_ACCEPT_CROSS_ORG_DATA_RISK: "0" };
+export const CLAUDE_CONNECTOR_ENV = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 export const CLAUDE_CONNECTOR_PERMISSION_CHECK = "mcp_call_check_permissions_v1";
 export const CLAUDE_CONNECTOR_UPDATE = "Update Claude Code in Settings → AI & Models to use connector tools here.";
 
