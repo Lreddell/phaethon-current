@@ -104,6 +104,19 @@ process.stdin.on("data", (d) => {
       case "account/rateLimits/read":
         reply({ rateLimitsByLimitId: { codex: { limitId: "codex", planType: "plus", primary: { usedPercent: 40, windowDurationMins: 300, resetsAt: 1794349200 }, secondary: { usedPercent: 10, windowDurationMins: 10080 } } } });
         break;
+      case "config/read":
+        reply({ config: { apps: {} } });
+        break;
+      case "app/list":
+        reply({ data: [{ id: "fixture-calendar", name: "Fixture Calendar", isAccessible: true, isEnabled: true },
+          { id: "fixture-slack", name: "Fixture Slack", isAccessible: false, installUrl: "https://chatgpt.com/apps/fixture-slack" }], nextCursor: null });
+        break;
+      case "app/installed":
+        reply({ apps: [{ id: "fixture-calendar", runtimeName: "Fixture Calendar", enabled: true, callable: true }] });
+        break;
+      case "app/read":
+        reply({ apps: [{ id: "fixture-calendar", toolSummaries: [{ name: "list_events", isReadOnly: true }] }] });
+        break;
       case "model/list": {
         const page = msg.params.cursor === "page-2" ? pages[1] : pages[0];
         reply(page);

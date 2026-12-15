@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { IntegrationFailure } from "../integrations/registry.ts";
 import { JXA_PRELUDE, runOsascript, type ScriptRunner } from "./osascript.ts";
 import { decodeRef, encodeRef, guessProvider, type MailAccount, type MailConnector, type MailMessage, type MailQuery, type MailSummary, type Outgoing } from "./types.ts";
 
@@ -33,6 +34,12 @@ function folderOf(O, acc, want) {
   for (const f of acc.mailFolders()) if (names.includes(String(f.name()).toLowerCase())) return f;
   return null;
 }
+function messageForAccount(O, account, id) {
+  const message = O.messages.byId(Number(id));
+  // A message can move to another folder while its Outlook ID stays the same.
+  if (String(message.account().id()) !== account) throw new Error("That message is no longer in the selected Outlook account.");
+  return message;
+}
 `;
 
 const LIST = `${JXA_PRELUDE}${FOLDER}
@@ -59,7 +66,7 @@ function run() {
 const READ = `${JXA_PRELUDE}${FOLDER}
 function run() {
   const O = Application("Microsoft Outlook");
-  const m = O.messages.byId(Number(args.id));
+  const m = messageForAccount(O, args.account, args.id);
   const s = m.sender() || {};
   let to = [], cc = []; try { to = m.toRecipients().map(r => r.emailAddress().address); } catch (e) {} try { cc = m.ccRecipients().map(r => r.emailAddress().address); } catch (e) {}
   let body = ""; try { body = m.plainTextContent(); } catch (e) { try { body = m.content(); } catch (e2) {} }
@@ -70,8 +77,20 @@ const COMPOSE = `${JXA_PRELUDE}${FOLDER}
 function run() {
   const O = Application("Microsoft Outlook");
   const acc = findAccount(O, args.account);
-  const msg = O.OutgoingMessage({ subject: args.subject, plainTextContent: args.body, account: acc });
-  O.outgoingMessages.push(msg);
+  let msg;
+  if (args.replyTo) {
+    const original = messageForAccount(O, args.account, args.replyTo.id);
+    msg = O.replyTo(original, { openingWindow: false, replyToAll: false });
+    msg.account = acc;
+    msg.subject = args.subject;
+    msg.plainTextContent = args.body;
+    // Outlook pre-fills the reply's recipients. Use the addresses from the reviewed draft.
+    for (const recipient of msg.recipients().reverse()) O.delete(recipient);
+  } else {
+    msg = O.OutgoingMessage({ subject: args.subject, plainTextContent: args.body, account: acc });
+    O.outgoingMessages.push(msg);
+  }
+  if (String(msg.account().id()) !== args.account) throw new Error("Outlook couldn’t confirm the selected sender.");
   for (const a of args.to) msg.toRecipients.push(O.ToRecipient({ emailAddress: { address: a } }));
   for (const a of args.cc) msg.ccRecipients.push(O.CcRecipient({ emailAddress: { address: a } }));
   for (const a of args.bcc) msg.bccRecipients.push(O.BccRecipient({ emailAddress: { address: a } }));
@@ -101,7 +120,7 @@ export class Outlook implements MailConnector {
     try {
       raw = JSON.parse(await this.#script(ACCOUNTS, null, 30_000));
     } catch (e) {
-      if (/-1708|doesn.t understand/i.test(String((e as Error).message))) throw new Error("This is the new Outlook, which can’t be scripted. Add the account to Apple Mail instead, or switch Outlook back to classic.");
+      if (/-1708|doesn.t understand/i.test(String((e as Error).message))) throw new Error("This version of Outlook doesn’t support this connection. Use Apple Mail or connect a Microsoft account directly in Phaethon.");
       throw e;
     }
     return raw.map((a) => ({ key: `outlook:${a.id}`, app: "outlook", name: a.name, emails: a.emails.map((e) => e.toLowerCase()), ...(a.fullName ? { fullName: a.fullName } : {}), provider: guessProvider(a.type, a.emails, a.name), enabled: true }));
@@ -114,18 +133,31 @@ export class Outlook implements MailConnector {
     return res.items.map((m) => ({ ref: encodeRef({ app: "outlook", account: id, mailbox: res.mailbox, id: m.id }), account: q.account, mailbox: res.mailbox, from: m.from, to: m.to, subject: m.subject, date: m.date, unread: m.unread }));
   }
 
-  async read(ref: string): Promise<MailMessage> {
+  #reference(ref: string, account?: string) {
     const r = decodeRef(ref);
-    const m = JSON.parse(await this.#script(READ, { id: r.id, max: 60_000 })) as { from: string; to: string[]; cc: string[]; subject: string; date: string; unread: boolean; body: string; long: boolean };
+    if (r.app !== this.app || (account !== undefined && `${this.app}:${r.account}` !== account) || !/^\d+$/.test(r.id) || !Number.isSafeInteger(Number(r.id)))
+      throw new IntegrationFailure("restricted", "That message reference doesn’t belong to this connection.");
+    return r;
+  }
+
+  async read(ref: string): Promise<MailMessage> {
+    const r = this.#reference(ref);
+    const m = JSON.parse(await this.#script(READ, { account: r.account, id: r.id, max: 60_000 })) as { from: string; to: string[]; cc: string[]; subject: string; date: string; unread: boolean; body: string; long: boolean };
     return { ref, account: `outlook:${r.account}`, mailbox: r.mailbox, from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.date, unread: m.unread, body: m.body, truncated: m.long };
   }
 
+  #compose(m: Outgoing, open: boolean) {
+    const replyTo = m.replyTo ? this.#reference(m.replyTo, m.account) : undefined;
+    return this.#script(COMPOSE, { ...m, open, account: m.account.replace(/^outlook:/, ""), replyTo });
+  }
+
   async send(m: Outgoing): Promise<void> {
-    await this.#script(COMPOSE, { ...m, open: false, account: m.account.replace(/^outlook:/, "") });
+    if (!m.to.length) throw new IntegrationFailure("restricted", "Add a recipient before sending.");
+    await this.#compose(m, false);
   }
 
   async open(m: Outgoing): Promise<void> {
-    await this.#script(COMPOSE, { ...m, open: true, account: m.account.replace(/^outlook:/, "") });
+    await this.#compose(m, true);
   }
 }
 
