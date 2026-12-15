@@ -31,6 +31,7 @@ import { addSchedule, describeSchedule } from "../../jobs/schedules.ts";
 import { runWebTool, WEB_FETCH, WEB_SEARCH, WEB_TOOL_NAMES, webDetail, webLabel, webTarget } from "../../web/tools.ts";
 // Live course updates (lms/live.ts): announcements and what's coming up, read from the course site.
 import { COURSE_TOOL_NAMES, COURSE_UPDATES, courseDetail, courseLabel, courseTarget, courseTools, runCourseTool } from "../../lms/live-tool.ts";
+import { COURSE_SCOPE, COURSE_SCOPE_TOOL, runScopeTool, scopeTools } from "../../study/scope-tool.ts";
 
 /**
  * The agent's tools for the person's life outside a space's files: memory
@@ -176,7 +177,7 @@ export function shortcutTool(names: string[]): ToolDef {
   };
 }
 
-export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...MESSAGES_TOOL_NAMES, ...COURSE_TOOL_NAMES]);
+export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...MESSAGES_TOOL_NAMES, ...COURSE_TOOL_NAMES, "course_scope"]); // course_scope: study/scope-tool.ts (a literal: that module imports back into this one)
 
 /** The tools offered in a space right now, in a fixed order. */
 export function lifeTools(space: string, opts: { unattended?: boolean } = {}): ToolDef[] {
@@ -191,12 +192,15 @@ export function lifeTools(space: string, opts: { unattended?: boolean } = {}): T
   if (!opts.unattended) out.push(SCHEDULE_TASK);
   // Live course updates: wherever the space sees a course's announcements or due dates.
   out.push(...courseTools(space));
+  // What each exam covers, mapped from the course's files: wherever the space sees a course.
+  if (!opts.unattended) out.push(...scopeTools(space));
   return out;
 }
 
 export function lifeToolNamed(name: string, space: string): ToolDef | undefined {
   if (name === "run_shortcut") return shortcutTool(allowedShortcuts(space));
   if (COURSE_TOOL_NAMES.has(name)) return COURSE_UPDATES;
+  if (name === COURSE_SCOPE_TOOL) return COURSE_SCOPE;
   if (MAIL_TOOL_NAMES.has(name)) return mailToolNamed(name);
   if (MESSAGES_TOOL_NAMES.has(name)) return messagesToolNamed(name);
   return [RECALL, PERSON, WEB_SEARCH, WEB_FETCH, REMEMBER, UPDATE_MEMORY, UPDATE_PERSON, NOTE_PROFILE, SCHEDULE_TASK].find((t) => t.name === name);
@@ -562,6 +566,9 @@ export async function runLifeTool(name: string, input: unknown, ctx: LifeCtx): P
     // Live course updates.
     case "course_updates":
       return { text: await runCourseTool(name, i, { space: ctx.space, signal: ctx.signal }), records: [] };
+    case COURSE_SCOPE_TOOL:
+      if (ctx.unattended) throw new Refusal("a scheduled task can't map a course");
+      return { text: await runScopeTool(i, { space: ctx.space, signal: ctx.signal }), records: [] };
     default:
       throw new Refusal(`there is no tool named ${name}`);
   }
@@ -592,6 +599,8 @@ export function lifeLabel(name: string, input: unknown): { status: string; categ
       return { status: `Running the shortcut “${q("name")}”`, category: "other", label: "Running a shortcut" };
     case "schedule_task":
       return { status: `Suggesting a schedule: ${q("title")}`, category: "other", label: "Suggesting a schedule" };
+    case COURSE_SCOPE_TOOL:
+      return { status: `Checking what ${q("exam") || "the exams"} cover${q("exam") ? "s" : ""}`, category: "read", label: "Checking what the exam covers" };
     default:
       return { status: "Using tool", category: "other", label: "Using tool" };
   }
@@ -611,6 +620,8 @@ export function lifeTarget(name: string, input: unknown): string | undefined {
       return q("query") ? `“${q("query")}”` : undefined;
     case "run_shortcut":
       return q("name") || undefined;
+    case COURSE_SCOPE_TOOL:
+      return [q("course"), q("exam")].filter(Boolean).join(" · ") || undefined;
     default:
       return undefined;
   }

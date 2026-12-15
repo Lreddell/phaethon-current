@@ -426,7 +426,7 @@ describe("live course updates", () => {
 
       setAccess("school", `${CONN}/1001`, ALL_PARTS);
       const own = lifeTools("school");
-      expect(own.at(-1)!.name).toBe("course_updates");
+      expect(own.map((t) => t.name)).toContain("course_updates");
       expect(lifeTools("school", { unattended: true }).map((t) => t.name)).toContain("course_updates");
       expect(lifeTools("work").map((t) => t.name)).not.toContain("course_updates");
       expect(LIFE_TOOL_NAMES.has("course_updates")).toBe(true);

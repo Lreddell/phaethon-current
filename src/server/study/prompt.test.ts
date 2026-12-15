@@ -17,6 +17,9 @@ describe("study prompt sections", () => {
     // A paper practice test is a file the assistant makes, never a refusal.
     expect(STUDY_CHAT_PROMPT).toContain("A practice test on paper is a file, and you make it.");
     expect(STUDY_CHAT_PROMPT).toContain("Never refuse a practice test");
+    // Exam prep starts from the mapped scope and covers all of it.
+    expect(STUDY_CHAT_PROMPT).toContain("call course_scope for that course and exam");
+    expect(STUDY_CHAT_PROMPT).toContain("Cover every topic it lists for that exam");
     // Normal mode answers directly: no question tacked on the end, and "stop asking" holds.
     expect(STUDY_CHAT_PROMPT).toContain("don't end a reply with a question for them to answer");
     expect(STUDY_CHAT_PROMPT).toContain("stop for the rest of the conversation");
