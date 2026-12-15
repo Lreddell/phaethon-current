@@ -170,6 +170,32 @@ test("right-click on a reply copies it as Markdown, and on a file offers its pat
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("notes/plan.md");
 });
 
+test("math copies as its TeX source, once, from a selection and from the reply's Copy", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  core = await startCore({ script: { claude: true, steps: [{ text: "Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone." }] } });
+  await core.open(page);
+  await composer(page).fill("eigen");
+  await page.keyboard.press("Enter");
+  const reply = page.locator('[data-role="assistant"]').last();
+  await expect(reply.locator(".katex-display")).toBeVisible();
+
+  // Select the whole reply's words and copy, as a person would with the mouse.
+  await reply.locator(".markdown").evaluate((md) => {
+    const range = document.createRange();
+    range.selectNodeContents(md);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    document.execCommand("copy");
+  });
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone.");
+
+  // With nothing selected, right-click offers the reply's own menu.
+  await page.evaluate(() => (getSelection()!.removeAllRanges(), navigator.clipboard.writeText("")));
+  await reply.getByText("Done.").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Take $a^2 + b^2 = c^2$ here.\n\n$$x_{12}$$\n\nDone.");
+});
+
 test("tool steps read in plain words; technical details are opt-in", async ({ page }) => {
   core = await startCore({
     setup: withNotes,

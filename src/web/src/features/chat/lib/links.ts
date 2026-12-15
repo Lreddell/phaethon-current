@@ -19,7 +19,7 @@ export function linkTarget(href: string | undefined | null): LinkTarget {
   if (raw.startsWith("#")) return { kind: "anchor" };
   if (EXTERNAL.test(raw)) return { kind: "external", url: raw };
   // A real path (a coding agent writes what it sees) goes to the core as written; it places it in the space.
-  if (REAL_PATH.test(raw)) return { kind: "file", path: raw.replace(/^file:\/\//i, "") };
+  if (REAL_PATH.test(raw)) return { kind: "file", path: realPathOf(raw) };
   // app://phaethon/notes/x.md (a relative link the page already resolved) keeps only its path.
   const app = /^app:\/\/[^/]*\/(.*)$/i.exec(raw);
   const rel = app ? app[1]! : raw.replace(/^\/+/, "");
@@ -27,6 +27,20 @@ export function linkTarget(href: string | undefined | null): LinkTarget {
   const path = spacePathOf(rel);
   if (!path || path.split("/")[0] === "..") return { kind: "none" };
   return { kind: "file", path };
+}
+
+/**
+ * A real path as the core wants it: no file:// (and no localhost host), no #L10-L29 or
+ * ?query, percent escapes decoded (file:///a%20b.pdf), and no :42 line suffix after the extension.
+ */
+function realPathOf(raw: string): string {
+  let p = raw.replace(/^file:\/\/(localhost)?/i, "").replace(/[?#].*$/, "");
+  try {
+    p = decodeURIComponent(p);
+  } catch {
+    // A lone % is part of the name; keep it as written.
+  }
+  return p.replace(/(\.[A-Za-z0-9]+):\d+(?::\d+)?$/, "$1");
 }
 
 /** File extensions that make inline code like `notes/week-6.md` read as a file in the space. */

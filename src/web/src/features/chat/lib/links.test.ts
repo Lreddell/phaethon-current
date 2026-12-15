@@ -17,6 +17,19 @@ describe("links in replies", () => {
     expect(linkTarget("app://phaethon/notes/b.md")).toEqual({ kind: "file", path: "notes/b.md" });
   });
 
+  test("real paths agents write open as files: file:// URLs, escapes, line anchors and suffixes", () => {
+    expect(linkTarget("file:///Users/me/Downloads/main.c")).toEqual({ kind: "file", path: "/Users/me/Downloads/main.c" });
+    expect(linkTarget("file://localhost/Users/me/a.md")).toEqual({ kind: "file", path: "/Users/me/a.md" });
+    expect(linkTarget("file:///Users/me/Desktop/Clip%20at%201.00%E2%80%AFPM.mov")).toEqual({
+      kind: "file",
+      path: "/Users/me/Desktop/Clip at 1.00\u202fPM.mov",
+    });
+    expect(linkTarget("file:///Users/me/repo/src/store.ts#L10-L29")).toEqual({ kind: "file", path: "/Users/me/repo/src/store.ts" });
+    expect(linkTarget("/Users/me/repo/src/chat.rs:42")).toEqual({ kind: "file", path: "/Users/me/repo/src/chat.rs" });
+    expect(linkTarget("/Users/me/repo/src/chat.rs:42:7")).toEqual({ kind: "file", path: "/Users/me/repo/src/chat.rs" });
+    expect(linkTarget("/Users/me/50%off.txt")).toEqual({ kind: "file", path: "/Users/me/50%off.txt" });
+  });
+
   test("a link that climbs out of the space is not a file", () => {
     expect(linkTarget("../other/secret.md")).toEqual({ kind: "none" });
   });

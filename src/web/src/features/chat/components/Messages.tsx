@@ -21,6 +21,7 @@ import { replyText, segments, type AssistantMessage as Reply, type Attachment, t
 import { useChats } from "../store";
 import { CopyButton } from "./CodeBlock";
 import { isLimit } from "./LimitCard";
+import { elementTextWithTex } from "../lib/copy-math";
 import { Markdown } from "./Markdown";
 import { AccessCard, ApprovalCard, QuestionCard, RecordLine, ToolApprovalCard } from "./PendingCards";
 import { useSmoothText } from "./smooth";
@@ -307,7 +308,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     <MessageMenu
       items={
         <>
-          <ContextMenuItem disabled={!text} onClick={() => void copyText(body.current?.innerText.trim() || text, "Reply copied")}>
+          <ContextMenuItem disabled={!text} onClick={() => void copyText((body.current && elementTextWithTex(body.current)) || text, "Reply copied")}>
             <Icon icon={icons.copy} />
             Copy
           </ContextMenuItem>
