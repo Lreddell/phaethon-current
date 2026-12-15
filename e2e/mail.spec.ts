@@ -279,7 +279,15 @@ test("an email can carry files from the space: each opens in the viewer before i
   expect(sent[0].bcc).toEqual(["records@example.edu"]);
   expect(sent[0].attachments).toHaveLength(2);
   expect(sent[0].attachments[0]).toMatch(/essay-notes\.md$/);
-  expect(sent[0].attachments[1]).toMatch(/attachments[\\/]\d{4}-\d{2}-\d{2}[\\/]budget\.xlsx$/);
+  // Keep the original in the space. Only a verified snapshot goes to the connector.
+  const space = path.join(core.home, "Phaethon", "default", "spaces", "school");
+  const budget = fs.readdirSync(path.join(space, "attachments"), { recursive: true }).find((p) => path.basename(String(p)) === "budget.xlsx");
+  expect(budget).toBeDefined();
+  const original = path.join(space, "attachments", String(budget));
+  expect(original).toMatch(/attachments[\\/]\d{4}-\d{2}-\d{2}[\\/]budget\.xlsx$/);
+  expect(fs.readFileSync(original, "utf8")).toBe("cells");
+  expect(sent[0].attachments[1]).toMatch(/phaethon-mail-send-[^\\/]+[\\/]1[\\/]budget\.xlsx$/);
+  expect(fs.existsSync(sent[0].attachments[1])).toBe(false);
 });
 
 test("moving mail and saving an attachment only happen after Approve on their cards; Decline changes nothing", async ({ page }) => {

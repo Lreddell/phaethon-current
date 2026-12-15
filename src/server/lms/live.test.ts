@@ -408,7 +408,14 @@ describe("live course updates", () => {
       const outside = path.join(home.home, "outside.md");
       fs.writeFileSync(outside, "mine\n");
       fs.rmSync(file);
-      fs.symlinkSync(outside, file);
+      try {
+        fs.symlinkSync(outside, file);
+      } catch (error) {
+        if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+        // Windows can create a directory junction without developer mode.
+        // Keep checking that the destination is refused and its contents survive.
+        fs.symlinkSync(path.dirname(outside), file, "junction");
+      }
       const dir = path.join(root, "courses/Discrete");
       expect(mergeAnnouncementsFile(dir, "Discrete Math", [a("1", "T", "2026-12-01T12:00:00Z")])).toEqual({ wrote: false, added: [] });
       expect(fs.readFileSync(outside, "utf8")).toBe("mine\n");
