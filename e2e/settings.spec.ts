@@ -162,3 +162,41 @@ test("IU REALLMS uses IU browser sign-in, shows expiry when signed in, and lists
     server.close();
   }
 });
+
+test("provider connector setup links and space access are available in Settings", async ({ page }) => {
+  const { nodeCli } = await import("../tests/cli");
+  const { pathToFileURL } = await import("node:url");
+  const fake = pathToFileURL(path.resolve(import.meta.dirname, "../src/server/cli/__tests__/fakes/fake-codex.mjs")).href;
+  core = await startCore({
+    setup: (home) => {
+      fs.mkdirSync(path.join(home, "fake"));
+      nodeCli(home, "codex", `import ${JSON.stringify(fake)};\n`);
+    },
+    env: {
+      PHAETHON_CODEX_BIN: path.join("__HOME__", process.platform === "win32" ? "codex.cmd" : "codex"),
+      FAKE_DIR: path.join("__HOME__", "fake"),
+    },
+  });
+  await core.open(page);
+  await openSettings(page);
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Mail & connectors" }).click();
+  await page.getByRole("button", { name: "Manage Claude connectors in Claude Code" }).click();
+  await expect(page.getByRole("link", { name: "Open Claude connectors" })).toHaveAttribute("href", "https://claude.ai/customize/connectors");
+  await page.getByRole("button", { name: /^Google Gemini/ }).click();
+  await expect(page.getByRole("link", { name: "Open Gemini apps" })).toBeVisible();
+  await page.getByRole("button", { name: "Manage ChatGPT apps in Codex" }).click();
+  await expect(page.getByRole("link", { name: "Open ChatGPT apps" })).toHaveAttribute("href", "https://chatgpt.com/apps");
+  const apps = page.getByLabel("Choose connected apps", { exact: true });
+  await expect(apps).toBeEnabled();
+  await apps.click();
+  const calendar = page.getByRole("option", { name: "Fixture Calendar" });
+  await expect(calendar).toHaveAttribute("aria-selected", "false");
+  await calendar.click();
+  await expect(calendar).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("option", { name: "Fixture Slack" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: "Space for provider connectors" }).click();
+  await page.getByRole("option", { name: "Work", exact: true }).click();
+  await apps.click();
+  await expect(calendar).toHaveAttribute("aria-selected", "false");
+});

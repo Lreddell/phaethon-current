@@ -164,9 +164,9 @@ export function EmptyRow({ children }: { children: ReactNode }) {
 }
 
 /** What a list row opens: its own rows on a faint well under a hairline, full width so nested dividers line up with the list's own. */
-export function RowDetail({ children, className }: { children: ReactNode; className?: string }) {
+export function RowDetail({ children, className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div data-slot="row-detail" className={cn("divide-y border-t bg-well", className)}>
+    <div data-slot="row-detail" className={cn("divide-y border-t bg-well", className)} {...props}>
       {children}
     </div>
   );

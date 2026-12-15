@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useId, useState } from "react";
 import { FieldError, cleanMessage } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -7,35 +7,246 @@ import { SkeletonRows } from "@/components/skeletons";
 import { toast } from "@/components/toast";
 import { Truncate } from "@/components/truncate";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import {
-  getShortcuts,
+  cancelGraph,
+  cancelGmail,
+  connectGmail,
+  connectGraph,
+  connectStandardsMail,
+  disableStandardsSmtp,
+  disconnectGmail,
+  disconnectGraph,
+  disconnectStandardsMail,
+  gmailStatus,
+  graphStatus,
   mailSettings,
   refreshAccounts,
   setAccountSpaces,
-  setAllowedShortcuts,
   setConnector,
   setMailSettings,
+  standardsMailStatus,
   type MailAppView,
   type MailSettings,
   type MailView,
 } from "@/features/life/api";
-import { useNav } from "@/app/store";
 import { cn } from "@/lib/utils";
-import { EmptyRow, Loader, Row, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
-import { SmallSelect, SpaceSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
+import { ServiceHeader, ServicePanel } from "../ServiceDisclosure";
+import { EmptyRow, Field, Loader, Row, RowDetail, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
+import { SmallSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
+import { ProviderConnectors } from "./ProviderConnectors";
+import { ShortcutsGroup } from "./ShortcutsGroup";
 
 /**
  * Settings › Mail & connectors: the mail apps Phaethon may talk to, which
- * space may use which account, how sending works, what mail teaches about
- * people, and the Shortcuts each space may run.
+ * space may use which account, how sending works, and what mail teaches about people.
  */
 
 
 const delayLabel = (s: number) => (s < 60 ? `${s} s` : `${s / 60} min`);
+
+function GraphConnection({ onChanged }: { onChanged: () => Promise<void> }) {
+  const local = useLoad(graphStatus, [], "mail:graph");
+  const [clientId, setClientId] = useState("");
+  const [pending, setPending] = useState<"signin" | "disconnect" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const change = async (kind: "signin" | "disconnect", task: () => Promise<unknown>) => {
+    setPending(kind);
+    setError(null);
+    try {
+      await task();
+      await Promise.all([local.reload(), onChanged()]);
+    } catch (e) {
+      setError(cleanMessage(e));
+    } finally {
+      setPending(null);
+    }
+  };
+  return (
+    <div>
+      {local.data?.accounts.map((a) => (
+        <Row key={a.key} label={a.name} description={`${a.email} · ${a.scopes.includes("Mail.Send") ? "Read and send" : "Read only"}${a.scopes.includes("Mail.ReadWrite") ? " · Save drafts" : ""}`}>
+          <div className="flex flex-wrap justify-end gap-1">
+            <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void change("signin", () => connectGraph({ key: a.key, scope: "Mail.Read" }))}>Reconnect</Button>
+            {!a.scopes.includes("Mail.Send") && <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void change("signin", () => connectGraph({ key: a.key, scope: "Mail.Send" }))}>Enable sending</Button>}
+            {!a.scopes.includes("Mail.ReadWrite") && <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void change("signin", () => connectGraph({ key: a.key, scope: "Mail.ReadWrite" }))}>Enable mailbox drafts</Button>}
+            <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("disconnect", () => disconnectGraph(a.key))}>Disconnect</Button>
+          </div>
+        </Row>
+      ))}
+      {local.data?.desktop ? (
+        <Field label="Microsoft Entra application ID" hint="Use your organization’s desktop app registration with http://localhost/oauth/callback as a redirect URI.">
+          <div className="flex gap-2">
+            <Input aria-label="Microsoft application ID" size="sm" value={clientId} disabled={!!pending} onChange={(e) => setClientId(e.target.value)} />
+            <Button size="xs" variant="outline" disabled={!!pending || !clientId.trim()} onClick={() => void change("signin", () => connectGraph({ clientId }))}>Sign in</Button>
+          </div>
+        </Field>
+      ) : local.data ? <EmptyRow>Use the desktop app to sign in with Microsoft.</EmptyRow> : null}
+      {pending === "signin" ? <Row label="Finish signing in in your browser"><Button size="xs" variant="outline" onClick={() => void cancelGraph()}>Cancel</Button></Row> : null}
+      {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
+    </div>
+  );
+}
+
+const sendScope = "https://www.googleapis.com/auth/gmail.send";
+const draftsScope = "https://www.googleapis.com/auth/gmail.compose";
+
+function GmailConnection({ onChanged }: { onChanged: () => Promise<void> }) {
+  const local = useLoad(gmailStatus, [], "mail:gmail");
+  const [pending, setPending] = useState<"sign-in" | "disconnect" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const change = async (kind: NonNullable<typeof pending>, action: () => Promise<unknown>) => {
+    setPending(kind);
+    setError(null);
+    try { await action(); await Promise.all([local.reload(), onChanged()]); }
+    catch (reason) { setError(cleanMessage(reason)); }
+    finally { setPending(null); }
+  };
+  const connect = (input: Parameters<typeof connectGmail>[0]) => change("sign-in", () => connectGmail(input));
+  return <div>
+    {local.data?.accounts.map(({ key, email, scopes }) => <Row key={key} label={email} description={`${scopes.includes(sendScope) ? "Read and send" : "Read only"}${scopes.includes(draftsScope) ? " · Save drafts" : ""}`}>
+      <div className="flex flex-wrap justify-end gap-1">
+        <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({ key })}>Reconnect</Button>
+        {!scopes.includes(sendScope) ? <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({ key, scope: sendScope })}>Enable sending</Button> : null}
+        {!scopes.includes(draftsScope) ? <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({ key, scope: draftsScope })}>Enable mailbox drafts</Button> : null}
+        <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void connect({ key, replaceClient: true })}>Replace client JSON</Button>
+        <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("disconnect", () => disconnectGmail(key))}>Disconnect</Button>
+      </div>
+    </Row>)}
+    {local.data?.desktop ? <Row label="Connect a Gmail account" description="Use a Desktop app OAuth client file from a Google Cloud project with the Gmail API enabled.">
+      <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({})}>Choose client file</Button>
+    </Row> : local.data ? <EmptyRow>Use the desktop app to sign in to Gmail.</EmptyRow> : null}
+    {pending === "sign-in" ? <Row label="Finish signing in in your browser"><Button size="xs" variant="outline" onClick={() => void cancelGmail()}>Cancel</Button></Row> : null}
+    {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
+  </div>;
+}
+
+function StandardsConnection({ onChanged }: { onChanged: () => Promise<void> }) {
+  const local = useLoad(standardsMailStatus, [], "mail:standards");
+  const [email, setEmail] = useState("");
+  const [imap, setImap] = useState("");
+  const [smtp, setSmtp] = useState<{ key: string; server: string; port: 465 | 587 } | null>(null);
+  const [pending, setPending] = useState<"connect" | "update" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const change = async (kind: "connect" | "update", task: () => Promise<unknown>) => {
+    setPending(kind);
+    setError(null);
+    try {
+      await task();
+      await Promise.all([local.reload(), onChanged()]);
+    } catch (e) { setError(cleanMessage(e)); }
+    finally { setPending(null); }
+  };
+  return <div>
+    {local.data?.accounts.map((account) => <div key={account.key}>
+      <Row label={account.email} description={`IMAP ${account.imapHost} · ${account.smtpHost ? `SMTP ${account.smtpHost}:${account.smtpPort}` : "Read only"}`}>
+        <div className="flex flex-wrap justify-end gap-1">
+          <Button size="xs" variant="outline" disabled={!!pending || !local.data?.desktop}
+            onClick={() => void change("connect", () => connectStandardsMail({ key: account.key }))}>Reconnect IMAP</Button>
+          <Button size="xs" variant="outline" disabled={!!pending || !local.data?.desktop}
+            onClick={() => setSmtp({ key: account.key, server: account.smtpHost ?? "", port: account.smtpPort ?? 465 })}>
+            {account.smtpHost ? "Reconnect SMTP" : "Enable sending"}
+          </Button>
+          {account.smtpHost ? <Button size="xs" variant="ghost" disabled={!!pending}
+            onClick={() => void change("update", () => disableStandardsSmtp(account.key))}>Disable sending</Button> : null}
+          <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("update", async () => {
+            await disconnectStandardsMail(account.key);
+            if (smtp?.key === account.key) setSmtp(null);
+          })}>Disconnect</Button>
+        </div>
+      </Row>
+      {smtp?.key === account.key ? <Row label="SMTP server" description="Use the submission hostname and encrypted port given by your provider.">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Input aria-label="SMTP hostname" placeholder="smtp.example.com" size="compact" value={smtp.server}
+            disabled={!!pending} onChange={(e) => setSmtp({ ...smtp, server: e.target.value })} />
+          <SmallSelect label="SMTP port" value={String(smtp.port)} disabled={!!pending}
+            options={[{ value: "465", label: "465 · TLS" }, { value: "587", label: "587 · STARTTLS" }]}
+            onChange={(value) => setSmtp({ ...smtp, port: value === "587" ? 587 : 465 })} />
+          <Button size="xs" variant="outline" disabled={!!pending || !smtp.server.trim()} onClick={() => void change("connect", async () => {
+            await connectStandardsMail({ ...smtp, smtp: true });
+            setSmtp(null);
+          })}>Verify SMTP</Button>
+          <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => setSmtp(null)}>Cancel</Button>
+        </div>
+      </Row> : null}
+    </div>)}
+    {local.data?.desktop ? <Row label="Connect an IMAP account" description="Use a provider-issued app password in the desktop prompt. IMAP uses TLS on port 993.">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Input aria-label="Mail account email" type="email" placeholder="you@example.com" size="compact" value={email}
+          disabled={!!pending} onChange={(e) => setEmail(e.target.value)} />
+        <Input aria-label="IMAP hostname" placeholder="imap.example.com" size="compact" value={imap}
+          disabled={!!pending} onChange={(e) => setImap(e.target.value)} />
+        <Button size="xs" variant="outline" disabled={!!pending || !email.trim() || !imap.trim()} onClick={() => void change("connect", async () => {
+          await connectStandardsMail({ email, server: imap });
+          setEmail("");
+          setImap("");
+        })}>Connect IMAP</Button>
+      </div>
+    </Row> : null}
+    {pending === "connect" ? <Row label="Complete or cancel the app password prompt"><Spinner className="size-4" /></Row> : null}
+    {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
+  </div>;
+}
+
+const directMail = {
+  graph: { name: "Outlook or Microsoft 365", detail: "Requires a Microsoft Entra app registration.", Component: GraphConnection },
+  "google-mail": { name: "Gmail", detail: "Requires a Google Cloud OAuth client file.", Component: GmailConnection },
+  "imap-smtp": { name: "Other mail provider", detail: "Requires mail server settings and an app password.", Component: StandardsConnection },
+};
+type DirectApp = keyof typeof directMail;
+function isDirectApp(app: MailAppView["app"]): app is DirectApp {
+  return app === "graph" || app === "google-mail" || app === "imap-smtp";
+}
+
+function MailApps({ state }: { state: Loaded<MailView> }) {
+  const [advanced, setAdvanced] = useState(false);
+  const [current, setCurrent] = useState<DirectApp | null>(null);
+  const advancedId = useId();
+  const apps = state.data?.apps ?? [];
+  const note = apps.some((app) => !isDirectApp(app.app) && app.ok) && !apps.some((app) => app.enabled)
+    ? "Turn on a mail app to see its accounts."
+    : "Use a mail account for approved drafts and People.";
+  return (
+    <SettingsGroup label="Mail apps" note={note}
+      action={<Button size="xs" variant="ghost" aria-label="Refresh mail apps" onClick={() => void state.reload()}><Icon icon={icons.sync} />Refresh</Button>}>
+      <Loader state={state} errorTitle="Couldn’t read the mail settings" skeleton={<SkeletonRows count={2} className="px-3 py-2" />}>
+        {(view) => {
+          const devices = view.apps.filter((app) => !isDirectApp(app.app) && (app.enabled || app.state !== "not-installed"));
+          const direct = view.apps.filter((app): app is MailAppView & { app: DirectApp } => isDirectApp(app.app));
+          return (
+            <>
+              {devices.map((app) => <ConnectorRow key={app.app} app={app} onChanged={state.reload} />)}
+              {!devices.length ? <EmptyRow>No compatible mail app was found on this device.</EmptyRow> : null}
+              {direct.length ? (
+                <div>
+                  <Row label="Advanced account setup">
+                    <Button size="xs" variant="ghost" aria-expanded={advanced} aria-controls={advancedId} onClick={() => setAdvanced(!advanced)}>
+                      {advanced ? "Hide" : "Show"} <Icon icon={advanced ? icons.chevronUp : icons.chevronDown} />
+                    </Button>
+                  </Row>
+                  {advanced ? <RowDetail id={advancedId}>
+                    {direct.map((app) => {
+                      const { name, detail, Component } = directMail[app.app];
+                      const id = `${advancedId}-${app.app}`;
+                      return <div key={app.app}>
+                        <ServiceHeader icon={<AppMark app={app.app} className="size-4" />} name={name} tagline={detail} label={`Manage ${name}`}
+                          status={app.enabled ? { tone: "ready", text: "Connected" } : { tone: "neutral", text: "Not connected" }}
+                          setUp={app.enabled} open={current === app.app} panelId={id} onToggle={() => setCurrent(current === app.app ? null : app.app)} />
+                        <ServicePanel id={id} open={current === app.app}><Component onChanged={state.reload} /></ServicePanel>
+                      </div>;
+                    })}
+                  </RowDetail> : null}
+                </div>
+              ) : null}
+            </>
+          );
+        }}
+      </Loader>
+    </SettingsGroup>
+  );
+}
 
 function ConnectorRow({ app, onChanged }: { app: MailAppView; onChanged: () => Promise<void> }) {
   const [pending, setPending] = useState<boolean | null>(null);
@@ -64,10 +275,10 @@ function ConnectorRow({ app, onChanged }: { app: MailAppView; onChanged: () => P
       label={
         <span className="flex min-w-0 items-center gap-3">
           <AppMark app={app.app} className="size-6" />
-          <span className="min-w-0 truncate">{app.label}</span>
+          <span className="min-w-0 truncate">{app.app === "outlook-win" ? "Outlook (classic)" : app.label}</span>
         </span>
       }
-      description={pending === true ? <span className="ms-9 block">Asking {app.label} for its accounts…</span> : !app.ok && app.reason ? <span className="ms-9 block">{app.reason}</span> : undefined}
+      description={pending === true ? <span className="ms-9 block">Finding accounts…</span> : !app.ok && app.reason ? <span className="ms-9 block">{app.reason}</span> : undefined}
       below={error ? <FieldError className="ms-9">{error}</FieldError> : undefined}
     >
       {pending !== null ? <Spinner size="sm" tone="muted" /> : null}
@@ -76,11 +287,8 @@ function ConnectorRow({ app, onChanged }: { app: MailAppView; onChanged: () => P
   );
 }
 
-function AccountsGroup({ view, state, spaces }: { view: MailView; state: Loaded<MailView>; spaces: SpaceLite[] }) {
+function AccountsGroup({ view, accounts, state, spaces }: { view: MailView; accounts: MailSettings["known"]; state: Loaded<MailView>; spaces: SpaceLite[] }) {
   const [refreshing, setRefreshing] = useState(false);
-  const s = view.settings;
-  const accounts = s.known.filter((a) => s.connectors[a.app] === true);
-  const anyOn = view.apps.some((a) => a.enabled);
   const refresh = async () => {
     setRefreshing(true);
     try {
@@ -115,21 +323,17 @@ function AccountsGroup({ view, state, spaces }: { view: MailView; state: Loaded<
     <SettingsGroup
       label="Accounts"
       action={
-        anyOn ? (
-          <Button size="xs" variant="ghost" onClick={() => void refresh()} pending={refreshing}>
-            <Icon icon={icons.sync} />
-            Refresh
-          </Button>
-        ) : null
+        <Button size="xs" variant="ghost" onClick={() => void refresh()} pending={refreshing}>
+          <Icon icon={icons.sync} />
+          Refresh
+        </Button>
       }
     >
-      {!anyOn ? (
-        <EmptyRow>Turn on a mail app to see its accounts.</EmptyRow>
-      ) : accounts.length === 0 ? (
-        <EmptyRow>No accounts found in your mail apps.</EmptyRow>
+      {accounts.length === 0 ? (
+        <EmptyRow>Open your mail app and sign in, then refresh.</EmptyRow>
       ) : (
         accounts.map((a) => {
-          const reach = s.access[a.key] ?? [];
+          const reach = view.settings.access[a.key] ?? [];
           return (
             <div key={a.key} className="flex min-h-12 items-center gap-3 py-1.5 ps-3 pe-2">
               <MailMark provider={a.provider} decorative={false} />
@@ -167,98 +371,25 @@ function useMailSetting(state: Loaded<MailView>) {
   return { pending, save };
 }
 
-function ShortcutsGroup({ spaces }: { spaces: SpaceLite[] }) {
-  const active = useNav((s) => s.activeSpace);
-  const state = useLoad(() => getShortcuts(), [], "mail:shortcuts");
-  const [space, setSpace] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [saving, setSaving] = useState<string | null>(null);
-  const chosen = space ?? (spaces.some((s) => s.id === active) ? active : spaces[0]?.id) ?? null;
-  useEffect(() => setQuery(""), [chosen]);
-  const allowedMap = (state.data?.allowed && !Array.isArray(state.data.allowed) ? state.data.allowed : {}) as Record<string, string[]>;
-  const allowed = chosen ? (allowedMap[chosen] ?? []) : [];
-  const toggle = async (name: string, on: boolean) => {
-    if (!chosen || !state.data) return;
-    const before = state.data;
-    const next = on ? [...allowed, name] : allowed.filter((n) => n !== name);
-    state.setData({ ...before, allowed: { ...allowedMap, [chosen]: next } });
-    setSaving(name);
-    try {
-      const r = await setAllowedShortcuts(chosen, next);
-      state.setData({ ...before, allowed: r.allowed });
-    } catch (e) {
-      state.setData(before);
-      toast.error("Couldn’t change that shortcut", cleanMessage(e));
-    } finally {
-      setSaving(null);
-    }
-  };
-  return (
-    <SettingsGroup
-      label={
-        <span className="inline-flex items-center gap-1.5">
-          <AppMark app="shortcuts" className="size-4" />
-          Shortcuts agents may run
-        </span>
-      }
-      action={spaces.length ? <SpaceSelect value={chosen} onChange={setSpace} spaces={spaces} label="Space" className="h-7 w-36 sm:min-h-6" /> : null}>
-      <Loader state={state} errorTitle="Couldn’t list your shortcuts" skeleton={<SkeletonRows count={3} className="px-3 py-2" />}>
-        {(d) => {
-          if (d.error && !d.names.length) return <EmptyRow>{d.error}</EmptyRow>;
-          if (!d.names.length) return <EmptyRow>No shortcuts in the Shortcuts app.</EmptyRow>;
-          if (!chosen) return <EmptyRow>Make a space first.</EmptyRow>;
-          const q = query.trim().toLowerCase();
-          // Ticked ones first, so what a space may run is visible without scrolling.
-          const names = d.names.filter((n) => !q || n.toLowerCase().includes(q)).sort((a, b) => Number(allowed.includes(b)) - Number(allowed.includes(a)) || a.localeCompare(b));
-          return (
-            <>
-              {d.names.length > 8 ? (
-                <div className="relative px-3 py-2">
-                  <Icon icon={icons.search} className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-5.5 z-10 size-3.5 text-muted-foreground" />
-                  <Input size="sm" value={query} placeholder="Search shortcuts" aria-label="Search shortcuts" className="*:data-[slot=input]:ps-8" onChange={(e) => setQuery(e.target.value)} />
-                </div>
-              ) : null}
-              <div className="max-h-80 divide-y overflow-y-auto">
-                {names.map((n) => {
-                  const id = `shortcut-${n}`;
-                  return (
-                    <label key={n} htmlFor={id} className="flex min-h-9 cursor-pointer items-center gap-3 px-3 py-1.5 hover:bg-accent">
-                      <Checkbox id={id} checked={allowed.includes(n)} disabled={saving === n} onCheckedChange={(v) => void toggle(n, v === true)} />
-                      <span className="min-w-0 flex-1 truncate text-sm">{n}</span>
-                      {saving === n ? <Spinner size="sm" tone="muted" /> : null}
-                    </label>
-                  );
-                })}
-                {names.length === 0 ? <EmptyRow>No shortcut matches “{query.trim()}”.</EmptyRow> : null}
-              </div>
-            </>
-          );
-        }}
-      </Loader>
-    </SettingsGroup>
-  );
-}
-
 export function MailSection() {
   const spaces = useSpaceList();
   const state = useLoad(mailSettings, [], "mail:settings");
   const { pending, save } = useMailSetting(state);
+  const enabled = new Set(state.data?.apps.filter((app) => app.enabled).map((app) => app.app));
+  const accounts = state.data?.settings.known.filter((account) => enabled.has(account.app)) ?? [];
   return (
     <>
-      <SettingsGroup label="Mail apps">
-        <Loader state={state} errorTitle="Couldn’t read the mail settings" skeleton={<SkeletonRows count={2} className="px-3 py-2" />}>
-          {(v) => (v.apps.length ? v.apps.map((a) => <ConnectorRow key={a.app} app={a} onChanged={state.reload} />) : <EmptyRow>No mail app can be used on this computer.</EmptyRow>)}
-        </Loader>
-      </SettingsGroup>
+      <ProviderConnectors spaces={spaces} />
+      <MailApps state={state} />
 
-      {state.data ? (
+      {state.data && enabled.size > 0 ? <AccountsGroup view={state.data} accounts={accounts} state={state} spaces={spaces} /> : null}
+
+      {state.data && accounts.length > 0 ? (
         <>
-          <AccountsGroup view={state.data} state={state} spaces={spaces} />
-
           <SettingsGroup label="Sending">
             <SwitchRow
-              label="Let agents send mail"
-              description={state.data.settings.allowSend ? undefined : "Agents can only write drafts."}
+              label="Allow sending after approval"
+              description="Press Send on a draft to start the countdown."
               checked={state.data.settings.allowSend}
               pending={pending === "allowSend"}
               onCheckedChange={(v) => void save("allowSend", { allowSend: v })}
@@ -299,8 +430,8 @@ export function MailSection() {
           </SettingsGroup>
         </>
       ) : null}
+      {state.data?.shortcuts ? <ShortcutsGroup spaces={spaces} /> : null}
 
-      <ShortcutsGroup spaces={spaces} />
     </>
   );
 }

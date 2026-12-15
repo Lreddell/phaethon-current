@@ -27,6 +27,7 @@ import { MESSAGES_TOOL_NAMES, messagesDetail, messagesLabel, messagesTarget, mes
 import { MAIL_TOOL_NAMES, mailDetail, mailLabel, mailTarget, mailToolNamed, mailTools, runMailTool } from "../../mail/tools.ts";
 // ---- end mail tools ----
 import { allowedShortcuts, runShortcut } from "../../shortcuts/shortcuts.ts";
+import { SHORTCUT_INPUT_LIMIT } from "../../../shared/workflows.ts";
 import { addSchedule, describeSchedule } from "../../jobs/schedules.ts";
 import { runWebTool, WEB_FETCH, WEB_SEARCH, WEB_TOOL_NAMES, webDetail, webLabel, webTarget } from "../../web/tools.ts";
 // Live course updates (lms/live.ts): announcements and what's coming up, read from the course site.
@@ -167,10 +168,10 @@ export const SCHEDULE_TASK: ToolDef = {
 export function shortcutTool(names: string[]): ToolDef {
   return {
     name: "run_shortcut",
-    description: `Run one of the user's Shortcuts (from the Shortcuts app) that they allowed for this space, with text input, and get its text output. Allowed: ${names.map((n) => `"${n}"`).join(", ")}. Say what it will do before running one that changes something.`,
+    description: `Request an Apple Shortcut the user granted to this Space. Phaethon shows the shortcut and its text input for confirmation before running it. Allowed: ${names.map((n) => `"${n}"`).join(", ")}.`,
     input_schema: {
       type: "object",
-      properties: { name: { type: "string", enum: names }, input: { type: "string" } },
+      properties: { name: { type: "string", enum: names }, input: { type: "string", maxLength: SHORTCUT_INPUT_LIMIT } },
       required: ["name"],
       additionalProperties: false,
     },

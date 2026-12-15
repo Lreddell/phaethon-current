@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { RowHighlightGroup } from "@/components/ui/row-highlight";
+import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { PrivacySection } from "@/features/telemetry/Privacy";
 import { AboutSection } from "./AboutSection";
@@ -26,9 +27,11 @@ const NotificationsSection = lazy(() => import("./NotificationsSection").then((m
 const MemorySection = lazy(() => import("./life/MemorySection").then((m) => ({ default: m.MemorySection })));
 const PeopleSection = lazy(() => import("./life/PeopleSection").then((m) => ({ default: m.PeopleSection })));
 const MailSection = lazy(() => import("./life/MailSection").then((m) => ({ default: m.MailSection })));
+const CalendarSection = lazy(() => import("./life/CalendarSection").then((m) => ({ default: m.CalendarSection })));
 const MessagesSection = lazy(() => import("./life/MessagesSection").then((m) => ({ default: m.MessagesSection })));
 const McpSection = lazy(() => import("./mcp/McpSection").then((m) => ({ default: m.McpSection })));
 const AutomationsSection = lazy(() => import("./life/AutomationsSection").then((m) => ({ default: m.AutomationsSection })));
+const DesktopSection = lazy(() => import("./DesktopSection").then((m) => ({ default: m.DesktopSection })));
 
 /**
  * Settings is a page inside the shell (docs/UI-REBUILD.md › Settings, after
@@ -42,6 +45,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "general", label: "General", icon: icons.mode, group: "Preferences" },
   { id: "appearance", label: "Appearance", icon: icons.appearance, group: "Preferences" },
   { id: "notifications", label: "Notifications", icon: icons.notifications, group: "Preferences" },
+  ...(platform() === "win32" ? [{ id: "desktop", label: "Desktop integrations", icon: icons.folderOpen, group: "Preferences" } as const] : []),
   { id: "models", label: "AI & Models", icon: icons.model, group: "Models" },
   { id: "mcp", label: "MCP servers", icon: icons.server, group: "Models" },
   { id: "spaces", label: "Spaces", icon: icons.deck, group: "Workspace" },
@@ -49,6 +53,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "memory", label: "Memory", icon: icons.memory, group: "You" },
   { id: "people", label: "People", icon: icons.people, group: "You" },
   { id: "mail", label: "Mail & connectors", icon: icons.mail, group: "You" },
+  { id: "calendar", label: "Calendar", icon: icons.event, group: "You" },
   { id: "messages", label: "Messages", icon: icons.message, group: "You" },
   { id: "automations", label: "Automations", icon: icons.automation, group: "You" },
   { id: "privacy", label: "Privacy", icon: icons.locked, group: "Phaethon" },
@@ -211,6 +216,10 @@ function Body({ section }: { section: SettingsSection }) {
       return <PrivacySection />;
     case "general":
       return <GeneralSection />;
+    case "calendar":
+      return <Suspense fallback={null}><CalendarSection /></Suspense>;
+    case "desktop":
+      return <Suspense fallback={null}><DesktopSection /></Suspense>;
     case "models":
     case "providers":
     case "agents":
