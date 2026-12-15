@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   prepare:
+    if: github.repository == 'jerynv/phaethon'
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.plan.outputs.run }}

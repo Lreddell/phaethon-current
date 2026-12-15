@@ -6,6 +6,8 @@ export const experiments = {
   folders: ["Chat folders", "Group conversations in the sidebar."],
   courses: ["Automatic course folders", "Show a folder for each course this space can access."],
   spaceDelete: ["Space deletion", "Show Delete space in space settings."],
+  canvas: ["Course updates", "Show one-click updates in Courses and the Canvas reminder in chat."],
+  sync: ["Canvas sync progress", "Show background progress in chat and Courses."],
   voice: ["Chat dictation", "Show the microphone beside the attachment button."],
 } as const;
 
