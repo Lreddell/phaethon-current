@@ -120,7 +120,6 @@ function renameTo(space: string, thread: ThreadRow, title: string | null) {
 export function ThreadMenuItems({ itemKey, space, thread, Item, Separator }: { itemKey: string; space: string; thread: ThreadRow; Item: typeof MenuItem; Separator: typeof MenuSeparator }) {
   const list = useList();
   const state = useRowState(space, thread);
-  const canFile = useFeature("folders");
   const folders = useFeature("folders");
   const a = threadActions(list, itemKey, space, thread, state === "working" || state === "waiting");
   return (
@@ -195,6 +194,7 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (title: str
 export type RowProps = { itemKey: string; space: string; thread: ThreadRow; active: boolean; renaming: boolean; menuOpen: boolean };
 
 function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen }: RowProps) {
+  const canFile = useFeature("folders");
   const list = useList();
   const state = useRowState(space, thread);
   const busy = state === "working" || state === "waiting";
