@@ -4,14 +4,15 @@
  * space: this side only exists to say no early and in plain words.
  */
 
-export type AttachmentKind = "image" | "pdf" | "word" | "text";
+export type AttachmentKind = "image" | "pdf" | "word" | "text" | "file";
 
 const MB = 1024 * 1024;
 export const LIMITS: Record<AttachmentKind, { bytes: number; label: string }> = {
   image: { bytes: 5 * MB, label: "5 MB for images" },
   pdf: { bytes: 30 * MB, label: "30 MB for PDFs" },
-  word: { bytes: 10 * MB, label: "10 MB for Word documents" },
-  text: { bytes: 1 * MB, label: "1 MB for text and code files" },
+  word: { bytes: 30 * MB, label: "30 MB for Word documents" },
+  file: { bytes: 30 * MB, label: "30 MB per message" },
+  text: { bytes: 30 * MB, label: "30 MB per message" },
 };
 export const MAX_FILES = 10;
 
@@ -39,15 +40,15 @@ const extension = (name: string) => {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 };
 
-export function attachmentKind(file: { name: string; type: string }): AttachmentKind | null {
+export function attachmentKind(file: { name: string; type: string }): AttachmentKind {
   const type = file.type.toLowerCase();
   const ext = extension(file.name);
-  if (IMAGE_TYPES.has(type) || ext in IMAGE_EXTENSIONS) return "image";
+  if (IMAGE_TYPES.has(type) || Object.hasOwn(IMAGE_EXTENSIONS, ext)) return "image";
   if (type === "application/pdf" || ext === "pdf") return "pdf";
   if (type === WORD_TYPE || ext === "docx") return "word";
   if (type.startsWith("text/") || type === "application/json") return "text";
-  if (BINARY_EXTENSIONS.has(ext)) return null;
-  if (type.startsWith("image/") || type.startsWith("audio/") || type.startsWith("video/")) return null;
+  if (BINARY_EXTENSIONS.has(ext)) return "file";
+  if (type.startsWith("image/") || type.startsWith("audio/") || type.startsWith("video/")) return "file";
   return "text";
 }
 
@@ -59,16 +60,14 @@ export function mediaTypeOf(file: { name: string; type: string }): string {
   if (kind === "pdf") return "application/pdf";
   if (kind === "word") return WORD_TYPE;
   if (kind === "image") return IMAGE_TYPES.has(file.type) ? file.type : (IMAGE_EXTENSIONS[ext] ?? file.type);
-  return file.type;
+  return ext === "zip" ? "application/zip" : "application/octet-stream";
 }
-
-const KINDS_SENTENCE = "Attach images, PDFs, Word documents, or text or code files.";
 
 /** Why `file` cannot be attached, in a sentence, or null if it can. */
 export function attachmentProblem(file: { name: string; type: string; size: number }): string | null {
   const kind = attachmentKind(file);
-  if (!kind) return `${file.name} can’t be attached. ${KINDS_SENTENCE}`;
-  if (file.size > LIMITS[kind].bytes) return `${file.name} is too large (the limit is ${LIMITS[kind].label}).`;
+  const limit = LIMITS[kind];
+  if (file.size > limit.bytes) return `${file.name} is too large (the limit is ${limit.label}).`;
   if (file.size === 0) return `${file.name} is empty.`;
   return null;
 }
@@ -85,21 +84,13 @@ export function listNames(names: string[]) {
 export function admit<T extends { name: string; type: string; size: number }>(files: T[], room: number): { ok: T[]; problems: string[] } {
   const ok: T[] = [];
   const problems: string[] = [];
-  const unsupported: string[] = [];
   const over: string[] = [];
   for (const f of files) {
-    const kind = attachmentKind(f);
-    if (!kind) {
-      unsupported.push(f.name);
-      continue;
-    }
     const p = attachmentProblem(f);
     if (p) problems.push(p);
     else if (ok.length < room) ok.push(f);
     else over.push(f.name);
   }
-  if (unsupported.length === 1) problems.unshift(`${unsupported[0]} can’t be attached. ${KINDS_SENTENCE}`);
-  else if (unsupported.length > 1) problems.unshift(`${unsupported.length} files can’t be attached: ${listNames(unsupported)}. ${KINDS_SENTENCE}`);
   if (over.length) problems.push(`A message can carry up to ${MAX_FILES} files, so ${listNames(over)} ${over.length === 1 ? "wasn’t" : "weren’t"} added.`);
   return { ok, problems };
 }

@@ -178,7 +178,7 @@ describe("attachments", () => {
   test("kinds, limits and words", () => {
     expect(attachmentKind({ name: "a.PNG", type: "" })).toBe("image");
     expect(attachmentKind({ name: "Cargo.toml", type: "" })).toBe("text");
-    expect(attachmentKind({ name: "x.zip", type: "application/zip" })).toBeNull();
+    expect(attachmentKind({ name: "x.zip", type: "application/zip" })).toBe("file");
     expect(mediaTypeOf({ name: "notes.rs", type: "" })).toBe("text/plain");
     expect(mediaTypeOf({ name: "a.jpg", type: "" })).toBe("image/jpeg");
     expect(attachmentProblem({ name: "big.png", type: "image/png", size: 6 * 1024 * 1024 })).toBe("big.png is too large (the limit is 5 MB for images).");
@@ -191,9 +191,8 @@ describe("attachments", () => {
   test("a batch is admitted up to the room left, the rest said in words", () => {
     const f = (name: string, size = 10) => ({ name, type: "", size });
     const out = admit([f("a.txt"), f("b.zip"), f("c.exe"), f("d.md"), f("e.md")], 2);
-    expect(out.ok.map((x) => x.name)).toEqual(["a.txt", "d.md"]);
-    expect(out.problems[0]).toBe("2 files can’t be attached: b.zip and c.exe. Attach images, PDFs, Word documents, or text or code files.");
-    expect(out.problems[1]).toBe("A message can carry up to 10 files, so e.md wasn’t added.");
+    expect(out.ok.map((x) => x.name)).toEqual(["a.txt", "b.zip"]);
+    expect(out.problems).toEqual(["A message can carry up to 10 files, so c.exe, d.md and e.md weren’t added."]);
   });
 });
 
