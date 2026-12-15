@@ -2,7 +2,8 @@ import { accountsFor } from "../mail/access.ts";
 import { mailGuidance } from "../mail/tools.ts";
 import { conversationsFor } from "../messages/access.ts";
 import { messagesGuidance } from "../messages/tools.ts";
-import { MENTION, describePerson, mentionedIds, peopleFor, personRefs, type Person } from "../people/people.ts";
+import { describeIn } from "../people/scope.ts";
+import { MENTION, mentionedIds, peopleFor, personRefs, type Person } from "../people/people.ts";
 import { describeItem, formatWhen, itemsFor, memorySettings } from "./items.ts";
 import { peopleNamed, selectRelevant } from "./relevance.ts";
 
@@ -102,7 +103,7 @@ export function memoryPromptSection(space: string, ctx: TurnContext | undefined,
       .slice(0, 2);
     if (named.length) {
       const cards = peopleFor(space).filter((p) => named.includes(p.id));
-      if (cards.length) parts.push(`## People this message mentions\n\n${cards.map((p) => describePerson(p, 6)).join("\n\n")}`);
+      if (cards.length) parts.push(`## People this message mentions\n\n${cards.map((p) => describeIn(p, space, 6)).join("\n\n")}`);
     }
   }
   return parts.join("\n\n");
@@ -131,7 +132,7 @@ function mentionSection(space: string, cards: Person[]): string {
     const texts = conversations.filter((c) => c.members.some((m) => m.personId === p.id));
     for (const c of texts.slice(0, 4)) more.push(`- Messages: ${c.group ? `the group “${c.name}”` : "your conversation"} ref=${c.ref} (messages_read for what was said)`);
     if (mail && p.emails.length) more.push(`- Mail: mail_search with from ${p.emails[0]} (and mailbox sent for what the user sent them)`);
-    return `${describePerson(p, 30)}${more.length ? `\nMore of your history with them:\n${more.join("\n")}` : ""}`;
+    return `${describeIn(p, space, 30)}${more.length ? `\nMore of your history with them:\n${more.join("\n")}` : ""}`;
   });
   return `## People the user @mentioned\n\nThe user picked these people from People themselves (written @[Name](person:id) in their message), so they mean exactly them: don't look them up again or ask who. When the request is about your history with them, read the conversations and mail listed before answering.\n\n${blocks.join("\n\n")}`;
 }

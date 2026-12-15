@@ -18,7 +18,8 @@ import {
 } from "../../memory/items.ts";
 import { addNotice, readProfile } from "../../memory/profile.ts";
 import { contentWords, scoreItems, stem } from "../../memory/relevance.ts";
-import { CHANNELS, describePerson, findPeople, logInteraction, newPerson, normalEmail, personRefs, readPerson, savePerson, canSee, type Channel_, type Person } from "../../people/people.ts";
+import { CHANNELS, allPeople, findByEmail, findByHandle, findPeople, logInteraction, mergeDuplicates, newPerson, normalEmail, personRefs, readPerson, savePerson, canSee, shareWith, type Channel_, type Person } from "../../people/people.ts";
+import { describeIn } from "../../people/scope.ts";
 import { mailEnabledFor } from "../../mail/access.ts";
 import { messagesEnabledFor } from "../../messages/access.ts";
 import { MESSAGES_TOOL_NAMES, messagesDetail, messagesLabel, messagesTarget, messagesToolNamed, messagesTools, runMessagesTool } from "../../messages/tools.ts";
@@ -387,7 +388,7 @@ async function recall(ctx: LifeCtx, i: Record<string, unknown>): Promise<LifeRes
   }
   if (profileHits.length) out.push(`## Profile\n${profileHits.slice(0, 10).join("\n")}`);
   const people = findPeople(ctx.space, query).slice(0, 3);
-  if (people.length) out.push(`## People\n${people.map((p) => describePerson(p, 6)).join("\n\n")}`);
+  if (people.length) out.push(`## People\n${people.map((p) => describeIn(p, ctx.space, 6)).join("\n\n")}`);
   const words = contentWords(query).slice(0, 4);
   const hits = new Map<string, { title: string; updated: number; n: number; snips: string[] }>();
   for (const w of words.length ? words : [query]) {
@@ -416,7 +417,7 @@ function person(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
   const found = findPeople(ctx.space, q).slice(0, 3);
   if (!found.length) return { text: `No one this space knows matches “${q}”. Ask the user who they mean, and add them with update_person.`, records: [] };
   const mailHint = mailEnabledFor(ctx.space) ? "\n\nFor their full email history use mail_search with from set to their address (and mailbox sent for what the user sent them)." : "";
-  return { text: found.map((p) => describePerson(p)).join("\n\n---\n\n") + mailHint, records: [] };
+  return { text: found.map((p) => describeIn(p, ctx.space)).join("\n\n---\n\n") + mailHint, records: [] };
 }
 
 function updatePerson(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
@@ -424,15 +425,30 @@ function updatePerson(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
   const note = optLine(i.note);
   if (note) guardText(note, undefined, "person note");
   let p: Person | null = null;
+  let made = false;
   if (typeof i.id === "string" && i.id) {
     p = readPerson(i.id);
     if (!p || !canSee(p, ctx.space)) throw new Refusal(`no person with id ${i.id} is visible in this space`);
   } else {
     const name = line(i.name, "name or id", 120);
     p = findPeople(ctx.space, name).find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? null;
-    if (!p) p = newPerson({ name }, ctx.space, "agent");
+    // Someone another space already has a card for (the same email or number, or the same full name)
+    // is that card, now seen here too, never a second one.
+    if (!p) {
+      const emails = Array.isArray(i.emails) ? i.emails.filter((e): e is string => typeof e === "string") : [];
+      const phones = Array.isArray(i.phones) ? i.phones.filter((e): e is string => typeof e === "string") : [];
+      const same =
+        emails.map((e) => findByEmail(e)).find(Boolean) ??
+        phones.map((n) => findByHandle(n)).find(Boolean) ??
+        (name.trim().split(/\s+/).length > 1 ? allPeople().find((x) => x.name.toLowerCase() === name.toLowerCase()) : undefined);
+      if (same) p = shareWith(same, ctx.space);
+    }
+    if (!p) {
+      p = newPerson({ name }, ctx.space, "agent");
+      made = true;
+    }
   }
-  const created = p.interactions.length === 0 && p.updated === p.created && p.source === "agent";
+  const created = made;
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim()) : []);
   const changes: string[] = [];
   const aliases = strs(i.aliases).filter((a) => !p!.aliases.some((x) => x.toLowerCase() === a.toLowerCase()));
@@ -470,6 +486,8 @@ function updatePerson(ctx: LifeCtx, i: Record<string, unknown>): LifeResult {
     changes.push("a note");
   }
   p = savePerson(p);
+  // An email or number just added may be one another card has: they become one card.
+  if (mergeDuplicates()) p = readPerson(p.id) ?? p;
   const inter = i.interaction as Record<string, unknown> | undefined;
   if (inter && typeof inter.summary === "string" && inter.summary.trim()) {
     const at = parseTime(inter.at, "interaction.at") ?? Date.now();

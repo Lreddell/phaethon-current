@@ -8,7 +8,8 @@ import { setConnectors, updateMailSettings } from "../mail/access.ts";
 import { FakeMail } from "../mail/fake.ts";
 import { mailToPeople } from "../jobs/builtin.ts";
 import { addNotice, noticedIn, profilesForPrompt, readProfile, removeNotice, VAULT_NOTICED, writeProfile } from "../memory/profile.ts";
-import { allPeople, findByEmail, findPeople, newPerson, readPerson } from "./people.ts";
+import { allPeople, findByEmail, findByHandle, findPeople, historyIn, mergeDuplicates, newPerson, readPerson } from "./people.ts";
+import { runLifeTool } from "../agent/tools/life.ts";
 
 const env = tempHome();
 const file = path.join(os.tmpdir(), `phaethon-people-${process.pid}.json`);
@@ -110,5 +111,42 @@ describe("profile editor split", () => {
     expect(splitProfile({ kind: "space", space: "school" })).toMatchObject({ mine: "Casual, first names.\nNever use em dashes.", noticed: ["Likes lists", "Plans on Sundays"] });
     // A fresh profile: no template text leaks into the editor.
     expect(splitProfile({ kind: "space", space: "work" }).mine).not.toContain("<!--");
+  });
+});
+
+describe("one card per person", () => {
+  it("an agent in another space adds to the card a space it can't see already has, instead of making a second", async () => {
+    newPerson({ name: "Riley Chen", relation: "TA", emails: ["riley@uni.edu"] }, "school", "agent");
+    const r = await runLifeTool("update_person", { name: "Riley Chen", emails: ["riley@uni.edu"], relation: "coworker" }, { space: "work", thread: "t1", signal: new AbortController().signal });
+    expect(r.text).toMatch(/Updated Riley Chen \[riley-chen\]/);
+    expect(allPeople().filter((p) => p.name === "Riley Chen")).toHaveLength(1);
+    expect(readPerson("riley-chen")?.spaces).toEqual(["school", "work"]);
+  });
+
+  it("cards made twice become one, kept by the old id too, with both histories", () => {
+    const a = newPerson({ name: "Jo Park", emails: ["jo@x.com"], phones: ["(812) 555-0199"], interactions: [{ at: 1, channel: "chat", summary: "lab", ref: { space: "school", thread: "t" } }, { at: 3, channel: "other", summary: "met" }] }, "school", "agent");
+    const b = newPerson({ name: "Jo Park", emails: ["JO@x.com"], notes: ["Prefers mornings"], interactions: [{ at: 2, channel: "email", summary: "shift", ref: { account: "fake:work", message: "m1" } }] }, "work", "agent");
+    const c = newPerson({ name: "Joanne Park", phones: ["812.555.0199"] }, "life", "mail");
+    expect(mergeDuplicates()).toBe(2);
+    const kept = readPerson(a.id)!;
+    expect(readPerson(b.id)?.id).toBe(a.id);
+    expect(readPerson(c.id)?.id).toBe(a.id);
+    expect(kept.spaces.sort()).toEqual(["life", "school", "work"]);
+    expect(kept.aliases).toContain("Joanne Park");
+    expect(kept.notes).toEqual(["Prefers mornings"]);
+    expect(kept.interactions.map((i) => i.summary)).toEqual(["lab", "shift", "met"]);
+    // Each space is shown its own part of the history.
+    expect(historyIn(kept, "school", []).map((i) => i.summary)).toEqual(["lab", "met"]);
+    expect(historyIn(kept, "work", ["fake:work"]).map((i) => i.summary)).toEqual(["shift", "met"]);
+    expect(mergeDuplicates()).toBe(0);
+  });
+
+  it("a number or address two cards share finds the one the space can see", () => {
+    newPerson({ name: "Sam School", phones: ["(812) 555-0177"] }, "school", "user");
+    const w = newPerson({ name: "Sam Work", phones: ["8125550177"] }, "work", "user");
+    expect(findByHandle("+18125550177", "work")?.id).toBe(w.id);
+    newPerson({ name: "Ali School", emails: ["ali@x.com"] }, "school", "user");
+    const aw = newPerson({ name: "Ali Work", emails: ["ali@x.com"] }, "work", "user");
+    expect(findByEmail("ali@x.com", "work")?.id).toBe(aw.id);
   });
 });
