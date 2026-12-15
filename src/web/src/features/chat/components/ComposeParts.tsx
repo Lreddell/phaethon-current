@@ -57,9 +57,9 @@ export const inlineField = "min-w-0 bg-transparent text-sm outline-none [&_input
 /** One labelled line of a compose surface: 36 px high, wrapping rows 4 px apart. The label stays beside the first row when the value wraps. */
 export function Line({ label, children, htmlFor, className, end }: { label?: string; children: React.ReactNode; htmlFor?: string; className?: string; end?: React.ReactNode }) {
   return (
-    <div className={cn("flex min-w-0 items-start gap-2 border-t px-4 py-1", className)}>
+    <div className={cn("flex min-w-0 items-start gap-1.5 border-t px-4 py-0.5", className)}>
       {label ? (
-        <label htmlFor={htmlFor} className="flex h-7 w-8 shrink-0 items-center text-muted-foreground text-xs">
+        <label htmlFor={htmlFor} className="flex h-7 shrink-0 items-center text-muted-foreground text-xs">
           {label}
         </label>
       ) : null}
