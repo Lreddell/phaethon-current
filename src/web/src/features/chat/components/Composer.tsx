@@ -10,6 +10,7 @@ import { icons } from "@/components/icons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { FileIcon, kindOfName } from "@/features/viewer/FileIcon";
+import { useRecording } from "@/features/record/session";
 import { SpeechInput } from "@/features/speech/SpeechInput";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Menu, MenuGroup, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuTrigger } from "@/components/ui/menu";
@@ -19,7 +20,7 @@ import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { tutorModeSet, tutorModesList, type ModelPick, type TutorMode, type Upload } from "../api";
 import { groupIdOf, targetForGroup, useCatalog } from "../catalog";
-import { admit, formatBytes, MAX_FILES, mediaTypeOf, toBase64 } from "../lib/attachments";
+import { admit, attachmentKind, formatBytes, MAX_FILES, mediaTypeOf, toBase64 } from "../lib/attachments";
 import type { Attachment } from "../lib/timeline";
 import { useChats, useSpaceChat } from "../store";
 import { mentionText, rankCommands, rankFiles, rankPeople, replaceTrigger, triggerAt } from "../lib/composer-menu";
@@ -153,6 +154,9 @@ function TutorPicker({ mode, setMode, disabled }: { mode: TutorMode; setMode: (m
 /** A file waiting to be sent, as a pill (ref 8a83: "image.png ×"): thumbnail or kind glyph, name, size, remove. */
 function PendingChip({ p, onRemove }: { p: Pending; onRemove: () => void }) {
   const kind = kindOfName(p.file.name);
+  const media = mediaTypeOf(p.file);
+  const detail = media === "application/zip" ? " · Includes a limited preview of readable text"
+    : attachmentKind(p.file) === "file" ? " · Saved in this space as a file reference" : "";
   return (
     <motion.div
       layout="position"
@@ -161,7 +165,7 @@ function PendingChip({ p, onRemove }: { p: Pending; onRemove: () => void }) {
       exit={{ opacity: 0, scale: 0.9 }}
       transition={{ type: "spring", stiffness: 480, damping: 36 }}
       className="group/chip flex h-8 max-w-56 items-center gap-2 rounded-full border bg-card pr-1 pl-1.5 text-sm"
-      title={`${p.file.name} · ${formatBytes(p.file.size)}`}
+      title={`${p.file.name} · ${formatBytes(p.file.size)}${detail}`}
     >
       {p.previewUrl ? (
         <img src={p.previewUrl} alt="" className="size-5 shrink-0 rounded-full object-cover" />
@@ -419,10 +423,14 @@ export function Composer({
   const add = useCallback(
     (list: File[]) => {
       const { ok, problems } = admit(list, MAX_FILES - files.length - kept.length);
+      if ([...files.map((p) => p.file), ...ok].reduce((total, f) => total + f.size, 0) > 30 * 1024 * 1024) {
+        setProblem("Choose fewer files. A message can carry up to 30 MB.");
+        return;
+      }
       setProblem(problems[0] ?? null);
       setFiles((cur) => [...cur, ...ok.map(pending)]);
     },
-    [files.length, kept.length],
+    [files, kept.length],
   );
 
   const pick = chat.pick?.pick;
@@ -436,7 +444,9 @@ export function Composer({
   }, [group, loadModels]);
   const busy = chat.running;
   const hasContent = text.trim().length > 0 || files.length > 0 || kept.length > 0;
-  const canSend = status === "open" && hasContent && !(busy && edit);
+  const speechKey = JSON.stringify([space.id, draftKey, edit?.index, queueEditing]);
+  const dictating = useRecording((s) => s.dictation === speechKey);
+  const canSend = !dictating && status === "open" && hasContent && !(busy && edit);
 
   // The plan of the coding agent that answers here: a quiet line from 80% of a window, and one question before sending from 95%.
   const windows = usePlanUsage(pick?.backend, busy);
@@ -648,19 +658,19 @@ export function Composer({
         />
         <div className="flex items-center gap-1 px-2.5 pb-2.5">
           <Tooltip>
-            <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
+            <TooltipTrigger render={<Button className={dictating ? "hidden" : undefined} variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
               <Icon icon={icons.attach} />
             </TooltipTrigger>
-            <TooltipPopup>Attach files · images, PDFs, Word, text</TooltipPopup>
+            <TooltipPopup>Attach files · up to 30 MB per message</TooltipPopup>
           </Tooltip>
           <input ref={picker} type="file" multiple hidden onChange={(e) => (add([...(e.target.files ?? [])]), (e.target.value = ""))} />
-          <SpeechInput key={draftKey} disabled={busy || status !== "open"} focusComposer={() => area.current?.focus()} openSetup={() => openSettings("general")}
+          <SpeechInput key={speechKey} draftKey={speechKey} space={space.id} disabled={busy || status !== "open"} focusComposer={() => area.current?.focus()} openSetup={() => openSettings("general")}
             onTranscript={(transcript) => {
               const next = `${text.trimEnd()}${text.trim() ? " " : ""}${transcript}`;
               putText(next, next.length);
             }} />
-          {space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
-          <div className="ml-auto flex min-w-0 items-center gap-1">
+          {!dictating && space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
+          <div className={cn("ml-auto flex min-w-0 items-center gap-1", dictating && "hidden")}>
             {dataControls}
             {pick ? (
               <>

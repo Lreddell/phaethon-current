@@ -102,9 +102,10 @@ describe("attachments", () => {
     fs.rmSync(path.join(space, ps[1]!));
     expect(expandIn(space, msgs)[0]!.content[1]).toEqual({ type: "text", text: "[The attached file pic.png is no longer in this space.]" });
     const dayDir = path.dirname(path.join(space, ps[0]!));
+    const local = saveUploadsIn(space, [up("ok.txt", "text/plain", "x"), up("a.exe", "application/x-msdownload", Buffer.from("MZ\0\0", "latin1")), up("bin.txt", "text/plain", Buffer.from([0xff, 0xfe, 0]))]);
+    expect(local.map((r) => r.media_type)).toEqual(["text/plain", "application/octet-stream", "application/octet-stream"]);
     const before = fs.readdirSync(dayDir).length;
-    expect(() => saveUploadsIn(space, [up("ok.txt", "text/plain", "x"), up("a.exe", "application/x-msdownload", Buffer.from("MZ\0\0", "latin1"))])).toThrow();
-    expect(() => saveUploadsIn(space, [up("bin.txt", "text/plain", Buffer.from([0xff, 0xfe, 0]))])).toThrow();
+    expect(() => saveUploadsIn(space, [up("ok.txt", "text/plain", "x"), up("broken.pdf", "application/pdf", "bad")])).toThrow();
     expect(() => saveUploadsIn(space, [up("big.png", "image/png", Buffer.alloc(5 * MB + 1))])).toThrow("it’s too large (the limit is 5 MB for images)");
     expect(() => saveUploadsIn(space, [up("fake.png", "image/png", "not an image")])).toThrow("it isn’t a PNG, JPEG, GIF or WebP image");
     expect(() => saveUploadsIn(space, [up("fake.pdf", "application/pdf", "hello")])).toThrow("fake.pdf: it isn’t a PDF.");
@@ -129,22 +130,20 @@ describe("attachments", () => {
     const wire = expandIn(space, [{ role: "user" as const, content: refs }]);
     expect(wire[0]!.content[1]).toMatchObject({ title: "Cargo.toml", source: { data: '[package]\nname = "x"\n' } });
     const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("hi", "utf16le")]);
-    let err = "";
-    try {
-      saveUploadsIn(space, [
-        up("ok.md", "", "fine"),
-        up("program", "", Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1])),
-        up("latin1.csv", "text/csv", Buffer.from([0x63, 0xe9])),
-        up("utf16.txt", "text/plain", utf16),
-        up("huge.log", "", Buffer.alloc(MB + 1, "a")),
-      ]);
-    } catch (e) {
-      err = (e as Error).message;
-    }
-    expect(err.startsWith("These files weren’t attached, so nothing was sent.")).toBe(true);
-    for (const name of ["program:", "latin1.csv:", "utf16.txt:", "huge.log: it’s too large (the limit is 1 MB for text files)."]) expect(err).toContain(name);
-    expect(err).not.toContain("ok.md");
-    expect(() => saveUploadsIn(space, [up("a.bin", "", Buffer.from([0, 1, 2]))])).toThrow(/^This file wasn’t attached, so nothing was sent\. a\.bin: it isn’t a kind of file/);
+    const uploads = [
+      up("ok.md", "", "fine"),
+      up("program", "", Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1])),
+      up("latin1.csv", "text/csv", Buffer.from([0x63, 0xe9])),
+      up("utf16.txt", "text/plain", utf16),
+      up("huge.log", "", Buffer.alloc(MB + 1, "a")),
+      up("a.bin", "", Buffer.from([0, 1, 2])),
+    ];
+    const saved = saveUploadsIn(space, uploads);
+    expect(saved.slice(1).every((r) => r.media_type === "application/octet-stream")).toBe(true);
+    for (const [i, ref] of saved.entries()) expect(fs.readFileSync(path.join(space, String(ref.path))).toString("base64")).toBe(uploads[i]!.data);
+    const broken = [uploads[0]!, up("bad.png", "image/png", "bad"), up("bad.pdf", "application/pdf", "bad")];
+    expect(() => saveUploadsIn(space, broken)).toThrow(/^These files weren’t attached[^]*bad\.png:[^]*bad\.pdf:/);
+    expect(() => saveUploadsIn(space, [broken[1]!])).toThrow(/^This file wasn’t attached[^]*bad\.png:/);
   });
 
   it("turns a Word document into text", () => {

@@ -27,7 +27,7 @@ The existing Electron and Node process boundary handles all three platforms. A s
 
 ## Connect mail for coding-agent chats
 
-In **Settings → Mail & connectors → Connected apps**, open ChatGPT apps or Claude connectors and connect Gmail or Outlook there if your account offers it. Select **Manage**, choose a Space, and refresh. Both panels list connected apps that the selected coding agent can use. App discovery and consent happen on the provider’s site, and Space access starts off. A Space grant allows vetted read operations. Sending mail and saving a mailbox draft use a separately configured account under **Mail apps** and the existing draft approval.
+In **Settings → Mail & connectors → Connected apps**, open ChatGPT apps or Claude connectors and connect Gmail or Outlook there if your account offers it. Select **Manage**, choose a Space, and refresh. Both panels list connected apps that the selected coding agent can use. App discovery and consent happen on the provider’s site, and Space access starts off. Claude connectors report which tools are read-only. Grant access only to connectors you trust. Sending mail and saving a mailbox draft use a separately configured account under **Mail apps** and the existing draft approval.
 
 On macOS, **Mail apps** shows Apple Mail and supported classic Outlook installations. On Windows it shows classic Outlook when that integration is available. Open the mail app and sign in there first, then connect it from Phaethon and assign an account to a Space. Existing account assignments, drafts, and Shortcuts grants continue to use their stored identifiers.
 
@@ -85,6 +85,8 @@ On Windows, **Settings → Automations → Power Automate for desktop** accepts 
 
 ## Relaunch for scheduled tasks
 
+When enabled, the system checks every 15 minutes and can reopen Phaethon after you quit, even if no task is due. Phaethon stays running. Turn this off before uninstalling, particularly on macOS so Phaethon removes the LaunchAgent. Scheduled shortcuts still need your approval.
+
 In the packaged Windows app, enable **Settings → Notifications → Relaunch for scheduled tasks** to register a per-user task for the current Phaethon installation. Windows checks every 15 minutes while that user is signed in. The task starts Phaethon without a window when it was closed. It sends a scheduler check to Phaethon if it was already running. The task does not wake a sleeping computer. Phaethon checks schedules on resume. Use **Turn off** to remove the task or **Repair** if the registration changed. A normal uninstall removes the task and its opt-in marker. [Windows Task Scheduler settings](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings).
 
 The same setting is available to packaged macOS and Linux apps. macOS uses a per-user LaunchAgent in the signed-in Aqua session. Move Phaethon to a permanent Applications folder first. Linux uses a systemd user timer tied to the graphical session. An AppImage must stay at a permanent path. Both adapters launch Phaethon with the same scheduler entry point and keep its automation permissions in force. Turn the feature off before dragging a macOS app to Trash or removing a Linux AppImage. Those removal methods have no uninstaller callback. [Apple LaunchAgents](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) and [systemd user timers](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html).
@@ -105,7 +107,7 @@ Inspection and actions are limited to the selected visible window in the current
 
 ## Dictate a chat message locally
 
-Select **Record voice for this message** in the composer. Phaethon ships the local speech engine and automatically downloads and verifies the 32.2 MB model the first time you record. Later recordings work offline. **Stop recording** starts local transcription. **Cancel** stops preparation, recording, or transcription. A clip lasts up to 60 seconds. Review and edit the inserted text before sending it. Change automatic language detection or remove the cached download under **Settings → General → Voice input**. [Whisper model and SHA-256](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny-q5_1.bin).
+Select **Record voice for this message** in the composer. Phaethon ships the local speech engine and automatically downloads and verifies the 32.2 MB model the first time you record. Later recordings work offline. Phaethon transcribes short segments as you speak, with no recording timer. **Stop recording** inserts the text in your original draft. Leaving that chat also stops capture. **Cancel** discards the dictation. Review and edit the inserted text before sending it. Change automatic language detection or remove the cached download under **Settings → General → Voice input**. [Whisper model and SHA-256](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny-q5_1.bin).
 
 Linux uses the stable CPU binding because newer prerelease binaries failed on an x64 CPU during verification. It uses the system OpenMP runtime (`libgomp.so.1`). The Debian package declares it as a dependency. AppImage and source builds use the copy installed by the Linux distribution.
 

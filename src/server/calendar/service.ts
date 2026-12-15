@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { WEEKDAYS, type CalendarAccount, type CalendarBusy, type CalendarEvent, type CalendarMutation, type CalendarNewEvent, type CalendarProviderId, type CalendarRange, type CalendarText } from "../../shared/calendar.ts";
+import { calendarWallTime, WEEKDAYS, type CalendarAccount, type CalendarBusy, type CalendarEvent, type CalendarMutation, type CalendarNewEvent, type CalendarProviderId, type CalendarRange, type CalendarText } from "../../shared/calendar.ts";
 import { readJson, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
 import { authorizeIntegration } from "../integrations/policy.ts";
@@ -64,13 +64,20 @@ function newEvent(raw: unknown): CalendarNewEvent {
   const fields = calendarText(raw);
   const event = raw as Partial<CalendarNewEvent>;
   const times = calendarRange(event.start, event.end, 31);
-  if (!event.recurrence) return { ...fields, ...times };
-  const day = WEEKDAYS[(new Date(times.start).getUTCDay() + 6) % WEEKDAYS.length]!;
+  const timeZone = event.timeZone ?? "UTC";
+  if (typeof timeZone !== "string" || !/^[A-Za-z_][A-Za-z0-9_+./-]{0,99}$/.test(timeZone))
+    throw new Refusal("Choose a calendar time zone.");
+  let date: string;
+  try { date = calendarWallTime(times.start, timeZone).slice(0, 10); }
+  catch { throw new Refusal("Choose a supported calendar time zone."); }
+  const base = { ...fields, ...times, ...(event.timeZone ? { timeZone } : {}) };
+  if (!event.recurrence) return base;
+  const day = WEEKDAYS[(new Date(date).getUTCDay() + 6) % WEEKDAYS.length]!;
   const until = event.recurrence.until;
   if (typeof until !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(until) || !Number.isFinite(Date.parse(until)) ||
-      new Date(until).toISOString().slice(0, 10) !== until || until < times.start.slice(0, 10) || Date.parse(until) - Date.parse(times.start) > 366 * 86_400_000)
+      new Date(until).toISOString().slice(0, 10) !== until || until < date || Date.parse(until) - Date.parse(date) > 366 * 86_400_000)
     throw new Refusal("Choose an end date within one year of the first event.");
-  return { ...fields, ...times, recurrence: { day, until } };
+  return { ...base, recurrence: { day, until } };
 }
 
 export function busyTimes(events: readonly CalendarEvent[], range: CalendarRange): CalendarBusy[] {
@@ -88,7 +95,7 @@ const ledgerFile = () => path.join(vaultStateDir(), "calendar-creates.json");
 const readLedger = () => readJson<Record<string, Creation>>(ledgerFile(), {});
 
 async function reviewedTarget(provider: CalendarProvider, account: CalendarAccount, calendar: string, signal: AbortSignal): Promise<string> {
-  authorizeIntegration("modify", "user", account.canWrite);
+  authorizeIntegration(account.canWrite);
   const target = (await provider.calendars(account.key, signal)).find((item) => item.id === calendar);
   if (!target?.canEdit) throw new Refusal("Choose a calendar this account can edit.");
   return target.name;
@@ -122,13 +129,13 @@ async function createOnce(provider: CalendarProvider, change: Extract<CalendarMu
 commands({
   calendar_status: () => ({ desktop: host().available, accounts: providersForSession().flatMap((provider) => provider.accounts()) }),
   calendar_microsoft_connect: async (input: { clientId?: unknown; key?: unknown; scope?: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     return graphCalendarAuth.connect(input ?? {}, ctx.signal);
   },
   calendar_microsoft_disconnect: ({ key }: { key: string }) => graphCalendarAuth.disconnect(key),
   calendar_microsoft_cancel: () => graphCalendarAuth.cancel(),
   calendar_google_connect: (input: { key?: unknown; editing?: unknown; replaceClient?: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     return googleCalendarAuth.connect(input, ctx.signal);
   },
   calendar_google_disconnect: ({ key }: { key: string }) => googleCalendarAuth.disconnect(key),

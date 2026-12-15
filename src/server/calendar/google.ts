@@ -76,7 +76,11 @@ function eventOf(raw: RawEvent, zone = "UTC"): CalendarEvent {
 }
 
 function details(event: CalendarText) { return { summary: event.title, description: event.description, location: event.location }; }
-const eventTime = (dateTime: string) => ({ dateTime, timeZone: "UTC" });
+const eventTime = (dateTime: string, timeZone = "UTC") => ({ dateTime, timeZone });
+function endOfDay(date: string, zone = "UTC"): string {
+  const next = new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
+  return new Date(Date.parse(dateStart(next, zone)) - 1000).toISOString().replace(/[-:]/g, "").replace(".000", "");
+}
 const weekdays = { monday: "MO", tuesday: "TU", wednesday: "WE", thursday: "TH", friday: "FR", saturday: "SA", sunday: "SU" } as const;
 
 export class GoogleCalendar implements CalendarProvider {
@@ -192,9 +196,9 @@ export class GoogleCalendar implements CalendarProvider {
   async create(account: string, calendar: string, event: CalendarNewEvent, operation: string, signal?: AbortSignal): Promise<CalendarEvent> {
     const id = operation.replaceAll("-", "");
     if (!/^[a-f0-9]{32}$/.test(id)) throw new IntegrationFailure("restricted", "This calendar operation has an invalid identity.");
-    const body = { ...details(event), id, start: eventTime(event.start), end: eventTime(event.end),
+    const body = { ...details(event), id, start: eventTime(event.start, event.timeZone), end: eventTime(event.end, event.timeZone),
       extendedProperties: { private: { phaethonOperation: operation } }, ...(event.recurrence ? {
-        recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=${weekdays[event.recurrence.day]};UNTIL=${event.recurrence.until.replaceAll("-", "")}T235959Z`],
+        recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=${weekdays[event.recurrence.day]};UNTIL=${endOfDay(event.recurrence.until, event.timeZone)}`],
       } : {}) };
     try {
       return eventOf(await this.request<RawEvent>(account, writeScope, eventPath(calendar) + "?sendUpdates=none", signal, { method: "POST", body: JSON.stringify(body) }));

@@ -108,7 +108,7 @@ commands({
   explorer_status: (): ExplorerStatus | Promise<ExplorerStatus> => host().available
     ? host().call<ExplorerStatus>({ op: "explorerLink", action: "status" }) : { state: "unsupported" },
   explorer_set: ({ enabled }: { enabled?: unknown }) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     if (typeof enabled !== "boolean") throw new Refusal("Choose whether to enable File Explorer import.");
     if (!enabled) pending = undefined;
     return host().call<ExplorerStatus>({ op: "explorerLink", action: enabled ? "enable" : "disable" });
@@ -116,7 +116,7 @@ commands({
   explorer_pending: () => current()?.view ?? null,
   explorer_dismiss: ({ id }: { id: unknown }) => { if (current()?.view.id === id) pending = undefined; },
   explorer_import: ({ id, space }: { id: unknown; space: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     return apply(id, space, ctx.signal);
   },
 });

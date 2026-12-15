@@ -1,8 +1,8 @@
+import { isDevChannel } from "../env.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { isNotFound, writeJsonAtomic } from "../core/fsx.ts";
+import { fileStamp, isNotFound, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
-import { isDevChannel } from "../env.ts";
 
 /**
  * Vault preferences, `<vault>/.phaethon/settings.json`. Preferences only:
@@ -16,7 +16,7 @@ export type Backend = "phaethon" | "claude-cli" | "codex-cli" | "gemini-cli";
 export const BACKENDS: readonly Backend[] = ["phaethon", "claude-cli", "codex-cli", "gemini-cli"];
 
 export type VaultSettings = {
-  /** Per-vault `CLAUDE_CONFIG_DIR`. Defaults on in Phaethon Dev. */
+  /** Dev defaults to per-vault `CLAUDE_CONFIG_DIR`. Hand-edit only. */
   isolateClaudeConfig: boolean;
   backend: Backend;
   /** Raw JSON, checked where it is read (agent instances). */
@@ -60,7 +60,7 @@ export const DEFAULT_SETTINGS: Readonly<VaultSettings> = Object.freeze({
   model: null,
   effort: null,
   provider: null,
-  autoFallback: false,
+  autoFallback: true,
   school: null,
 });
 
@@ -81,20 +81,30 @@ function optString(value: unknown): string | null | undefined {
 
 const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "allowWrites", "memory", "digest", "notifications", "background", "lms"] as const;
 
-let settingsCache: { file: string; text: string; value: VaultSettings } | undefined;
+let settingsCache: { file: string; stamp: string; value: VaultSettings } | undefined;
 
 /** Every setting, with defaults for missing or wrongly typed fields. Never throws. */
 export function readSettings(): VaultSettings {
   const out: VaultSettings = { ...DEFAULT_SETTINGS };
   const file = settingsFile();
+  let stamp: string;
   let text: string;
   try {
-    text = fs.readFileSync(file, "utf8");
+    // On Windows changing a file in place and restoring its mtime can
+    // preserve every stat field. Reuse the parsed value only for equal bytes.
+    if (process.platform === "win32") {
+      text = fs.readFileSync(file, "utf8");
+      stamp = text;
+    } else {
+      stamp = fileStamp(fs.statSync(file, { bigint: true }));
+      if (settingsCache?.file === file && settingsCache.stamp === stamp) return { ...settingsCache.value };
+      text = fs.readFileSync(file, "utf8");
+    }
+    if (settingsCache?.file === file && settingsCache.stamp === stamp) return { ...settingsCache.value };
   } catch {
     if (settingsCache?.file === file) settingsCache = undefined;
     return out;
   }
-  if (settingsCache?.file === file && settingsCache.text === text) return { ...settingsCache.value };
   // Token names before the rename, anywhere in the file (as the Rust core did); not written back.
   let doc: unknown;
   try {
@@ -110,7 +120,7 @@ export function readSettings(): VaultSettings {
   for (const key of ["model", "effort", "provider", "school"] as const) out[key] = optString(o[key]) ?? null;
   // serde's Option<Value> reads JSON null as absent.
   for (const key of RAW_KEYS) if (o[key] !== undefined && o[key] !== null) out[key] = o[key];
-  settingsCache = { file, text, value: out };
+  settingsCache = { file, stamp, value: out };
   return { ...out };
 }
 

@@ -22,11 +22,17 @@ async function withDesktop(
     fs.mkdirSync(path.join(home, "appdata"), { recursive: true });
     fs.writeFileSync(path.join(home, "appdata", "telemetry-consent.json"), JSON.stringify({ v: 1, configured: true, usage: false, diagnostics: false, reports: false, traces: false }));
     setup(home);
-    app = await electron.launch({
+    const launch = () => electron.launch({
       args: [...(process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : []), root,
         `--user-data-dir=${path.join(home, "profile")}`, "--use-fake-device-for-media-stream", ...(fixture ? [`--use-file-for-fake-audio-capture=${fixture}`] : [])],
       env: { ...env, PHAETHON_TEST: "1", PHAETHON_HOME: home, PHAETHON_APP_DATA: path.join(home, "appdata"), PHAETHON_KEYRING: "memory",
         PHAETHON_CLAUDE_BIN: path.join(home, "no-claude"), PHAETHON_CODEX_BIN: path.join(home, "no-codex"), PHAETHON_GEMINI_BIN: path.join(home, "no-gemini") },
+    });
+    // A freshly provisioned Linux binary may still be open for writing.
+    app = await launch().catch(async (error) => {
+      if (process.platform !== "linux" || !String(error).includes("spawn ETXTBSY")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return launch();
     });
     await check(app);
   } finally {

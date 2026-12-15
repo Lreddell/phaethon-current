@@ -42,7 +42,7 @@ export type BackgroundSettings = {
 
 export const DEFAULT_NOTIFY: Readonly<NotifySettings> = Object.freeze({
   enabled: true,
-  kinds: { reply: true, schedule: true, mail: true, reminder: true, digest: true, job: true },
+  kinds: { reply: true, schedule: true, mail: true, reminder: true, digest: true, job: true, canvas: true },
   reminderMinutes: 15,
   quiet: null,
 });
@@ -164,11 +164,12 @@ export type AppEvent = { kind: "open"; target: AppTarget } | { kind: "notificati
 const listeners = new Set<Channel<AppEvent>>();
 let waiting: AppTarget | undefined;
 let canvasSync: Run | undefined;
+let replayUntil = 0;
 
 export function subscribe(ch: Channel<AppEvent>): void {
   listeners.add(ch);
   ch.onClose(() => listeners.delete(ch));
-  if (canvasSync) ch.send({ kind: "canvasSync", run: canvasSync });
+  if (canvasSync && (canvasSync.status === "running" || Date.now() < replayUntil)) ch.send({ kind: "canvasSync", run: canvasSync });
   if (waiting) {
     const t = waiting;
     waiting = undefined;
@@ -179,6 +180,7 @@ export function subscribe(ch: Channel<AppEvent>): void {
 /** Keep the latest update available when the main window is opened again. */
 export function publishCanvasSync(run: Run): void {
   canvasSync = run;
+  replayUntil = Date.now() + 30_000;
   broadcast({ kind: "canvasSync", run });
 }
 

@@ -467,7 +467,7 @@ export async function sendDraft(space: string, id: string, delaySeconds: number,
   const d = readDraft(space, id);
   if (!editable(d)) throw new Refusal(d.status === "sent" ? "That message was already sent." : "That draft can’t be sent now.");
   if (!readMailSettings().allowSend) throw new Refusal("Sending is turned off in Settings › Mail.");
-  authorizeIntegration("send", "user", true);
+  authorizeIntegration(true);
   if (expectedRevision !== undefined && d.updated !== expectedRevision) throw new Refusal("The draft changed. Review it again before sending.");
   if (!d.to.length && !d.replyTo) throw new Refusal("Add a recipient first.");
   disarm(space, id);
@@ -508,7 +508,7 @@ export async function openDraft(space: string, id: string): Promise<Draft> {
   const d = readDraft(space, id);
   if (!editable(d)) throw new Refusal("That draft can’t be opened now.");
   const account = accountsFor(space).find((a) => a.key === d.account);
-  authorizeIntegration("modify", "user", !!account && account.canOpen !== false);
+  authorizeIntegration(!!account && account.canOpen !== false);
   const openKey = key(space, id);
   opening.add(openKey);
   try {

@@ -116,7 +116,7 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
           return (
             <>
               <Row label={calendarOnly ? "Calendars for " + space.name : "Apps for " + space.name}
-                description={loading ? "Checking " + provider.name + "…" : "Choose what " + provider.agent + " can read in this Space."}>
+                description={loading ? "Checking " + provider.name + "…" : provider.id === "claude" ? "Allow tools the connector reports as read-only in this Space." : "Choose what " + provider.agent + " can read in this Space."}>
                 {items.length ? (
                   <AccessPicker items={items} all={ids} some={[]} onToggle={(id, on) => void update(id, on)} search="Search connected apps" empty="No connected apps match."
                     trigger={<Button size="xs" variant="ghost" disabled={loading || !!error} aria-label="Choose connected apps">
@@ -163,7 +163,7 @@ function GeminiService({ open, onToggle }: { open: boolean; onToggle: () => void
         status={{ tone: "neutral", text: "External setup" }} setUp={false} open={open} panelId={panelId} onToggle={onToggle} />
       <ServicePanel id={panelId} open={open}>
         <Row label="Connected apps" description="Manage apps for Gemini on the web."><ExternalLink href={links.gemini}>Open Gemini apps</ExternalLink></Row>
-        <Row label="Gemini CLI" description="Set up MCP separately for the command line."><ExternalLink href={links.geminiCli}>CLI setup</ExternalLink></Row>
+        <Row label="Antigravity CLI" description="Set up MCP separately for the command line."><ExternalLink href={links.geminiCli}>CLI setup</ExternalLink></Row>
       </ServicePanel>
     </div>
   );

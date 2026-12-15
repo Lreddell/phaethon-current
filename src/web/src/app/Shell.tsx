@@ -4,10 +4,10 @@ import { DotMatrix } from "@/components/art";
 import { toast } from "@/components/toast";
 import { useSignInAgainNotices } from "@/features/courses/lib/sign-in-again";
 import { ChatView } from "@/features/chat/ChatView";
-import { invalidate } from "@/lib/query";
 import { useCourses } from "@/features/courses/store";
 import { Channel, errorText, invoke, onCoreStatus } from "@/lib/core";
 import { cn } from "@/lib/utils";
+import { invalidate } from "@/lib/query";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import type { SpaceView } from "./api";
 import { CommandPalette } from "./CommandPalette";
@@ -99,6 +99,10 @@ function useAppEvents() {
       if (status === "lost") reconnect = true;
       if (status === "open" && reconnect) {
         reconnect = false;
+        // A restarted core has no run to replay. Discard the stale lock before
+        // the live subscription restores any run that is still in progress.
+        ch.close();
+        useCourses.setState({ syncRun: null });
         ch = new Channel<AppEvent>(onEvent);
         void invoke("app_events", { onEvent: ch }).catch(() => {});
       }

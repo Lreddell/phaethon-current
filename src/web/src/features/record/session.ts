@@ -11,7 +11,7 @@ import worklet from "./microphone.js?url&no-inline";
 
 type Phase = "idle" | "starting" | "recording" | "paused" | "saving" | "failed";
 type State = {
-  phase: Phase; info?: RecordingInfo; elapsed: number; level: number; pending: number;
+  phase: Phase; info?: RecordingInfo; dictation?: string; elapsed: number; level: number; pending: number;
   notes: string; text: string; error: string; progress: number; saved?: string;
 };
 const initial: State = { phase: "idle", elapsed: 0, level: 0, pending: 0, notes: "", text: "", error: "", progress: 0 };
@@ -27,11 +27,37 @@ export function clock(seconds: number) {
 
 type Segment = { samples: Float32Array; at: number };
 type Session = {
-  id: string; info: RecordingInfo; stream?: MediaStream; audio?: AudioContext; node?: AudioWorkletNode;
+  id: string; info: RecordingInfo; dictation?: string; stream?: MediaStream; audio?: AudioContext; node?: AudioWorkletNode;
   queue: Segment[]; processing: boolean; ended: boolean; stopping: boolean; checkpoint: boolean;
   timeout?: ReturnType<typeof setTimeout>;
   notesTimer?: ReturnType<typeof setTimeout>;
 };
+// Dictation is an editable, in-memory result. Deliver to its original draft
+// even if another chat becomes visible before the final segment finishes.
+export const useDictatedText = create<{ results: Map<string, string> }>(() => ({ results: new Map() }));
+export function takeDictation(key: string) {
+  const results = new Map(useDictatedText.getState().results);
+  const text = results.get(key);
+  if (results.delete(key)) useDictatedText.setState({ results });
+  return text;
+}
+
+function completeDictation(key: string, error = state().error) {
+  const { text } = state();
+  cancelRecording();
+  if (text) {
+    const results = new Map(useDictatedText.getState().results);
+    results.set(key, [results.get(key), text].filter(Boolean).join(" "));
+    useDictatedText.setState({ results });
+  }
+  if (error) toast.error("Dictation interrupted", error);
+  else if (!text) toast.error("No speech recognized", "Check your microphone and try again.");
+}
+
+export function startDictation(space: string, key: string) {
+  return startRecording({ space, title: "", folder: "", day: "" }, key);
+}
+
 // One microphone per window. It outlives the page, including closing its tab.
 let current: Session | undefined;
 if (typeof window !== "undefined") window.addEventListener("beforeunload", (event) => {
@@ -111,6 +137,11 @@ async function drain(run: Session) {
       if (run.checkpoint || (run.ended && !run.queue.length)) {
         const finished = run.ended && !run.queue.length;
         const { text, notes } = state();
+        if (run.dictation) {
+          if (finished) completeDictation(run.dictation);
+          run.checkpoint = false;
+          continue;
+        }
         if (text || notes.trim() || state().saved) {
           const saved = await invoke<string>("speech_checkpoint", { id: run.id, text, notes, finished });
           if (run !== current) return;
@@ -137,13 +168,16 @@ async function drain(run: Session) {
       if (run !== current) break;
       run.queue.shift();
       update({ pending: run.queue.length });
-      if (text.trim()) {
+      if (run.dictation) {
+        if (text.trim()) update({ text: [state().text, text.trim()].filter(Boolean).join(" ") });
+      } else if (text.trim()) {
         update({ text: [state().text, `**${clock(part.at)}**  ${text.trim()}`].filter(Boolean).join("\n\n") });
         run.checkpoint = true;
       }
     }
   } catch (e) {
     if (current !== run) return;
+    if (run.dictation) return completeDictation(run.dictation, errorText(e));
     stopRecording();
     update({ phase: "failed", error: errorText(e) });
   } finally { run.processing = false; }
@@ -156,15 +190,15 @@ export function retryRecording() {
   }
 }
 
-export async function startRecording(info: RecordingInfo) {
+export async function startRecording(info: RecordingInfo, dictation?: string) {
   if (current) return;
-  const run: Session = { id: crypto.randomUUID(), info, queue: [], processing: false, stopping: false, ended: false, checkpoint: false };
+  const run: Session = { id: crypto.randomUUID(), info, dictation, queue: [], processing: false, stopping: false, ended: false, checkpoint: false };
   current = run;
-  update({ ...initial, info, phase: "starting" }, true);
+  update({ ...initial, info, dictation, phase: "starting" }, true);
   window.phaethonDesktop?.recording?.(true);
   const progress = new Channel<number>((bytes) => { if (run === current) update({ progress: bytes }); });
   try {
-    await invoke("speech_prepare", { id: run.id, meeting: info, onProgress: progress });
+    await invoke("speech_prepare", { id: run.id, meeting: dictation ? undefined : info, continuous: true, onProgress: progress });
     if (current !== run) { await invoke("speech_cancel", { id: run.id }); return; }
     invalidate(SPEECH_STATUS);
     run.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });
@@ -201,8 +235,9 @@ export async function startRecording(info: RecordingInfo) {
   } catch (e) {
     if (run !== current) return;
     cancelRecording();
-    const error = e instanceof DOMException && e.name === "NotAllowedError" ? "Allow microphone access for Phaethon Dev in your system settings." :
+    const error = e instanceof DOMException && e.name === "NotAllowedError" ? "Allow microphone access for Phaethon in your system settings." :
       e instanceof DOMException && e.name === "NotFoundError" ? "Connect a microphone and try again." : errorText(e);
-    update({ error, info });
+    if (dictation) toast.error("Couldn’t start dictation", error);
+    else update({ error, info });
   } finally { progress.close(); }
 }

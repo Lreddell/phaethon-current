@@ -18,7 +18,7 @@ import { bundledSpeechError, transcribeBundled } from "./bundled.ts";
 
 type Engine = { path: string; stamp: string };
 type Settings = { version: 1; engine?: Engine; language: SpeechLanguage };
-type Capture = { space?: string; write?: ReturnType<typeof meetingWriter>; id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
+type Capture = { continuous?: boolean; space?: string; write?: ReturnType<typeof meetingWriter>; id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
 
 function settingsFile(): string { return path.join(appDataDir(), "speech", "settings.json"); }
 function settings(): Settings {
@@ -124,7 +124,10 @@ async function status(): Promise<SpeechStatus> {
 // Dictation remains single-shot. A lost renderer cannot keep a job indefinitely.
 function arm(current: Capture) {
   clearTimeout(current.timer);
-  current.timer = setTimeout(() => void finish(current), current.write ? 6 * 3600_000 : 110_000);
+  // Continuous capture ends on stop or renderer disconnect. Timeouts
+  // still apply to each engine call and to legacy single-clip clients.
+  if (current.continuous) return;
+  current.timer = setTimeout(() => void finish(current), 110_000);
   current.timer.unref?.();
 }
 
@@ -138,7 +141,7 @@ async function finish(current: Capture): Promise<void> {
 commands({
   speech_status: status,
   speech_choose_engine: async (_, ctx) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     const paths = await host().call<string[] | null>({ op: "pickFiles", title: "Choose the whisper.cpp executable", multiple: false,
       ...(process.platform === "win32" ? { filters: [{ name: "whisper-cli", extensions: ["exe"] }] } : {}) });
     ctx.signal.throwIfAborted();
@@ -149,7 +152,7 @@ commands({
     return { token, path: engine.path };
   },
   speech_register_engine: async ({ token }: { token: unknown }, ctx) => {
-    authorizeIntegration("modify", "user", host().available && !capture);
+    authorizeIntegration(host().available && !capture);
     if (!selection || selection.token !== token || selection.deadline < Date.now() || !engineIsCurrent(selection.engine)) throw new Refusal("Choose the speech engine again before connecting it.");
     const { engine } = selection;
     selection = undefined;
@@ -161,13 +164,13 @@ commands({
     return status();
   },
   speech_set_language: ({ language }: { language: unknown }) => {
-    authorizeIntegration("modify", "user", host().available);
+    authorizeIntegration(host().available);
     if (!isSpeechLanguage(language)) throw new Refusal("Choose a supported speech language.");
     save({ ...settings(), language });
     return status();
   },
   speech_install_model: async ({ onProgress }: { onProgress?: Channel<number> }, ctx) => {
-    authorizeIntegration("modify", "user", host().available && !capture);
+    authorizeIntegration(host().available && !capture);
     if (download) throw new Refusal("A speech model download is already running.");
     const abort = new AbortController();
     download = abort;
@@ -182,15 +185,15 @@ commands({
   },
   speech_cancel_download: () => { download?.abort(); },
   speech_clear_setup: async () => {
-    authorizeIntegration("delete", "user", host().available && !download && !capture);
+    authorizeIntegration(host().available && !download && !capture);
     await fsp.rm(speechModelPath(), { force: true });
     verifiedModel = undefined;
     return status();
   },
-  speech_prepare: async (input: { meeting?: RecordingInfo; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
-    authorizeIntegration("execute", "user", host().available && !capture && !download);
+  speech_prepare: async (input: { continuous?: boolean; meeting?: RecordingInfo; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
+    authorizeIntegration(host().available && !capture && !download);
     const id = typeof input.id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.id) ? input.id : randomUUID();
-    const current: Capture = { id, abort: new AbortController(), stage: "preparing" };
+    const current: Capture = { id, continuous: input.continuous === true || !!input.meeting, abort: new AbortController(), stage: "preparing" };
     if (input.meeting) {
       current.write = meetingWriter(input.meeting);
       current.space = input.meeting.space;
@@ -249,7 +252,7 @@ commands({
       if (error instanceof Refusal) throw error;
       throw new Refusal(signal.aborted ? "The transcription was cancelled or timed out." : "Whisper couldn’t transcribe the recording. Check the speech engine and model.");
     } finally {
-      if (current.write && capture === current && !current.abort.signal.aborted) {
+      if (current.continuous && capture === current && !current.abort.signal.aborted) {
         current.stage = "capture";
         arm(current);
       } else await finish(current);

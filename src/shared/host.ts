@@ -83,7 +83,7 @@ export type HostOp =
 /** Where a notification or a menu item takes you in the app. */
 export type AppTarget = { kind: "thread"; space: string; thread: string } | { kind: "settings"; section: string } | { kind: "space"; space: string; view?: string };
 
-export type NotificationKind = "reply" | "schedule" | "mail" | "reminder" | "digest" | "job";
+export type NotificationKind = "reply" | "schedule" | "mail" | "reminder" | "digest" | "job" | "canvas";
 
 export type AppNotification = {
   id: string;
@@ -127,7 +127,7 @@ export type TrayAction =
  * Where updates come from: the project's GitHub releases. electron-builder.yml
  * `publish` names the same repository (a test checks they agree).
  */
-export const UPDATE_FEED = { provider: "github", owner: "Lreddell", repo: "phaethon-current" } as const;
+export const UPDATE_FEED = { provider: "github", owner: "jerynv", repo: "phaethon" } as const;
 
 /** An update error as electron-updater raised it; the core puts it in words. */
 export type UpdateError = { message: string; code?: string; statusCode?: number };
