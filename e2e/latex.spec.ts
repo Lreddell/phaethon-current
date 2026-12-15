@@ -139,3 +139,34 @@ test("a ```tikz figure in a reply is drawn as a picture, not shown as code", asy
     await expect(reply.locator("canvas").or(reply.getByText(/No TeX on this computer|Can’t compile here/)).first()).toBeVisible({ timeout: 120_000 });
   }
 });
+
+/** A tall figure: a grid with points on it. */
+const TALL = String.raw`\begin{tikzpicture}[scale=1.1]
+  \draw[step=1, gray!30] (-0.5,-0.5) grid (5.5,5.5);
+  \draw[->] (-0.5,0) -- (5.6,0) node[right] {$x_1$};
+  \draw[->] (0,-0.5) -- (0,5.6) node[above] {$x_2$};
+  \fill (2,5) circle (3pt);
+  \draw[thick, fill=white] (5,1) circle (3pt);
+\end{tikzpicture}`;
+
+test("a tall figure shows whole, with nothing hidden below a scroll", async ({ page }) => {
+  test.skip(!bin || !walls, "needs TeX and a sandbox on this computer");
+  test.setTimeout(150_000);
+  const saved = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${saved ?? ""}`;
+  try {
+    core = await startCore({ script: { claude: true, steps: [{ text: `The points:\n\n\`\`\`tikz\n${TALL}\n\`\`\`\n\nWhich point is higher?` }] } });
+  } finally {
+    process.env.PATH = saved;
+  }
+  await core.open(page);
+  await page.getByRole("textbox", { name: "Message" }).fill("Draw the points");
+  await page.keyboard.press("Enter");
+  const reply = page.locator('[data-role="assistant"]').last();
+  const canvas = reply.locator("canvas").first();
+  await expect(canvas).toBeVisible({ timeout: 120_000 });
+  await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => c.height)).toBeGreaterThan(150);
+  // The block around it doesn't scroll: the x₁ axis at the bottom is in view.
+  const box = canvas.locator("..");
+  await expect.poll(() => box.evaluate((b: HTMLElement) => b.scrollHeight - b.clientHeight)).toBeLessThanOrEqual(1);
+});
