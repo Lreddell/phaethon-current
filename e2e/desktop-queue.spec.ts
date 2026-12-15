@@ -38,12 +38,29 @@ test("closing the window mid-reply keeps it until the queued messages have gone"
   });
   // What main last heard from the core about replies and queued messages.
   let tray = { running: 0, queued: 0 };
+  const log: string[] = [];
   app.process().stderr?.on("data", (chunk: Buffer) => {
+    log.push(...chunk.toString().split("\n").filter((l) => l.includes("[tray]")));
     for (const m of chunk.toString().matchAll(/\[tray\] state: (\{.*\})/g)) tray = JSON.parse(m[1]!);
   });
+  let failDump = async () => "";
   const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ visible: w.isVisible() })));
   try {
     const page = await app.firstWindow();
+    page.on("console", (m) => log.push(`[console ${m.type()}] ${m.text()}`));
+    page.on("crash", () => log.push("[renderer crashed]"));
+    page.on("close", () => log.push("[page closed]"));
+    failDump = async () => {
+      const state = await page
+        .evaluate(() => ({
+          visibility: document.visibilityState,
+          queue: document.querySelector('[data-slot="queue"]')?.textContent ?? null,
+          stop: !!document.querySelector('button[aria-label="Stop"]'),
+          last: [...document.querySelectorAll("[data-role]")].slice(-3).map((e) => `${e.getAttribute("data-role")}: ${e.textContent?.slice(0, 80)}`),
+        }))
+        .catch((e) => String(e));
+      return `windows: ${JSON.stringify(await windows().catch((e) => String(e)))}\nasked: ${asked()}\npage: ${JSON.stringify(state)}\n${log.join("\n")}`;
+    };
     await expect.poll(async () => (await windows())[0]?.visible, { timeout: 20_000 }).toBe(true);
     await page.evaluate(() => localStorage.setItem("phaethon.onboarded", "1"));
     await page.reload();
@@ -65,6 +82,10 @@ test("closing the window mid-reply keeps it until the queued messages have gone"
     // Once that is answered too, nothing is left to wait for: the window goes.
     await expect.poll(windows, { timeout: 20_000 }).toEqual([]);
     expect(asked()).toBe(2);
+  } catch (e) {
+    // What the app was doing, for a failure on a machine we can't watch (a CI runner).
+    console.error(`desktop-queue diagnostics:\n${await failDump()}`);
+    throw e;
   } finally {
     await app.close();
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
