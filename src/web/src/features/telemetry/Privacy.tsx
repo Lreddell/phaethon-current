@@ -212,7 +212,7 @@ function UsageObserver() {
       const view = nav.settings ? "settings" : nav.view;
       if (view !== lastView) {
         lastView = view;
-        void api.telemetryUsage("view_opened", { view }).catch(() => {});
+        if (view !== "record") void api.telemetryUsage("view_opened", { view }).catch(() => {});
       }
       const sameSpace = lastSpace === null || nav.activeSpace === lastSpace;
       if (nav.activeSpace) {

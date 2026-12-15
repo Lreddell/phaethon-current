@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type SpaceView } from "@/app/api";
 import { HUES } from "@/app/NewSpaceDialog";
+import { useFeature } from "@/app/experiments";
+import { useRecording } from "@/features/record/session";
 import { useNav } from "@/app/store";
 import { EmptyState, FieldError, RowError, SurfaceError, cleanMessage } from "@/components/errors";
 import { Icon } from "@/components/icon";
@@ -476,6 +478,8 @@ function ExportGroup({ space }: { space: SpaceView }) {
 
 function SpaceDetail({ space, spaces, onBack }: { space: SpaceView; spaces: SpaceView[]; onBack: () => void }) {
   useCrumb({ label: space.name, onBack });
+  const showDelete = useFeature("spaceDelete");
+  const recording = useRecording((s) => s.phase !== "idle" && s.info?.space === space.id);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const remove = async () => {
@@ -512,13 +516,15 @@ function SpaceDetail({ space, spaces, onBack }: { space: SpaceView; spaces: Spac
       <GrantsGroup space={space} spaces={spaces} />
       <WritesGroup space={space} />
       <ExportGroup space={space} />
-      <SettingsGroup>
-        <Row label="Delete space" description={spaces.length <= 1 ? "Keep at least one space." : "Move this space and its contents to the space trash."}>
-          <Button size="xs" variant="ghost-destructive" disabled={spaces.length <= 1} pending={deleting} onClick={() => setConfirmDelete(true)}>
-            Delete…
-          </Button>
-        </Row>
-      </SettingsGroup>
+      {showDelete && (
+        <SettingsGroup>
+          <Row label="Delete space" description={recording ? "Finish recording in this space first." : spaces.length <= 1 ? "Keep at least one space." : "Move this space and its contents to the space trash."}>
+            <Button size="xs" variant="ghost-destructive" disabled={recording || spaces.length <= 1} pending={deleting} onClick={() => setConfirmDelete(true)}>
+              Delete…
+            </Button>
+          </Row>
+        </SettingsGroup>
+      )}
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

@@ -1,3 +1,5 @@
+import type { RecordingInfo } from "#shared/notebooks.ts";
+import { meetingWriter } from "../notebooks/transcripts.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -16,7 +18,7 @@ import { bundledSpeechError, transcribeBundled } from "./bundled.ts";
 
 type Engine = { path: string; stamp: string };
 type Settings = { version: 1; engine?: Engine; language: SpeechLanguage };
-type Capture = { id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
+type Capture = { space?: string; write?: ReturnType<typeof meetingWriter>; id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
 
 function settingsFile(): string { return path.join(appDataDir(), "speech", "settings.json"); }
 function settings(): Settings {
@@ -31,6 +33,10 @@ function save(settings: Settings): void {
 let selection: { token: string; engine: Engine; deadline: number } | undefined;
 let download: AbortController | undefined;
 let capture: Capture | undefined;
+
+export function recordingIn(space: string): boolean {
+  return capture?.space === space;
+}
 let verifiedModel: { file: string; stamp: string } | undefined;
 
 function candidate(file: string): Engine {
@@ -114,6 +120,14 @@ async function status(): Promise<SpeechStatus> {
   return { desktop, canPrepare, engine: engine?.path ?? null, model: speechModel.name, modelBytes: speechModel.bytes, modelInstalled, language, ready: !reason, reason };
 }
 
+// A meeting reuses the original permission for a single, continuous stream.
+// Dictation remains single-shot. A lost renderer cannot keep a job indefinitely.
+function arm(current: Capture) {
+  clearTimeout(current.timer);
+  current.timer = setTimeout(() => void finish(current), current.write ? 6 * 3600_000 : 110_000);
+  current.timer.unref?.();
+}
+
 async function finish(current: Capture): Promise<void> {
   if (capture === current) capture = undefined;
   clearTimeout(current.timer);
@@ -173,11 +187,17 @@ commands({
     verifiedModel = undefined;
     return status();
   },
-  speech_prepare: async (input: { id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
+  speech_prepare: async (input: { meeting?: RecordingInfo; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
     authorizeIntegration("execute", "user", host().available && !capture && !download);
     const id = typeof input.id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.id) ? input.id : randomUUID();
     const current: Capture = { id, abort: new AbortController(), stage: "preparing" };
+    if (input.meeting) {
+      current.write = meetingWriter(input.meeting);
+      current.space = input.meeting.space;
+    }
     capture = current;
+    // A crashed renderer must not block subsequent microphone requests.
+    ctx.signal.addEventListener("abort", () => void finish(current), { once: true, signal: current.abort.signal });
     const signal = AbortSignal.any([ctx.signal, current.abort.signal, AbortSignal.timeout(300_000)]);
     try {
       const unavailable = engineIsCurrent(settings().engine) ? undefined : bundledSpeechError();
@@ -192,8 +212,7 @@ commands({
       await host().call({ op: "microphoneGrant", id: current.id });
       signal.throwIfAborted();
       current.stage = "capture";
-      current.timer = setTimeout(() => void finish(current), 110_000);
-      current.timer.unref?.();
+      arm(current);
       return { id: current.id };
     } catch (error) {
       await finish(current);
@@ -204,6 +223,11 @@ commands({
   speech_cancel: async ({ id }: { id: unknown }) => { if (capture && capture.id === id) await finish(capture); },
   speech_microphone_acquired: async ({ id }: { id: unknown }) => {
     if (capture?.id === id && capture?.stage === "capture") await host().call({ op: "microphoneRelease", id: capture.id });
+  },
+  speech_checkpoint: ({ id, text, notes, finished }: { id: string; text: string; notes: string; finished: boolean }) => {
+    if (!capture?.write || id !== capture.id || capture.stage !== "capture") throw new Refusal("The recording session ended.");
+    arm(capture);
+    return capture.write(text, notes, finished === true);
   },
   speech_transcribe: async ({ id, wav }: { id: unknown; wav: unknown }, ctx) => {
     const current = capture;
@@ -224,6 +248,11 @@ commands({
     } catch (error) {
       if (error instanceof Refusal) throw error;
       throw new Refusal(signal.aborted ? "The transcription was cancelled or timed out." : "Whisper couldn’t transcribe the recording. Check the speech engine and model.");
-    } finally { await finish(current); }
+    } finally {
+      if (current.write && capture === current && !current.abort.signal.aborted) {
+        current.stage = "capture";
+        arm(current);
+      } else await finish(current);
+    }
   },
 });

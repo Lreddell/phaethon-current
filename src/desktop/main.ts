@@ -146,6 +146,15 @@ function hardenContents(window: BrowserWindow, allowedOrigin: string): void {
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
 }
 
+let recording = false;
+function protectRecording(event: Electron.Event) {
+  if (!recording || !mainWindow) return false;
+  event.preventDefault();
+  bringBack();
+  dialog.showMessageBoxSync(mainWindow, { type: "info", message: "Finish your recording first", detail: "Open Record to save your transcript before closing Phaethon." });
+  return true;
+}
+
 let microphone: { id: string; contents: number; expires: number } | undefined;
 
 function mayCapture(contents: Electron.WebContents | null, url: string, mainFrame: boolean): boolean {
@@ -519,7 +528,7 @@ async function handle(op: HostOp): Promise<unknown> {
       return null;
     case "microphoneGrant":
       if (!mainWindow?.isFocused() || !mainWindow.isVisible() || captureTo || !/^[0-9a-f-]{36}$/i.test(op.id))
-        throw new Error("Focus Phaethon’s composer before recording.");
+        throw new Error("Bring Phaethon to the front before recording.");
       microphone = { id: op.id, contents: mainWindow.webContents.id, expires: Date.now() + 30_000 };
       return null;
     case "microphoneRelease":
@@ -797,7 +806,7 @@ function watchMainWindow(window: BrowserWindow): void {
     });
   }
   window.on("close", (event) => {
-    if (quitting || !keepRunning()) return;
+    if (protectRecording(event) || quitting || !keepRunning()) return;
     if ((trayState?.running ?? 0) > 0 || (trayState?.queued ?? 0) > 0) {
       event.preventDefault();
       hiddenForReply = true;
@@ -807,7 +816,9 @@ function watchMainWindow(window: BrowserWindow): void {
       if (process.platform === "darwin") app.dock?.hide();
     }
   });
+  window.webContents.on("render-process-gone", () => { recording = false; });
   window.on("closed", () => {
+    recording = false;
     if (mainWindow === window) mainWindow = undefined;
   });
 }
@@ -816,7 +827,7 @@ function bringBack(): void {
   if (captureTo) return;
   if (!mainWindow) return openApp();
   hiddenForReply = false;
-  mainWindow.webContents.setBackgroundThrottling(true);
+  mainWindow.webContents.setBackgroundThrottling(!recording);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -832,6 +843,11 @@ async function acceptExplorerSelection(selection: NonNullable<ReturnType<typeof 
 if (hasSingleInstanceLock) {
   // The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
   // window's own frame may ask.
+  ipcMain.on("phaethon:recording", (event, active: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
+    recording = active === true;
+    mainWindow.webContents.setBackgroundThrottling(!recording && !hiddenForReply);
+  });
   ipcMain.on("phaethon:connect", (event) => {
     if (!core || event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
     event.sender.postMessage("phaethon:port", null, [core.connect()]);
@@ -907,7 +923,7 @@ if (hasSingleInstanceLock) {
   });
 
   app.on("before-quit", (event) => {
-    if (quitting || !core) return;
+    if (protectRecording(event) || quitting || !core) return;
     event.preventDefault();
     quitting = true;
     core.emit({ kind: "quitting" });

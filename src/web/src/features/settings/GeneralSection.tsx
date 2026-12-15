@@ -7,6 +7,8 @@ import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
 import { LETTER_ORDER, pointsOf } from "@/features/grades/lib/gpa";
+import { isDevChannel } from "@/lib/platform";
+import { experiments, useExperiments } from "@/app/experiments";
 import { SpeechSetup } from "@/features/speech/SpeechSetup";
 import { usePrefs } from "./prefs";
 import { CopyButton, Loader, Row, SettingsGroup, SwitchRow, useLoad } from "./ui";
@@ -23,8 +25,8 @@ function Keys({ keys }: { keys: string[] }) {
   );
 }
 
-function shortcuts(): { label: string; keys: string[] }[] {
-  const lastView = viewKeys(5).keys;
+function shortcuts(record: boolean): { label: string; keys: string[] }[] {
+  const lastView = viewKeys(record ? 6 : 5).keys;
   const firstView = viewKeys(0).keys;
   return [
     { label: "New chat", keys: keysFor("newChat").keys },
@@ -32,7 +34,7 @@ function shortcuts(): { label: string; keys: string[] }[] {
     { label: "Show or hide the sidebar", keys: keysFor("sidebar").keys },
     { label: "Open or close settings", keys: keysFor("settings").keys },
     { label: "Go to space 1–9", keys: [...spaceKeys(0).keys.slice(0, -1), "1–9"] },
-    { label: "Switch view (Chat, Files, Study, Grades, Plan, Courses)", keys: [...firstView.slice(0, -1), `${firstView.at(-1)}–${lastView.at(-1)}`] },
+    { label: record ? "Switch view (Chat, Files, Study, Grades, Plan, Courses, Record)" : "Switch view (Chat, Files, Study, Grades, Plan, Courses)", keys: [...firstView.slice(0, -1), `${firstView.at(-1)}–${lastView.at(-1)}`] },
     { label: "Move between sidebar, page, and message box", keys: ["F6"] },
     { label: "Close settings, dialogs, and menus", keys: ["Esc"] },
   ];
@@ -40,6 +42,7 @@ function shortcuts(): { label: string; keys: string[] }[] {
 
 export function GeneralSection() {
   const settings = useLoad(() => api.settings(), [], "settings:vault");
+  const { flags, set } = useExperiments();
   const technical = usePrefs((s) => s.technicalDetails);
   const setTechnical = usePrefs((s) => s.setTechnicalDetails);
   return (
@@ -63,8 +66,16 @@ export function GeneralSection() {
         <GradeScaleRow />
       </SettingsGroup>
 
+      {isDevChannel() && (
+        <SettingsGroup label="Dev features" note="These switches change the interface. Saved files, access rules and background jobs stay in place.">
+          {(Object.keys(experiments) as (keyof typeof experiments)[]).map((key) => (
+            <SwitchRow key={key} label={experiments[key][0]} description={experiments[key][1]} checked={flags[key] !== false}
+              onCheckedChange={(value) => set(key, value)} />
+          ))}
+        </SettingsGroup>
+      )}
       <SettingsGroup label="Keyboard shortcuts">
-        {shortcuts().map((s) => (
+        {shortcuts(flags.record !== false).map((s) => (
           <div key={s.label} className="flex h-8 min-w-0 items-center justify-between gap-4 px-3 text-sm">
             <span className="min-w-0 truncate">{s.label}</span>
             <Keys keys={s.keys} />

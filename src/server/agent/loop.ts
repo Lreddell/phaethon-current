@@ -264,7 +264,7 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
   const storage = (message: string) => emit({ kind: "error", code: "storage", message });
 
   // Built once per turn (see prompt.ts).
-  const system = systemPrompt(space, { claude: provider.isClaude, mode, turn: turnContext(msgs), hasHistory: msgs.some((m) => m.role === "assistant") });
+  const system = systemPrompt(space, { thread, claude: provider.isClaude, mode, turn: turnContext(msgs), hasHistory: msgs.some((m) => m.role === "assistant") });
   // The vault's MCP servers that reach this space come last, after Phaethon's own tools (the order is part of the cached prefix).
   if (willStart(space)) emit({ kind: "tool", label: "Starting MCP servers" });
   const mcp = await toolsFor(space).catch(() => [] as Exposed[]);
