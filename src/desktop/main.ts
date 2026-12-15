@@ -725,6 +725,8 @@ function watchMainWindow(window: BrowserWindow): void {
     if ((trayState?.running ?? 0) > 0 || (trayState?.queued ?? 0) > 0) {
       event.preventDefault();
       hiddenForReply = true;
+      // It stays only to finish that work, so Chromium mustn't slow it down as it does a hidden window.
+      window.webContents.setBackgroundThrottling(false);
       window.hide();
       if (process.platform === "darwin") app.dock?.hide();
     }
@@ -738,6 +740,7 @@ function bringBack(): void {
   if (captureTo) return;
   if (!mainWindow) return openApp();
   hiddenForReply = false;
+  mainWindow.webContents.setBackgroundThrottling(true);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
