@@ -25,7 +25,7 @@ const KINDS: { id: Kind; label: string; description?: string }[] = [
   { id: "reply", label: "Replies", description: "When a reply finishes while you’re in another app." },
   { id: "reminder", label: "Reminders", description: "Shortly before an event or a task is due." },
   { id: "schedule", label: "Scheduled tasks", description: "When one of your scheduled tasks runs." },
-  { id: "mail", label: "Mail", description: "When an email is sent while you’re away, or fails to send." },
+  { id: "mail", label: "Mail and messages", description: "When an email or a text is sent while you’re away, or fails to send." },
   { id: "digest", label: "Daily digest", description: "Your daily summary of upcoming events and tasks." },
   { id: "job", label: "Problems with automations", description: "When a scheduled task or daily review couldn’t run." },
 ];

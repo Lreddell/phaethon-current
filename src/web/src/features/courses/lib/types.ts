@@ -26,7 +26,7 @@ export type LmsImportEvent =
   | { type: "done" }
   | { type: "error"; message: string };
 
-export type CoursePart = "overview" | "syllabus" | "assignments" | "announcements" | "files" | "grades";
+export type CoursePart = "overview" | "syllabus" | "assignments" | "announcements" | "files" | "grades" | "submissions" | "apps";
 
 /** Every part, in the order the access editor shows them. */
 export const COURSE_PARTS: readonly { part: CoursePart; label: string }[] = [
@@ -36,6 +36,8 @@ export const COURSE_PARTS: readonly { part: CoursePart; label: string }[] = [
   { part: "announcements", label: "Announcements" },
   { part: "files", label: "Files" },
   { part: "grades", label: "Grades" },
+  { part: "submissions", label: "Submissions and feedback" },
+  { part: "apps", label: "Connected apps" },
 ];
 
 export type CourseInfo = {

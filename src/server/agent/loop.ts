@@ -62,6 +62,8 @@ import {
 } from "./tools/files.ts";
 import { tutorMode } from "./tutor.ts";
 import { LIFE_TOOL_NAMES, lifeDetail, lifeLabel, lifeTarget, lifeToolNamed, lifeTools, runLifeTool } from "./tools/life.ts";
+import { approver, callExposed, resultBlocks, toolsFor, willStart, type Approver, type Exposed } from "../mcp/manager.ts";
+import { argsSummary } from "../cli/tools.ts";
 import type { TurnContext } from "../memory/prompt.ts";
 
 /**
@@ -73,6 +75,10 @@ import type { TurnContext } from "../memory/prompt.ts";
 
 export const MAX_STEPS = 30;
 const STOPPED = "Not run: the user stopped the reply.";
+const clipDetail = (t: string) => {
+  const s = t.trim();
+  return s.length > 1500 ? `${s.slice(0, 1500)}…` : s;
+};
 
 export type TurnMode =
   | { kind: "prompt"; prompt: string; attachments: Block[]; replaceFrom?: number }
@@ -165,7 +171,7 @@ function denied(msgs: Message[], space: string, p: string): boolean {
 }
 
 /** Tools whose call the user sees as a card or its own line rather than a work-log step. */
-const LESSON_CARDS = new Set(["check", "explain_back", "plan_lesson", "remember", "update_memory", "update_person", "note_profile", "draft_email", "schedule_task"]);
+const LESSON_CARDS = new Set(["check", "explain_back", "plan_lesson", "remember", "update_memory", "update_person", "note_profile", "draft_email", "schedule_task", "mail_move", "mail_save_attachment"]);
 
 export async function runOwnTurn(t: OwnTurn): Promise<void> {
   const { space, thread, provider, events, run } = t;
@@ -259,8 +265,13 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
 
   // Built once per turn (see prompt.ts).
   const system = systemPrompt(space, { claude: provider.isClaude, mode, turn: turnContext(msgs), hasHistory: msgs.some((m) => m.role === "assistant") });
-  const tools = [...toolDefs({ claude: provider.isClaude, lesson: mode !== "normal" }), ...lifeTools(space, { unattended: t.unattended })];
+  // The vault's MCP servers that reach this space come last, after Phaethon's own tools (the order is part of the cached prefix).
+  if (willStart(space)) emit({ kind: "tool", label: "Starting MCP servers" });
+  const mcp = await toolsFor(space).catch(() => [] as Exposed[]);
+  const external = new Map(mcp.map((e) => [e.name, e]));
+  const tools = [...toolDefs({ claude: provider.isClaude, lesson: mode !== "normal" }), ...lifeTools(space, { unattended: t.unattended }), ...mcp.map((e) => e.def)];
   const offered = new Set(tools.map((x) => x.name));
+  const approve = approver(emit, turnKey(space, thread), signal);
   const effort = effortFor(turnKind(mode, msgs), t.effort ?? readSettings().effort);
   let anyText = false;
   let seq = 0;
@@ -391,8 +402,9 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
       }
 
       const wasCancelled = signal.aborted;
-      const act = LIFE_TOOL_NAMES.has(name) ? lifeLabel(name, use.input) : activity(name);
-      const shownTarget = LIFE_TOOL_NAMES.has(name) ? lifeTarget(name, use.input) : activityTarget(use.input, ctx.root);
+      const server = external.get(name);
+      const act = server ? { category: "other" as const, label: `${server.server} · ${server.tool.name}` } : LIFE_TOOL_NAMES.has(name) ? lifeLabel(name, use.input) : activity(name);
+      const shownTarget = server ? argsSummary(use.input) : LIFE_TOOL_NAMES.has(name) ? lifeTarget(name, use.input) : activityTarget(use.input, ctx.root);
       // Lesson tools appear as their own card (question, plan), not as a step in the work log.
       const logged = !LESSON_CARDS.has(name);
       if (!wasCancelled && logged) emit({ kind: "toolStart", id: activityId, category: act.category, label: act.label, ...(shownTarget ? { target: shownTarget } : {}) });
@@ -408,6 +420,8 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
           name,
           turn,
           offered,
+          external,
+          approve,
           result,
           addRecord,
           pagesUsed: () => pages,
@@ -426,7 +440,16 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
       if (!wasCancelled && logged) {
         // Phaethon's own tools say what they found (or what went wrong); a file tool's result stays out of the log.
         const said = outcome.block && typeof outcome.block.content === "string" ? outcome.block.content : "";
-        const detail = LIFE_TOOL_NAMES.has(name) && said ? lifeDetail(name, said.replace(/^Not run: /, "")) : outcome.status === "failed" ? "Tool reported an error" : undefined;
+        const blockContent = outcome.block?.content;
+        const serverSaid = server ? (typeof blockContent === "string" ? blockContent : Array.isArray(blockContent) ? (blockContent as Block[]).find((b) => b.type === "text")?.text : undefined) : undefined;
+        const detail =
+          server && typeof serverSaid === "string"
+            ? clipDetail(serverSaid.replace(/^Not run: /, ""))
+            : LIFE_TOOL_NAMES.has(name) && said
+              ? lifeDetail(name, said.replace(/^Not run: /, ""))
+              : outcome.status === "failed"
+                ? "Tool reported an error"
+                : undefined;
         emit({ kind: "toolEnd", id: activityId, status: outcome.status, ...(detail ? { detail } : {}) });
         addRecord({ kind: "tool", id: activityId, category: act.category as ToolCategory, label: clip(act.label), status: outcome.status, ...(shownTarget ? { target: shownTarget } : {}), ...(detail ? { detail } : {}) });
       }
@@ -457,6 +480,9 @@ type One = {
   name: string;
   turn: ModelTurn;
   offered: Set<string>;
+  /** The MCP servers' tools offered this turn, by offered name. */
+  external: Map<string, Exposed>;
+  approve: Approver;
   result: (content: string | Block[], isError: boolean) => Block;
   addRecord: (r: Record_, show?: boolean) => void;
   pagesUsed: () => number;
@@ -517,6 +543,16 @@ async function runOne(o: One): Promise<Outcome> {
     } catch (e) {
       return fail(`Not run: ${messageOf(e)}`);
     }
+  }
+
+  const server = o.external.get(name);
+  if (server) {
+    emit({ kind: "tool", label: `Using ${server.server} · ${server.tool.name}` });
+    const r = await callExposed(server, use.input ?? {}, { space: ctx.space, signal, approve: o.approve, unattended: t.unattended });
+    if (signal.aborted) return { block: result(STOPPED, true), status: "cancelled" };
+    if (!r.ok) return fail(`Not run: ${r.text}`);
+    const content = resultBlocks(r.result, t.provider.imageInput() === "yes");
+    return { block: result(content, r.result.isError), status: r.result.isError ? "failed" : "success" };
   }
 
   if (LIFE_TOOL_NAMES.has(name)) {

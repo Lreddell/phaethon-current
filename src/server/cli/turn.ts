@@ -9,6 +9,7 @@ import { load, recordBlock, save, stamped, userMessage, type Block, type Message
 import { providerConnectorAccess } from "./provider-connector-access.ts";
 import { toolHost, type ToolHost } from "./phaethon-tools.ts";
 import { openTurnTools } from "./mcp-http.ts";
+import { approver, toolsFor, willStart } from "../mcp/manager.ts";
 import { realpath } from "../core/fsx.ts";
 import { cutAt } from "../threads/store.ts";
 import { BUSY_MESSAGE, CLI, cliName, INELIGIBLE_MESSAGE, isGeminiIneligible, isValidCliModel, lastLine, notLoggedInMessage, OWN_SETTINGS_MESSAGE, REASONING_UNSUPPORTED, stderrSummary, validReasoning, type CliId, type Outcome } from "./cli.ts";
@@ -67,6 +68,11 @@ export function classifyCliError(detail: string, stderr = ""): ErrorCode {
     return "network";
   }
   if (/\b429\b|RESOURCE_EXHAUSTED|rate[ _-]?limit|quota exceeded|too many requests/i.test(text)) {
+    return "rateLimit";
+  }
+  // A plan's own limit, as the CLIs say it: "Claude AI usage limit reached", "You've hit your usage limit",
+  // "5-hour limit reached · resets 3pm", "You have exhausted your capacity on this model".
+  if (/usage limit|hit your limit|(?:5-hour|five-hour|session|daily|weekly|monthly|plan|opus|sonnet) limit|out of credits|exhausted your (?:capacity|quota)/i.test(text)) {
     return "rateLimit";
   }
   if (/\b(?:502|503|504)\b|\bUNAVAILABLE\b|overloaded|service unavailable/i.test(text)) {
@@ -155,7 +161,7 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
     emit(error("cli", (e as Error).message));
     return null;
   }
-  if (cli === "gemini" && gemini.hasOwnSettings(workingDir)) {
+  if (cli === "gemini" && !req.fullAccess && gemini.hasOwnSettings(workingDir)) {
     emit(error("cli", OWN_SETTINGS_MESSAGE));
     return null;
   }
@@ -216,6 +222,9 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   // What Phaethon's tools did in this turn (a memory saved, a person added, an email card), shown now and saved with the reply.
   const lifeRecords: Record_[] = [];
   const connectors = cli === "gemini" ? [] : providerConnectorAccess(req.space, cli, launch(req.configDir)?.id ?? cli);
+  // The vault's MCP servers come with Phaethon's tools; a call that needs the person waits on a card in this conversation.
+  if (willStart(req.space)) emit({ kind: "tool", label: "Starting MCP servers" });
+  const servers = await toolsFor(req.space).catch(() => []);
   const tools = toolHost({
     space: req.space,
     claudeConnectors: cli === "claude" ? connectors : undefined,
@@ -226,8 +235,9 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
       lifeRecords.push(r);
       emit({ kind: "record", record: r as UiRecord });
     },
-  });
-  // Claude Code and Gemini CLI reach the same tools over local MCP, open for this turn only.
+    approve: approver(emit, turnKey(req.space, req.thread), run.abort.signal),
+  }, servers);
+  // Claude Code and Antigravity reach the same tools over local MCP, open for this turn only.
   const mcp = cli === "codex" ? undefined : await openMcpForTurn(tools).catch((e) => (coreLog.warn("Phaethon's tools couldn't be offered over MCP", { error: String(e) }), undefined));
   try {
   for (;;) {
@@ -310,7 +320,7 @@ async function drive(
   const ctx: DriveContext = { ...partial, cli, cmd, bin };
   let inv: Invocation;
   try {
-    if (partial.reasoning !== null && (cli === "gemini" || !validReasoning(cli, partial.reasoning))) throw new Error(REASONING_UNSUPPORTED);
+    if (partial.reasoning !== null && !validReasoning(cli, partial.reasoning)) throw new Error(REASONING_UNSUPPORTED);
     if (!req.fullAccess) {
       const breaking = wallBreakingArg(cli, cmd.args);
       if (breaking !== null) throw new Error(wallBreakingMessage(cli, breaking));
@@ -328,7 +338,7 @@ async function drive(
     // A binary that isn't there (or isn't executable) is reported before the group shell starts.
     if (!fs.existsSync(cmd.file)) throw Object.assign(new Error(`spawn ${cmd.file} ENOENT`), { code: "ENOENT" });
     if (!isExecutable(cmd.file)) throw Object.assign(new Error(`spawn ${cmd.file} EACCES`), { code: "EACCES" });
-    gc = await spawnInGroup(cmd.file, [...cmd.args, ...inv.args], { cwd: partial.workingDir, env: { ...cmd.env, ...inv.env }, run: partial.run, input: inv.input });
+    gc = await spawnInGroup(cmd.file, [...(inv.subcommand ? [inv.subcommand] : []), ...cmd.args, ...inv.args], { cwd: partial.workingDir, env: { ...cmd.env, ...inv.env }, run: partial.run, input: inv.input });
   } catch (e) {
     try {
       workingDirectory(req);

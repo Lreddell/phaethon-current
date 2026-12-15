@@ -46,6 +46,9 @@ export type UiRecord =
   | { kind: "profile"; scope: "vault" | "space"; text: string }
   /** An email draft; the card reads its live state from the outbox. */
   | { kind: "mailDraft"; id: string; intent: "draft" | "send" }
+  | { kind: "textDraft"; id: string; intent: "draft" | "send" }
+  /** A change to mail the agent asked for (move, save an attachment); the card reads its live state and nothing happens until the person approves. */
+  | { kind: "mailAction"; id: string }
   /** A schedule the agent suggested; off until the person turns it on. */
   | { kind: "schedule"; id: string; title: string; when: string }
   /** A calm note shown when Phaethon automatically handed the turn to another ready model. */
@@ -90,6 +93,9 @@ export type AgentEvent =
   | { kind: "approvalDone"; id: string; allowed: boolean }
   | { kind: "accessRequest"; id: string; space: string; path: string; reason: string }
   | { kind: "accessRequestDone"; id: string; answer: AccessAnswer }
+  // An MCP server's tool waiting for the person (Settings › MCP servers › approval); answered with `agent_tool_approve`.
+  | { kind: "toolApproval"; id: string; server: string; tool: string; title?: string; description?: string; input: string; readOnly?: boolean; destructive?: boolean }
+  | { kind: "toolApprovalDone"; id: string; allowed: boolean }
   | { kind: "cancelled" }
   | { kind: "end"; sessionId: string | null }
   // New: progress the model narrates between tool calls (Claude "update" thinking blocks, send_to_user).

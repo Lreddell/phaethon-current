@@ -178,6 +178,26 @@ export type RemoteFile = {
   from?: string;
 };
 
+/**
+ * An outside tool the course uses through the site (LTI): a publisher's
+ * homework system, a grading site, a lecture recorder. Only what the site's
+ * own pages and API say about it; nothing is read from the tool itself.
+ */
+export type App = {
+  name: string;
+  /** Where the course puts it: its menu, a module item, or an assignment handed in through it. */
+  where: "menu" | "module" | "assignment";
+  /** The page on the course site that opens it (the person's sign-in carries over there). */
+  url: URL | null;
+  /** The tool's own host or launch address, when the site says. */
+  target?: string;
+  description?: string;
+  /** "Module “Week 1”", "Assignment “HW 3”". */
+  from?: string;
+  /** The site's own API call that returns a one-time launch address for it. Written down, never called by an import. */
+  launch?: URL;
+};
+
 export type CourseContent = {
   syllabus: string | null;
   modules: Module[];
@@ -188,6 +208,8 @@ export type CourseContent = {
   links: Link[];
   /** Plain-language notes about what wasn't imported. */
   skipped: string[];
+  /** Outside tools the course uses. Absent where an adapter doesn't list them yet. */
+  apps?: App[];
 };
 
 export function emptyContent(): CourseContent {
@@ -207,8 +229,80 @@ export function summaryIsEmpty(s: GradeSummary | undefined): boolean {
 
 export type GradeGroup = { name: string; weight?: number };
 
+/** A file handed in (by the person themself). `path` is its copy inside the course folder once it's been downloaded. */
+export type SubmittedFile = { id: string; name: string; size?: number; mime?: string; path?: string };
+
+/** A comment on a submission. `mine`: the person wrote it themself. `links`: files or recordings attached to it, on the course site. */
+export type SubmissionComment = { author?: string; mine?: boolean; at?: string; attempt?: number; text: string; links: { name: string; url: string }[] };
+
+export type RubricRating = { label: string; points?: number; description?: string };
+
+/** One criterion of an assignment's rubric, with how the grader marked it when they have. */
+export type RubricRow = {
+  criterion: string;
+  description?: string;
+  possible?: number;
+  points?: number;
+  /** The rating the grader picked. */
+  rating?: string;
+  comment?: string;
+  /** Every rating the criterion offers, best first as the site lists them. */
+  ratings: RubricRating[];
+};
+
+/** One time the person handed the work in. */
+export type Attempt = {
+  attempt: number;
+  submittedAt?: string;
+  /** The site's word for where it stands: "submitted", "graded", "pending_review"… */
+  state?: string;
+  /** How it was handed in: "online_upload", "online_text_entry", "online_url"… */
+  type?: string;
+  score?: number;
+  grade?: string;
+  gradedAt?: string;
+  late?: boolean;
+  missing?: boolean;
+  excused?: boolean;
+  /** A text entry, as Markdown. */
+  text?: string;
+  /** A web address handed in. */
+  url?: string;
+  files: SubmittedFile[];
+};
+
+/** Everything the site says about the person's work on one assignment. */
+export type Submission = {
+  state?: string;
+  submittedAt?: string;
+  gradedAt?: string;
+  postedAt?: string;
+  /** The latest attempt's number. */
+  attempt?: number;
+  type?: string;
+  secondsLate?: number;
+  /** Points the late policy took off. */
+  pointsDeducted?: number;
+  /** "late", "missing", "extended": the late policy's own status. */
+  latePolicy?: string;
+  /** Oldest first. */
+  attempts: Attempt[];
+  comments: SubmissionComment[];
+  rubric: RubricRow[];
+};
+
+/** A handed-in file to download with the session. Never saved or sent to the window: its address can carry a token. */
+export type SubmittedDownload = { item: string; title: string; attempt: number; id: string; file: RemoteFile };
+
+/** One grading period's grade, where the course has them. */
+export type GradePeriod = { title: string; start?: string; end?: string; weight?: number; current: GradeSummary; final?: GradeSummary; now?: boolean };
+
 export type GradeItem = {
+  /** The assignment's id on the site, when it has one. */
+  id?: string;
   title: string;
+  /** The assignment's page on the site. */
+  url?: string;
   group?: string;
   score?: number;
   possible?: number;
@@ -222,6 +316,8 @@ export type GradeItem = {
   missing: boolean;
   excused: boolean;
   comments: string[];
+  /** Attempts, feedback and rubric, where the adapter reads them. */
+  submission?: Submission;
 };
 
 export function gradeItem(title: string, extra: Partial<GradeItem> = {}): GradeItem {
@@ -234,6 +330,9 @@ export type CourseGrades = {
   groups: GradeGroup[];
   items: GradeItem[];
   note?: string;
+  periods?: GradePeriod[];
+  /** Handed-in files an import may download. In memory only. */
+  downloads?: SubmittedDownload[];
 };
 
 export function emptyGrades(note?: string): CourseGrades {

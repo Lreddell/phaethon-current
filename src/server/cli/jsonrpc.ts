@@ -5,7 +5,7 @@ import { readLines } from "./process.ts";
 
 /**
  * JSON-RPC 2.0 over newline-delimited JSON on a child's stdio: what
- * `codex app-server` and ACP agents (`gemini --acp`) speak. Requests are
+ * `codex app-server` and ACP agents (`agy acp`) speak. Requests are
  * correlated by id; the peer's own requests are answered by `onRequest`
  * (an unknown method gets "method not found"); notifications go to
  * `onNotification`. Lines that aren't JSON are ignored.

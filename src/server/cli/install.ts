@@ -8,17 +8,17 @@ import { abortion } from "./drive.ts";
 import { findBinary, findOnPath, isExecutable, spawnInGroup, stopGroup } from "./process.ts";
 
 /**
- * Installing Claude Code or Codex for someone who doesn't have a terminal
- * habit, with the installer each company publishes for exactly that
- * (claude.ai/install.sh, chatgpt.com/codex/install.sh and their PowerShell
- * twins). Phaethon fetches the script from that address only, runs it as the
- * person, and then looks for the CLI where it always does. The installers
- * download, check and place the CLI themselves; Phaethon never handles the
- * CLI's files or, later, its sign-in. Gemini CLI has no standalone installer,
- * so it keeps its npm command.
+ * Installing Claude Code, Codex or Antigravity for someone who doesn't have a
+ * terminal habit, with the installer each company publishes for exactly that
+ * (claude.ai/install.sh, chatgpt.com/codex/install.sh,
+ * antigravity.google/cli/install.sh and their PowerShell twins). Phaethon
+ * fetches the script from that address only, runs it as the person, and then
+ * looks for the CLI where it always does. The installers download, check and
+ * place the CLI themselves; Phaethon never handles the CLI's files or, later,
+ * its sign-in.
  */
 
-export type InstallableCli = "claude" | "codex";
+export type InstallableCli = "claude" | "codex" | "gemini";
 export type InstallStatus = "installed" | "failed" | "cancelled" | "busy" | "unsupported";
 export type InstallOutcome = { status: InstallStatus; message: string };
 
@@ -27,6 +27,7 @@ type Platform = NodeJS.Platform;
 const SOURCES: Record<InstallableCli, { unix: string; windows: string; hosts: readonly string[] }> = {
   claude: { unix: "https://claude.ai/install.sh", windows: "https://claude.ai/install.ps1", hosts: ["claude.ai", "downloads.claude.ai"] },
   codex: { unix: "https://chatgpt.com/codex/install.sh", windows: "https://chatgpt.com/codex/install.ps1", hosts: ["chatgpt.com", "releases.openai.com"] },
+  gemini: { unix: "https://antigravity.google/cli/install.sh", windows: "https://antigravity.google/cli/install.ps1", hosts: ["antigravity.google"] },
 };
 
 /** How long an install may take: each downloads 100 MB or more, which took Claude Code's eight minutes on an ordinary connection. */
@@ -35,7 +36,7 @@ export const INSTALL_WAIT_MS = 30 * 60 * 1000;
 const MAX_SCRIPT_BYTES = 1024 * 1024;
 
 export function isInstallable(cli: CliId): cli is InstallableCli {
-  return cli === "claude" || cli === "codex";
+  return cli === "claude" || cli === "codex" || cli === "gemini";
 }
 
 export function installerUrl(cli: InstallableCli, platform: Platform = process.platform): string {
@@ -81,14 +82,14 @@ function installed(cli: InstallableCli): boolean {
   return !!found && isExecutable(found);
 }
 
-/** What runs the script: bash for Claude Code's (it needs it), sh for Codex's, Windows PowerShell on Windows. */
+/** What runs the script: bash for Claude Code's and Antigravity's (they need it), sh for Codex's, Windows PowerShell on Windows. */
 export function interpreter(cli: InstallableCli, file: string, platform: Platform = process.platform): { bin: string; args: string[] } | null {
   if (platform === "win32") {
     const root = process.env.SystemRoot ?? "C:\\Windows";
     const bin = findOnPath("powershell", [path.join(root, "System32", "WindowsPowerShell", "v1.0")]);
     return bin ? { bin, args: ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-ExecutionPolicy", "Bypass", "-File", file] } : null;
   }
-  const bin = findOnPath(cli === "claude" ? "bash" : "sh", ["/bin", "/usr/bin"]);
+  const bin = findOnPath(cli === "codex" ? "sh" : "bash", ["/bin", "/usr/bin"]);
   return bin ? { bin, args: [file] } : null;
 }
 
@@ -99,7 +100,7 @@ const outcome = (status: InstallStatus, message: string): InstallOutcome => ({ s
  * Stopping (or quitting) ends the installer's whole process group.
  */
 export async function installCli(cli: CliId, fetcher?: FetchScript): Promise<InstallOutcome> {
-  if (!isInstallable(cli)) return outcome("unsupported", `${cliName(cli)} has no installer Phaethon can run. Install it with npm, then check again.`);
+  if (!isInstallable(cli)) return outcome("unsupported", `${cliName(cli)} has no installer Phaethon can run. Install it yourself, then check again.`);
   if (installed(cli)) return outcome("installed", `${cliName(cli)} is already installed.`);
   fetcher ??= localScript(cli) ?? fetchScript;
   const run = claim(installRunKey(cli));
@@ -157,5 +158,6 @@ async function runInstaller(cli: InstallableCli, fetcher: FetchScript, run: Run,
     const why = stderrSummary(said.replace(/\u001b\[[0-9;]*m/g, ""));
     return outcome("failed", why ? `${name} couldn’t be installed: ${why}` : `${name} couldn’t be installed. Try again.`);
   }
-  return installed(cli) ? outcome("installed", `${name} is installed.`) : outcome("failed", `${name}’s installer finished, but Phaethon can’t find ${cli} yet. Check again in a moment.`);
+  const command = cli === "gemini" ? "agy" : cli;
+  return installed(cli) ? outcome("installed", `${name} is installed.`) : outcome("failed", `${name}’s installer finished, but Phaethon can’t find ${command} yet. Check again in a moment.`);
 }

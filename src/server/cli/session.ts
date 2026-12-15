@@ -4,7 +4,7 @@ import { isUuid } from "./cli.ts";
 /**
  * `<space>/.phaethon/threads/<id>.session`: the CLI session conversation `id`
  * resumes, one line. Built-in Claude Code writes a bare UUID; Codex and
- * Gemini CLI write `codex:<uuid>` / `gemini:<uuid>`; named and system
+ * Antigravity write `codex:<uuid>` / `gemini:<uuid>`; named and system
  * instances write `<cli>-<instanceId>:<uuid>`. A session another CLI or
  * instance made is never resumed: that turn starts afresh with the
  * conversation so far as text.

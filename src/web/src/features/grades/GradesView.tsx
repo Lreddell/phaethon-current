@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { SearchField, SearchFieldAction } from "@/components/ui/search-field";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SpaceView } from "@/app/api";
 import { ActionLabel, Header, useViewActive } from "@/app/Header";
 import { useNav } from "@/app/store";
@@ -28,6 +28,7 @@ import { useDelayed } from "@/hooks/use-delayed";
 import { relativeTime } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { lmsGrades, lmsGradesRefresh } from "./api";
+import { SubmissionDetails } from "./components/SubmissionDetails";
 import {
   categories,
   courseHead,
@@ -46,8 +47,10 @@ import {
   tableRows,
 } from "./lib/focus";
 import { newlyGraded, scoreText } from "./lib/newly";
+import { feedbackCount, hasDetails } from "./lib/submission";
 import { calcItems, loadSeen, saveSeen, weightText } from "./lib/table";
-import type { CourseGradeView, GradeItem } from "./lib/types";
+import { courseTrend, sparkPath, type TrendSource, trendSummary } from "./lib/trend";
+import type { CourseGradeView, GradeItem, GradePeriod } from "./lib/types";
 import { gpaText, scaleMax, termGpa } from "./lib/gpa";
 import { calculate, FINAL, letterFor, pct, whatIf } from "./lib/what-if";
 
@@ -225,13 +228,13 @@ export function GradesView({ space }: { space: SpaceView }) {
               <CourseOverview course={focused} now={now} refreshing={refresh?.course === focused.course} />
               {focused.items.length ? <CourseCharts course={focused} now={now} /> : null}
               {withItems.length ? <Attention courses={withItems} fresh={fresh} now={now} onJump={openCourse} /> : null}
-              {focused.items.length ? <AllTables courses={scope} fresh={fresh} now={now} /> : null}
+              {focused.items.length ? <AllTables space={space.id} courses={scope} fresh={fresh} now={now} /> : null}
             </>
           ) : null}
           {data?.length && table ? (
             <>
               <BackRow label="All courses" onClick={goHome} />
-              <AllTables courses={data} fresh={fresh} now={now} title />
+              <AllTables space={space.id} courses={data} fresh={fresh} now={now} title />
             </>
           ) : null}
           {data?.length && !focused && !table ? (
@@ -347,13 +350,33 @@ function TermOverview({ courses, refreshing, onPick, onAll }: { courses: CourseG
                 value={h.percent != null ? pct(h.percent) : "–"}
                 unit={h.percent != null ? h.letter : undefined}
                 delta={moved}
-                hint={h.percent != null ? `${h.graded} graded · ${h.open} to go` : c.note ? "No grades shown" : "Nothing graded yet"}
+                hint={
+                  <span className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{h.percent != null ? `${h.graded} graded · ${h.open} to go` : c.note ? "No grades shown" : "Nothing graded yet"}</span>
+                    <Spark course={c} />
+                  </span>
+                }
               />
             </button>
           );
         })}
       </div>
     </section>
+  );
+}
+
+/** A tile's grade over time as a small line, with the same line in words for people who can't see it. */
+function Spark({ course }: { course: CourseGradeView }) {
+  const points = useMemo(() => courseTrend(course, gradeSeries(course)).points, [course]);
+  const d = sparkPath(points, 48, 14);
+  if (!d) return null;
+  return (
+    <>
+      <svg viewBox="0 0 48 14" aria-hidden data-testid="grades-spark" className="h-3.5 w-12 shrink-0 text-primary">
+        <path d={d} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+      <span className="sr-only">Trend: {trendSummary(points, shortDate)}</span>
+    </>
   );
 }
 
@@ -392,7 +415,7 @@ function CourseOverview({ course, now, refreshing }: { course: CourseGradeView; 
           </div>
         ) : null}
       </div>
-      <CardContent className="@container">
+      <CardContent className="@container gap-3">
         {course.note && !course.items.length ? (
           <p className="rounded-xl border border-border/70 bg-well px-4 py-3 text-muted-foreground text-sm [overflow-wrap:anywhere]">{course.note}</p>
         ) : (
@@ -403,8 +426,28 @@ function CourseOverview({ course, now, refreshing }: { course: CourseGradeView; 
             <StatTile label="Weakest" value={s.worst ? pct(s.worst.percent!) : "–"} hint={s.worst?.name ?? "Only one category so far"} />
           </StatGrid>
         )}
+        {course.periods?.length ? <Periods periods={course.periods} /> : null}
       </CardContent>
     </Card>
+  );
+}
+
+/** The course's grading periods with the grade in each, the one running now marked. */
+function Periods({ periods }: { periods: GradePeriod[] }) {
+  return (
+    <ul aria-label="Grading periods" data-testid="grades-periods" className="flex min-w-0 flex-wrap gap-1.5 text-xs tabular-nums">
+      {periods.map((p) => (
+        <li key={p.title} className={cn("inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-muted-foreground", p.now ? "bg-primary/8" : "bg-muted")}>
+          {p.title}
+          {p.now ? <span className="text-primary">now</span> : null}
+          {p.weight ? <span className="text-subtle-foreground">{p.weight}%</span> : null}
+          <span className="text-foreground">
+            {p.current.percent != null ? pct(p.current.percent) : "–"}
+            {p.current.letter ? ` ${p.current.letter}` : ""}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -420,7 +463,7 @@ type Range = (typeof RANGES)[number]["value"];
 
 function CourseCharts({ course, now }: { course: CourseGradeView; now: number }) {
   const cats = useMemo(() => categories(course), [course]);
-  const series = useMemo(() => gradeSeries(course), [course]);
+  const { points: series, source } = useMemo(() => courseTrend(course, gradeSeries(course)), [course]);
   const [range, setRange] = useState<Range>("1m");
   const days = RANGES.find((r) => r.value === range)!.days;
   const shown = series.filter((p) => p.at >= now - days * DAY);
@@ -456,7 +499,7 @@ function CourseCharts({ course, now }: { course: CourseGradeView; now: number })
 </Tabs>
         </div>
         <CardContent>
-          <TrendChart points={shown} current={courseHead(course).percent} />
+          <TrendChart points={shown} current={courseHead(course).percent} source={source} />
         </CardContent>
       </Card>
     </section>
@@ -465,8 +508,17 @@ function CourseCharts({ course, now }: { course: CourseGradeView; now: number })
 
 const shortDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-/** The grade now (the same figure as the course card, not the line's own last point, which can differ from the site's), then a thin blue line through the grade after each graded item (0922's rate chart), marked only at its end. */
-function TrendChart({ points, current }: { points: SeriesPoint[]; current: number | null }) {
+const SOURCE: Record<TrendSource, string> = {
+  recorded: "As read from your course site each time grades were refreshed.",
+  estimated: "Estimated from due dates and scores.",
+};
+
+/**
+ * The grade now (the same figure as the course card, not the line's own last point, which can differ from the site's), then a thin blue line through the grade
+ * at each reading (or, until two are recorded, after each graded item), marked only at its end (0922's rate chart). The picture has the line in a sentence as
+ * its name, and the points behind it sit in a table for screen readers.
+ */
+function TrendChart({ points, current, source }: { points: SeriesPoint[]; current: number | null; source: TrendSource }) {
   if (points.length < 2) {
     return <div className="flex h-36 items-center justify-center rounded-xl border border-border/70 border-dashed text-muted-foreground text-sm">Not enough graded in this range to draw a line.</div>;
   }
@@ -489,7 +541,7 @@ function TrendChart({ points, current }: { points: SeriesPoint[]; current: numbe
         </span>
       </div>
       <div className="flex gap-2">
-        <div className="relative h-28 flex-1">
+        <div className="relative h-28 flex-1" role="img" aria-label={`Grade trend. ${trendSummary(points, shortDate)}`} data-testid="grades-trend" data-source={source}>
           <motion.svg
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
@@ -530,6 +582,26 @@ function TrendChart({ points, current }: { points: SeriesPoint[]; current: numbe
         <span>{shortDate(t0)}</span>
         <span>{shortDate(t1)}</span>
       </div>
+      <p className="text-subtle-foreground text-xs">{SOURCE[source]}</p>
+      <table className="sr-only">
+        <caption>Grade trend, point by point</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Grade</th>
+            <th scope="col">{source === "recorded" ? "Reading" : "After"}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {points.map((p, i) => (
+            <tr key={`${p.at}-${i}`}>
+              <th scope="row">{shortDate(p.at)}</th>
+              <td>{pct(p.percent)}</td>
+              <td>{p.title}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -636,7 +708,7 @@ const STATUS: { value: Status; label: string }[] = [
 ];
 
 /** `title`: the tables are the page (every course's), so their heading is the page's. */
-function AllTables({ courses, fresh, now, title = false }: { courses: CourseGradeView[]; fresh: Set<GradeItem>; now: number; title?: boolean }) {
+function AllTables({ space, courses, fresh, now, title = false }: { space: string; courses: CourseGradeView[]; fresh: Set<GradeItem>; now: number; title?: boolean }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<Status>("all");
   const [sort, setSort] = useState<Sort>({ key: "due", dir: 1 });
@@ -699,6 +771,7 @@ function AllTables({ courses, fresh, now, title = false }: { courses: CourseGrad
         {matching.map((c) => (
           <CourseTable
             key={courseId(c)}
+            space={space}
             course={c}
             fresh={fresh}
             now={now}
@@ -716,6 +789,7 @@ function AllTables({ courses, fresh, now, title = false }: { courses: CourseGrad
 }
 
 function CourseTable({
+  space,
   course,
   fresh,
   now,
@@ -726,6 +800,7 @@ function CourseTable({
   open,
   onToggle,
 }: {
+  space: string;
   course: CourseGradeView;
   fresh: Set<GradeItem>;
   now: number;
@@ -737,6 +812,8 @@ function CourseTable({
   onToggle: () => void;
 }) {
   const [scores, setScores] = useState<Record<string, string>>({});
+  // Which assignments show their submission, feedback and rubric.
+  const [detailed, setDetailed] = useState<Record<string, boolean>>({});
   const input = useMemo(() => ({ groups: course.groups, items: calcItems(course) }), [course]);
   const r = useMemo(() => whatIf(input, { scores, finalWeight: "", finalScore: "", target: "A", on: FINAL }), [input, scores]);
   const h = courseHead(course);
@@ -800,13 +877,17 @@ function CourseTable({
                   </thead>
                   <tbody>
                     {rows.length ? (
-                      rows.map(({ key, item, weight }) => {
+                      rows.map(({ key, item, weight }, n) => {
                         const editable = !item.graded && !item.excused;
                         const typed = scores[key] ?? "";
                         const bad = r.bad.includes(key);
+                        const details = hasDetails(item);
+                        const shown = details && !!detailed[key];
+                        const detailsId = `${id}-details-${n}`;
+                        const notes = feedbackCount(item);
                         return (
+                          <Fragment key={key}>
                           <tr
-                            key={key}
                             data-row={key}
                             tabIndex={-1}
                             className={cn(
@@ -840,7 +921,27 @@ function CourseTable({
                                     New
                                   </Badge>
                                 ) : null}
-                                {item.comments.length ? <Comments comments={item.comments} /> : null}
+                                {details ? (
+                                  <button
+                                    type="button"
+                                    aria-expanded={shown}
+                                    aria-controls={shown ? detailsId : undefined}
+                                    onClick={() => setDetailed((m) => ({ ...m, [key]: !m[key] }))}
+                                    className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-muted-foreground text-xs outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                                  >
+                                    <Icon icon={shown ? icons.chevronDown : icons.chevronRight} className="size-3" />
+                                    Details
+                                    <span className="sr-only"> for {item.title}</span>
+                                    {notes ? (
+                                      <span className="inline-flex items-center gap-0.5 tabular-nums">
+                                        <span className="sr-only">, </span>
+                                        <Icon icon={icons.message} className="size-3.5" />
+                                        {notes}
+                                        <span className="sr-only"> {notes === 1 ? "comment" : "comments"}</span>
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                ) : null}
                               </div>
                             </td>
                             <td className="h-9 pl-3 text-muted-foreground text-xs tabular-nums">{dueWords(item.due ? Date.parse(item.due) : null, now) || "–"}</td>
@@ -865,6 +966,14 @@ function CourseTable({
                             </td>
                             <td className="h-9 pr-5 pl-3 text-right text-muted-foreground text-xs tabular-nums">{weightText(weight)}</td>
                           </tr>
+                          {shown ? (
+                            <tr id={detailsId} data-testid="grades-details">
+                              <td colSpan={4} className="border-t p-0">
+                                <SubmissionDetails item={item} space={space} folder={course.folder} />
+                              </td>
+                            </tr>
+                          ) : null}
+                          </Fragment>
                         );
                       })
                     ) : (
@@ -922,25 +1031,6 @@ function Th({ label, k, sort, onSort, className }: { label: string; k: SortKey; 
         {on ? <Icon icon={sort.dir === 1 ? icons.chevronUp : icons.chevronDown} className="size-3" /> : null}
       </button>
     </th>
-  );
-}
-
-function Comments({ comments }: { comments: string[] }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0 text-muted-foreground" aria-label={`${comments.length} comments`} />}>
-        <Icon icon={icons.message} className="size-3.5" />
-      </TooltipTrigger>
-      <TooltipPopup className="max-w-72">
-        <div className="flex flex-col gap-1">
-          {comments.map((c, i) => (
-            <p key={i} className="[overflow-wrap:anywhere]">
-              {c}
-            </p>
-          ))}
-        </div>
-      </TooltipPopup>
-    </Tooltip>
   );
 }
 

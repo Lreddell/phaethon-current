@@ -166,6 +166,22 @@ describe("memory through the agent loop", () => {
     expect(sys).toContain("dana@corp.com");
     expect(sys).toContain("Prefers a heads-up before 8 am");
   });
+
+  it("an @mention brings that exact person's card and history, with no guessing from the name", async () => {
+    const lee = newPerson({ name: "Morgan Lee", relation: "lab partner", emails: ["morgan@corp.com"] }, "work", "user");
+    // Two people share a first name: the mention says which one.
+    newPerson({ name: "Morgan Fox", relation: "landlord" }, "work", "user");
+    const hidden = newPerson({ name: "Sam Private", spaces: ["school"] }, "school", "user");
+    const srv = await anthropic([anthropicReply([{ type: "text", text: "Sure." }])]);
+    await send(`what did @[Morgan Lee](person:${lee.id}) and I last talk about? also @[Sam](person:${hidden.id})`);
+    const sys = systemOf(srv.seen[0]!);
+    expect(sys).toContain("People the user @mentioned");
+    expect(sys).toContain(`Morgan Lee [${lee.id}]`);
+    expect(sys).toContain("Who they are to the user: lab partner");
+    expect(sys).not.toContain("Morgan Fox");
+    // Someone this space can't see stays out, mentioned or not.
+    expect(sys).not.toContain("Sam Private");
+  });
 });
 
 describe("mail through the agent loop", () => {

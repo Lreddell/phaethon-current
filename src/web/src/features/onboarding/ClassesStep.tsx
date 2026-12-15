@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { lmsConnect, lmsConnections, lmsSchools, lmsSyncSettingsSet } from "@/features/courses/api";
+import { lmsConnect, lmsConnectCancel, lmsConnections, lmsSchools, lmsSyncSettingsSet } from "@/features/courses/api";
 import { checkAddress, connectionName, hostOf, isCancelled, KINDS, kindLabel } from "@/features/courses/lib/sites";
 import type { LmsConnection, LmsKind, LmsSchool } from "@/features/courses/lib/types";
 import { useCourses } from "@/features/courses/store";
@@ -24,7 +24,7 @@ type Mode =
   | { kind: "pick" }
   | { kind: "iu" }
   | { kind: "lms"; lms: LmsKind }
-  | { kind: "waiting"; label: string }
+  | { kind: "waiting"; label: string; shown: boolean }
   | { kind: "connected"; connection: LmsConnection; iu: boolean };
 
 /**
@@ -126,9 +126,12 @@ export function ClassesStep({
     const attempt = ++attemptRef.current;
     setError(null);
     setNote(null);
-    setMode({ kind: "waiting", label: schoolName ?? (hostOf(addr) || kindLabel(lms)) });
+    const label = schoolName ?? (hostOf(addr) || kindLabel(lms));
+    setMode({ kind: "waiting", label, shown: false });
     try {
-      const conn = await lmsConnect(lms, addr, schoolName);
+      const conn = await lmsConnect(lms, addr, schoolName, undefined, () => {
+        if (mountedRef.current && attemptRef.current === attempt) setMode({ kind: "waiting", label, shown: true });
+      });
       if (!mountedRef.current || attemptRef.current !== attempt) return;
       const iu = isIuConnection(conn) || isIuHost(addr);
       if (iu) await markIu();
@@ -309,16 +312,23 @@ export function ClassesStep({
   if (mode.kind === "waiting") {
     return (
       <section>
-        <Title sub={`Finish signing in inside the ${mode.label} window that opened. This moves on automatically when you’re in.`}>
-          Finish signing in
-        </Title>
+        {mode.shown ? (
+          <Title sub={`Finish signing in inside the ${mode.label} window that opened. This moves on automatically when you’re in.`}>
+            Finish signing in
+          </Title>
+        ) : (
+          <Title sub="If your school needs you, for Duo or a password, a window opens for it. This moves on automatically when you’re in.">
+            Signing in
+          </Title>
+        )}
         <div className="flex items-center gap-3 rounded-card border bg-well px-4 py-4 text-muted-foreground text-sm">
           <Spinner size="sm" tone="muted" />
-          <span>Waiting for {mode.label}…</span>
+          <span>{mode.shown ? `Waiting for ${mode.label}…` : `Signing in to ${mode.label}…`}</span>
         </div>
         <Footer
           onBack={() => {
             attemptRef.current += 1;
+            void lmsConnectCancel().catch(() => {});
             setMode({ kind: "pick" });
           }}
         >
@@ -326,6 +336,7 @@ export function ClassesStep({
             variant="outline"
             onClick={() => {
               attemptRef.current += 1;
+              void lmsConnectCancel().catch(() => {});
               trackOnboardingStep("classes", "skipped", draft.school === "iu" ? "iu" : "other");
               onNext();
             }}

@@ -157,6 +157,18 @@ export function allPeople(): Person[] {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * How the composer writes an @mention of someone in People:
+ * `@[Dana Reyes](person:dana-reyes)`. The id says exactly who was meant, so
+ * nothing has to guess from the name; the name keeps the message readable.
+ */
+export const MENTION = /@\[([^\]\n]{1,120})\]\(person:([a-z0-9][a-z0-9-]{0,63})\)/g;
+
+/** The ids of the people a message @mentions, in order, once each. */
+export function mentionedIds(text: string): string[] {
+  return [...new Set([...text.matchAll(MENTION)].map((m) => m[2]!))];
+}
+
 export function canSee(p: Person, space: string): boolean {
   return p.spaces.includes("*") || p.spaces.includes(space);
 }
@@ -262,6 +274,29 @@ export function findPeople(space: string, query: string): Person[] {
 export function findByEmail(email: string): Person | undefined {
   const e = normalEmail(email);
   return allPeople().find((p) => p.emails.includes(e));
+}
+
+/**
+ * A phone number as a key two spellings of it share: digits only, and the
+ * last ten of them when there are more ("+1 (812) 555-0100" and
+ * "812.555.0100" match). Short codes and shorter numbers keep every digit.
+ */
+export function phoneKey(phone: string): string {
+  const d = phone.replace(/\D/g, "");
+  return d.length > 10 ? d.slice(-10) : d;
+}
+
+/** A Messages handle (a phone number or an email address) as a key: an address lowercased, a number by {@link phoneKey}. */
+export function handleKey(handle: string): string {
+  const h = handle.trim();
+  return h.includes("@") ? normalEmail(h) : phoneKey(h);
+}
+
+/** The person whose card has this phone number or email address (a Messages handle). */
+export function findByHandle(handle: string): Person | undefined {
+  const k = handleKey(handle);
+  if (!k) return undefined;
+  return allPeople().find((p) => (handle.includes("@") ? p.emails.includes(k) : p.phones.some((n) => phoneKey(n) === k)));
 }
 
 /** Adds an interaction, skipping one already logged for the same mail message or conversation summary. */

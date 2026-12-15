@@ -1,6 +1,6 @@
 /**
- * The composer's autocomplete, after T3 Code's: `@` mentions a file in the
- * space, `/` at the start of a line runs a command. Pure, so the trigger
+ * The composer's autocomplete, after T3 Code's: `@` mentions a person from
+ * People or a file in the space, `/` at the start of a line runs a command. Pure, so the trigger
  * rules and the ranking are unit-tested.
  */
 
@@ -57,6 +57,28 @@ export function rankFiles<T extends { path: string }>(files: T[], query: string,
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .slice(0, limit)
     .map((x) => x.f);
+}
+
+type Named = { name: string; aliases: string[] };
+
+function personScore(p: Named, q: string): number {
+  if (!q) return 1;
+  const name = p.name.toLowerCase();
+  if (name.startsWith(q)) return 4;
+  if (name.split(/[\s-]+/).some((w) => w.startsWith(q))) return 3;
+  if (p.aliases.some((a) => a.toLowerCase().startsWith(q))) return 2;
+  return name.includes(q) ? 1 : 0;
+}
+
+/** People whose name (or another name they go by) fits the query, best first, then by name. */
+export function rankPeople<T extends Named>(people: T[], query: string, limit = 5): T[] {
+  const q = query.toLowerCase();
+  return people
+    .map((p) => ({ p, s: personScore(p, q) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name))
+    .slice(0, limit)
+    .map((x) => x.p);
 }
 
 export type ComposerCommand = { id: string; label: string; hint: string; keywords?: string[]; edu?: boolean };

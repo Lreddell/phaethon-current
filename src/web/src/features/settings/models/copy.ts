@@ -77,8 +77,10 @@ export const MODELS_COPY = {
     },
     google: {
       subscriptionTab: "Google account",
-      subscriptionBody: "Gemini CLI isn’t available on many personal Google accounts, so a free API key from Google AI Studio is usually easier.",
+      subscriptionBody: "Sign in with your Google account through Antigravity, Google’s free coding agent, in your browser, so Phaethon never sees your password.",
       apiBody: "Paste a free key from Google AI Studio, and it stays in this computer’s keychain.",
+      /** Antigravity's own permission rules decide when it asks before a change. */
+      subscriptionWarning: "Antigravity may change files in a space without asking, even when the space is read-only. Use Claude Code, Codex or an API key for spaces that must stay untouched.",
     },
     apiTab: "API key",
   },
@@ -98,7 +100,7 @@ export const MODELS_COPY = {
     copy: "Copy",
     checkAgain: "Check again",
     checking: "Checking…",
-    /** Gemini CLI has no installer Phaethon can run. */
+    /** A tool with no installer Phaethon can run. */
     manualOnly: (tool: string) => `Install ${tool} in Terminal, then come back and check again.`,
   },
 

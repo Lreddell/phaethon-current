@@ -26,6 +26,7 @@ export type Part =
 
 export type PendingApproval = Omit<Extract<AgentEvent, { kind: "approval" }>, "kind">;
 export type PendingAccess = Omit<Extract<AgentEvent, { kind: "accessRequest" }>, "kind">;
+export type PendingToolApproval = Omit<Extract<AgentEvent, { kind: "toolApproval" }>, "kind">;
 export type PendingQuestion = { kind: "check"; question: CheckQuestion } | { kind: "explainBack"; question: ExplainBackQuestion };
 
 export type UserMessage = {
@@ -51,6 +52,8 @@ export type AssistantMessage = {
   toolStatus?: string;
   approval?: PendingApproval;
   access?: PendingAccess;
+  /** An MCP server's tool waiting for the person. */
+  toolApproval?: PendingToolApproval;
   question?: PendingQuestion;
   /** A continued reply: how many characters of text it had before. */
   continuedAfter?: number;
@@ -178,6 +181,12 @@ export function applyEvent(m: AssistantMessage, e: AgentEvent, now: number = Dat
     }
     case "accessRequestDone":
       return m.access?.id === e.id ? { ...m, access: undefined, toolStatus: isWaitingLine(m.toolStatus) ? undefined : m.toolStatus } : m;
+    case "toolApproval": {
+      const { kind: _k, ...toolApproval } = e;
+      return { ...m, toolApproval };
+    }
+    case "toolApprovalDone":
+      return m.toolApproval?.id === e.id ? { ...m, toolApproval: undefined } : m;
     case "check":
       return { ...m, question: { kind: "check", question: e.question } };
     case "explainBack":
@@ -191,9 +200,10 @@ export function applyEvent(m: AssistantMessage, e: AgentEvent, now: number = Dat
         toolStatus: undefined,
         approval: undefined,
         access: undefined,
+        toolApproval: undefined,
       };
     case "cancelled":
-      return { ...m, parts: settleTools(m.parts, "cancelled"), status: "stopped", toolStatus: undefined, approval: undefined, access: undefined };
+      return { ...m, parts: settleTools(m.parts, "cancelled"), status: "stopped", toolStatus: undefined, approval: undefined, access: undefined, toolApproval: undefined };
     case "modelSwitch":
       return m;
     case "end":
@@ -204,6 +214,7 @@ export function applyEvent(m: AssistantMessage, e: AgentEvent, now: number = Dat
         toolStatus: undefined,
         approval: undefined,
         access: undefined,
+        toolApproval: undefined,
         at: now,
       };
   }
@@ -306,30 +317,6 @@ export function segments(parts: Part[]): Segment[] {
   return out;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** "Read 3 files, searched twice" for a finished work group. */
-export function workSummary(tools: ToolRecord[]): string {
-  const count = (c: string) => tools.filter((t) => t.category === c).length;
-  const bits: string[] = [];
-  const read = count("read");
-  const list = count("list");
-  const search = count("search");
-  const write = count("write");
-  const command = count("command");
-  const other = count("other");
-  if (read) bits.push(`read ${plural(read, "file", "files")}`);
-  if (list) bits.push(`listed ${plural(list, "folder", "folders")}`);
-  if (search) bits.push(search === 1 ? "searched once" : search === 2 ? "searched twice" : `searched ${search} times`);
-  if (write) bits.push(`changed ${plural(write, "file", "files")}`);
-  if (command) bits.push(`ran ${plural(command, "command", "commands")}`);
-  if (other) bits.push(plural(other, "other step", "other steps"));
-  const failed = tools.filter((t) => t.status === "failed").length;
-  if (failed) bits.push(`${failed} failed`);
-  const s = bits.join(", ");
-  return s ? s[0].toUpperCase() + s.slice(1) : "Worked";
-}
-
 export const accessVerb: Record<AccessAnswer, string> = { once: "Allowed once", always: "Always allowed", deny: "Not allowed" };
 
 /** A record in words, as the live region says it. */
@@ -365,6 +352,10 @@ export function recordText(r: UiRecord, spaceName: (id: string) => string = (id)
       return `Added to ${r.scope === "vault" ? "your" : "this space’s"} profile: ${r.text}`;
     case "mailDraft":
       return r.intent === "send" ? "An email is ready to send" : "An email draft is ready";
+    case "textDraft":
+      return r.intent === "send" ? "A text is ready to send" : "A text draft is ready";
+    case "mailAction":
+      return "A change to your mail is waiting for your approval";
     case "schedule":
       return `Suggested schedule: ${r.title}, ${r.when}`;
     case "handoff":
@@ -374,5 +365,5 @@ export function recordText(r: UiRecord, spaceName: (id: string) => string = (id)
 
 /** True while the turn waits on the person: a write, an access request or a question. */
 export function needsYou(m: Message | undefined): boolean {
-  return !!m && m.role === "assistant" && !!(m.approval || m.access || m.question);
+  return !!m && m.role === "assistant" && !!(m.approval || m.access || m.toolApproval || m.question);
 }

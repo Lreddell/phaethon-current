@@ -24,5 +24,7 @@ import "./files/explorer-import.ts";
 import "./integrations/window-automation.ts";
 import "./integrations/workflows.ts";
 import "./integrations/desktop-flow.ts";
+import "./messages/commands.ts";
+import "./mcp/commands.ts";
 import "./jobs/commands.ts";
 import "./background/commands.ts";

@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { createPerson, deletePerson, getPerson, listPeople, savePerson, type Interaction, type Person, type PersonListed } from "@/features/life/api";
+import { CHANNEL, subtitle } from "@/features/people/labels";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog, EmptyRow, Loader, Row, SettingsGroup, useCrumb, useLoad } from "../ui";
 import { Avatar, ChipList, SpaceSelect, SpacesPicker, shortDate, useSpaceList, type SpaceLite } from "./shared";
@@ -30,19 +31,10 @@ const SOURCE: Partial<Record<Person["source"], string>> = {
   review: "Added by a review",
 };
 
-const CHANNEL: Record<Interaction["channel"], { icon: IconData; label: string }> = {
-  email: { icon: icons.mail, label: "Email" },
-  chat: { icon: icons.chat, label: "Chat" },
-  meeting: { icon: icons.event, label: "Meeting" },
-  call: { icon: icons.message, label: "Call" },
-  message: { icon: icons.message, label: "Message" },
-  other: { icon: icons.time, label: "Other" },
-};
 
 const SEARCH_FROM = 6;
 const HISTORY_PAGE = 30;
 
-const subtitle = (p: Pick<Person, "relation" | "org" | "title">) => [p.relation, p.title && p.org ? `${p.title}, ${p.org}` : (p.org ?? p.title)].filter(Boolean).join(" · ");
 
 function matches(p: PersonListed, q: string): boolean {
   const s = q.trim().toLowerCase();
@@ -434,7 +426,15 @@ function PersonDetail({ id, spaces, onBack, onDeleted }: { id: string; spaces: S
 export function PeopleSection() {
   const spaces = useSpaceList();
   const people = useLoad(() => listPeople(), [], "people:list");
-  const [editing, setEditing] = useState<string | null>(null);
+  // Opened on one person's card ("Edit in People" from their panel beside a chat).
+  const target = useNav((s) => s.settingsTarget?.person ?? null);
+  const clearTarget = useNav((s) => s.clearSettingsTarget);
+  const [editing, setEditing] = useState<string | null>(target);
+  useEffect(() => {
+    if (!target) return;
+    setEditing(target);
+    clearTarget();
+  }, [target, clearTarget]);
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const back = useCallback(() => {

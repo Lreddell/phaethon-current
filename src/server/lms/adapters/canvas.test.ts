@@ -607,3 +607,227 @@ describe("canvas grades", () => {
     expect(await errKind(canvas.grades(gsession(f.base), "../users"))).toBe("notFound");
   });
 });
+
+describe("canvas submissions, feedback and grading periods", () => {
+  const gsession = (base: string) => new Session(Site.forTest("canvas", base), { cookies: [{ name: "_normandy_session", value: "sess123" }], csrf: "tok" });
+  const enrollment = (current: number, letter: string, extra = "") =>
+    `[{"id":88001,"type":"StudentEnrollment","user_id":42${extra},"grades":{"current_score":${current},"current_grade":"${letter}","final_score":${current},"final_grade":"${letter}"}}]`;
+  const richSite = (periods: boolean) =>
+    fake((u, base) => {
+      switch (u.pathname) {
+        case "/api/v1/courses/1001/enrollments": {
+          const period = u.searchParams.get("grading_period_id");
+          if (period === "51") return json(enrollment(92.5, "A-"));
+          if (period === "52") return json(enrollment(81, "B-"));
+          return json(enrollment(86.75, "B", periods ? ',"current_grading_period_id":52,"current_grading_period_title":"Quarter 2"' : ""));
+        }
+        case "/api/v1/courses/1001":
+          return json('{"id":1001,"name":"Writing","apply_assignment_group_weights":false}');
+        case "/api/v1/courses/1001/assignment_groups":
+          return json('[{"id":301,"name":"Essays"},{"id":302,"name":"Other"}]');
+        case "/api/v1/courses/1001/students/submissions":
+          return json(fixture("submissions_rich", base));
+        case "/api/v1/courses/1001/grading_periods":
+          return periods ? json(fixture("grading_periods", base)) : json('{"grading_periods":[]}');
+        case "/api/v1/users/self":
+          return json('{"id":42}');
+        default:
+          return status(404);
+      }
+    });
+
+  it("asks for the history, the comments and the rubric, for the person alone", async () => {
+    const f = await richSite(false);
+    await canvas.grades(gsession(f.base), "1001");
+    const asked = new URL(f.base + f.log.find((r) => r.target.startsWith("/api/v1/courses/1001/students/submissions"))!.target);
+    expect(q(asked, "student_ids[]")).toEqual(["self"]);
+    expect(q(asked, "include[]")).toEqual(["assignment", "submission_comments", "submission_history", "rubric_assessment"]);
+    assertReadOnlyWithSession(f.log, "_normandy_session=sess123");
+  });
+
+  it("every attempt with its score, flags and files; the latest attempt is the grade", async () => {
+    const f = await richSite(false);
+    const g = await canvas.grades(gsession(f.base), "1001");
+    const essay = g.items.find((i) => i.id === "7101")!;
+    expect([essay.title, essay.score, essay.late, essay.url]).toEqual(["Essay 1", 18, true, `${f.base}/courses/1001/assignments/7101`]);
+    const sub = essay.submission!;
+    expect(sub).toMatchObject({ state: "graded", attempt: 2, type: "online_upload", secondsLate: 5460, pointsDeducted: 2, latePolicy: "late", submittedAt: "2026-09-11T05:30:00Z", gradedAt: "2026-09-13T15:00:00Z", postedAt: "2026-09-13T15:05:00Z" });
+    expect(sub.attempts.map((a) => [a.attempt, a.score, a.submittedAt, a.late ?? false, a.state])).toEqual([
+      [1, 14, "2026-09-09T22:00:00Z", false, "graded"],
+      [2, 18, "2026-09-11T05:30:00Z", true, "graded"],
+    ]);
+    expect(sub.attempts[0].files).toEqual([
+      { id: "6001", name: "essay-draft.pdf", size: 1200, mime: "application/pdf" },
+      { id: "6003", name: "../../notes.txt", size: 12, mime: "text/plain" },
+    ]);
+    expect(sub.attempts[1].files).toEqual([{ id: "6002", name: "essay-final.pdf", size: 1400, mime: "application/pdf" }]);
+
+    // Each handed-in file once, to its attempt, downloadable with the session at the address Canvas gave.
+    expect(g.downloads!.map((d) => [d.item, d.title, d.attempt, d.id, d.file.name, d.file.size, d.file.version])).toEqual([
+      ["7101", "Essay 1", 1, "6001", "essay-draft.pdf", 1200, "2026-09-09T21:59:00Z/1200"],
+      ["7101", "Essay 1", 1, "6003", "../../notes.txt", 12, "2026-09-09T21:59:30Z/12"],
+      ["7101", "Essay 1", 2, "6002", "essay-final.pdf", 1400, "2026-09-11T05:29:00Z/1400"],
+    ]);
+    expect(g.downloads![0].file.url.href).toBe(`${f.base}/files/6001/download?download_frd=1&verifier=SECRETVERIFIER1`);
+    // The token on a file's address stays in memory: nothing that is saved or shown carries it.
+    const { downloads: _downloads, ...kept } = g;
+    expect(JSON.stringify(kept)).not.toContain("SECRETVERIFIER");
+  });
+
+  it("comments with who wrote them, when, on which attempt, and what was attached", async () => {
+    const f = await richSite(false);
+    const g = await canvas.grades(gsession(f.base), "1001");
+    const essay = g.items.find((i) => i.id === "7101")!;
+    expect(essay.submission!.comments).toEqual([
+      {
+        author: "Prof. Ada",
+        at: "2026-09-13T15:00:00Z",
+        attempt: 2,
+        text: "Much stronger thesis this time.\n\nSee my marked-up copy.",
+        links: [{ name: "essay-final-marked.pdf", url: `${f.base}/files/6500/download?download_frd=1` }],
+      },
+      { author: "Sam Student", mine: true, at: "2026-09-13T18:00:00Z", attempt: 2, text: "Thanks, I fixed the citations.", links: [] },
+      { author: "TA Grace", at: "2026-09-14T09:00:00Z", text: "", links: [{ name: "Recorded comment", url: `${f.base}/users/8/media_download?entryId=m-1&type=mp4&redirect=1` }] },
+    ]);
+    // The flat list the grade book already had stays, one line each.
+    expect(essay.comments).toEqual(["Much stronger thesis this time. See my marked-up copy.", "Thanks, I fixed the citations."]);
+  });
+
+  it("the rubric with each criterion's ratings, as marked or still to be marked", async () => {
+    const f = await richSite(false);
+    const g = await canvas.grades(gsession(f.base), "1001");
+    expect(g.items.find((i) => i.id === "7101")!.submission!.rubric).toEqual([
+      {
+        criterion: "Argument",
+        description: "States a claim and supports it.",
+        possible: 10,
+        points: 8,
+        rating: "Good",
+        comment: "Clear claim, one weak paragraph.",
+        ratings: [{ label: "Excellent", points: 10 }, { label: "Good", points: 8, description: "Mostly supported." }, { label: "Missing", points: 0 }],
+      },
+      { criterion: "Sources", possible: 10, points: 10, rating: "Full marks", ratings: [{ label: "Full marks", points: 10 }, { label: "No marks", points: 0 }] },
+    ]);
+    const reflection = g.items.find((i) => i.id === "7102")!.submission!;
+    expect(reflection.rubric).toEqual([{ criterion: "Thoughtfulness", possible: 5, ratings: [{ label: "Complete", points: 5 }, { label: "Incomplete", points: 0 }] }]);
+  });
+
+  it("a text entry is kept as Markdown and a web address as handed in", async () => {
+    const f = await richSite(false);
+    const g = await canvas.grades(gsession(f.base), "1001");
+    const reflection = g.items.find((i) => i.id === "7102")!;
+    expect([reflection.submitted, reflection.graded]).toEqual([true, false]);
+    expect(reflection.submission!.attempts).toEqual([
+      { attempt: 1, submittedAt: "2026-09-20T01:00:00Z", state: "submitted", type: "online_text_entry", text: "My reflection: **induction** finally makes sense.\n\nSee [my notes](https://example.org/notes).", files: [] },
+    ]);
+    const link = g.items.find((i) => i.id === "7103")!;
+    expect(link.submission!.attempts[0]).toMatchObject({ attempt: 1, type: "online_url", url: "https://github.com/sam/project?tab=readme", score: 3, grade: "complete" });
+  });
+
+  it("a grade with nothing handed in has no attempt, and missing work keeps its late-policy status", async () => {
+    const f = await richSite(false);
+    const g = await canvas.grades(gsession(f.base), "1001");
+    const paper = g.items.find((i) => i.id === "7104")!;
+    expect([paper.score, paper.graded, paper.submission]).toEqual([45, true, undefined]);
+    const missing = g.items.find((i) => i.id === "7105")!;
+    expect([missing.title, missing.missing]).toEqual(["Essay 1", true]);
+    expect(missing.submission).toEqual({ state: "unsubmitted", latePolicy: "missing", attempts: [], comments: [], rubric: [] });
+    expect(g.periods).toBeUndefined();
+  });
+
+  it("grading periods each get their own grade, from the enrollment read per period", async () => {
+    const f = await richSite(true);
+    const g = await canvas.grades(gsession(f.base), "1001");
+    expect(g.current).toEqual({ percent: 86.75, letter: "B" });
+    expect(g.periods).toEqual([
+      { title: "Quarter 1", start: "2026-08-20T06:00:00Z", end: "2026-10-16T05:59:59Z", weight: 50, current: { percent: 92.5, letter: "A-" } },
+      { title: "Quarter 2", start: "2026-10-16T06:00:00Z", end: "2026-12-19T05:59:59Z", weight: 50, current: { percent: 81, letter: "B-" }, now: true },
+    ]);
+    const asked = f.log.filter((r) => r.target.startsWith("/api/v1/courses/1001/enrollments")).map((r) => new URL(f.base + r.target).searchParams.get("grading_period_id"));
+    expect(asked).toEqual([null, "51", "52"]);
+    for (const r of f.log.filter((x) => x.target.startsWith("/api/v1/courses/1001/enrollments"))) expect(q(new URL(f.base + r.target), "user_id")).toEqual(["self"]);
+  });
+
+  it("a throttled read (429) is asked again", async () => {
+    let n = 0;
+    const f = await fake((u) => {
+      if (u.pathname === "/api/v1/courses/1001/enrollments" && n++ === 0) return reply(429, '{"errors":[{"message":"Rate Limit Exceeded"}]}');
+      if (u.pathname === "/api/v1/courses/1001/enrollments") return json(enrollment(90, "A-"));
+      if (u.pathname === "/api/v1/users/self") return json('{"id":42}');
+      return status(404);
+    });
+    const g = await canvas.grades(gsession(f.base), "1001");
+    expect(g.current.percent).toBe(90);
+  });
+});
+
+describe("canvas connected apps", () => {
+  const appSite = (tools: Reply) =>
+    fake((u, base) => {
+      switch (u.pathname) {
+        case "/api/v1/courses/1001":
+          return json('{"id":1001,"name":"Algorithms","syllabus_body":"<p>Welcome.</p>"}');
+        case "/api/v1/courses/1001/tabs":
+          return json(fixture("tabs_apps", base));
+        case "/api/v1/courses/1001/assignments":
+          return json(fixture("assignments_apps", base));
+        case "/api/v1/courses/1001/modules":
+          return json(fixture("modules_apps", base));
+        case "/api/v1/courses/1001/external_tools":
+          return tools;
+        case "/api/v1/users/self":
+          return json('{"id":42}');
+        default:
+          return status(404);
+      }
+    });
+  const launch = (base: string, query: string) => `${base}/api/v1/courses/1001/external_tools/sessionless_launch?${query}`;
+
+  it("lists the tools in the menu, in modules and behind assignments, with how each opens", async () => {
+    const f = await appSite(json(fixture("external_tools", "")));
+    const c = await canvas.content(session(f.base), "1001");
+    const apps = c.apps!.map((a) => ({ ...a, url: a.url?.href, launch: a.launch?.href }));
+    expect(apps).toEqual([
+      { name: "Gradescope", where: "menu", url: `${f.base}/courses/1001/external_tools/77`, launch: launch(f.base, "id=77&launch_type=course_navigation"), target: "www.gradescope.com", description: "Submit and view graded work." },
+      { name: "Class Q&A", where: "menu", url: `${f.base}/courses/1001/external_tools/78`, launch: launch(f.base, "id=78&launch_type=course_navigation"), target: "piazza.com", description: "Class discussion." },
+      { name: "Lecture Capture", where: "menu", url: `${f.base}/courses/1001/external_tools/79`, launch: launch(f.base, "id=79&launch_type=course_navigation"), target: "school.hosted.panopto.com" },
+      { name: "Problem Set 1", where: "assignment", url: `${f.base}/courses/1001/assignments/7201`, target: "www.gradescope.com", launch: launch(f.base, "launch_type=assessment&assignment_id=7201") },
+      { name: "Problem Set 2", where: "assignment", url: `${f.base}/courses/1001/assignments/7202`, target: "www.gradescope.com", launch: launch(f.base, "launch_type=assessment&assignment_id=7202") },
+      { name: "Chapter 1 homework (Connect)", where: "module", url: `${f.base}/courses/1001/modules/items/901`, target: "connect.mheducation.com", from: "Module “Week 1”", launch: launch(f.base, "launch_type=module_item&module_item_id=901") },
+    ]);
+    // A tool hidden from students, a plain menu link and a plain web link are not apps.
+    expect(JSON.stringify(apps)).not.toMatch(/Instructor Analytics|Tutoring|Course wiki/);
+    // Nothing of a tool's own key is kept, and the launch call is written down, never made.
+    expect(JSON.stringify(apps)).not.toContain("SHOULD-NEVER-BE-KEPT");
+    expect(f.log.some((r) => r.target.includes("sessionless_launch"))).toBe(false);
+    expect(f.log.every((r) => r.method === "GET")).toBe(true);
+    // The menu's tools are still said under what wasn't imported.
+    expect(c.skipped).toContain("Gradescope: an outside tool, open it on the course site");
+  });
+
+  it("a student refused the tool list still gets the tools the course names", async () => {
+    const f = await appSite(reply(401, UNAUTHORIZED));
+    const c = await canvas.content(session(f.base), "1001");
+    expect(c.apps!.map((a) => [a.name, a.target])).toEqual([
+      ["Gradescope", undefined],
+      ["Class Q&A", undefined],
+      ["Lecture Capture", undefined],
+      ["Problem Set 1", "www.gradescope.com"],
+      ["Problem Set 2", "www.gradescope.com"],
+      ["Chapter 1 homework (Connect)", "connect.mheducation.com"],
+    ]);
+    expect(c.skipped.some((x) => /external|tool list/i.test(x) && !x.endsWith("open it on the course site"))).toBe(false);
+  });
+
+  it("a course without outside tools has none and doesn't ask for the list", async () => {
+    const f = await fake((u, base) => {
+      if (u.pathname === "/api/v1/courses/1001") return json('{"id":1001,"name":"Plain"}');
+      if (u.pathname === "/api/v1/courses/1001/tabs") return json(fixture("tabs", base).replace(/,\s*\{[^{}]*context_external_tool_77[^{}]*\}/, ""));
+      if (u.pathname === "/api/v1/users/self") return json('{"id":42}');
+      return status(404);
+    });
+    const c = await canvas.content(session(f.base), "1001");
+    expect(c.apps).toEqual([]);
+    expect(f.log.some((r) => r.target.includes("external_tools"))).toBe(false);
+  });
+});

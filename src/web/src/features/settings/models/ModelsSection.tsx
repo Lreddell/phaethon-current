@@ -146,8 +146,8 @@ function PlanSetup({ brand, onChanged, onUseKey, onRecheck, rechecking }: { bran
   return (
     <>
       <Row
-        label={C.setup.title(info.name)}
-        description={installable ? C.setup.body(info.name, info.company) : C.setup.manualOnly(info.name)}
+        label={C.setup.title(info.setupName ?? info.name)}
+        description={installable ? (info.setupBody ?? C.setup.body(info.name, info.company)) : C.setup.manualOnly(info.setupName ?? info.name)}
         below={
           failure ? (
             <div className="flex flex-col gap-2 pt-0.5">
@@ -170,7 +170,7 @@ function PlanSetup({ brand, onChanged, onUseKey, onRecheck, rechecking }: { bran
           <>
             <span role="status" className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
               <Spinner size="sm" />
-              {installing ? C.setup.installing(info.name) : C.setup.signingIn}
+              {installing ? C.setup.installing(info.setupName ?? info.name) : C.setup.signingIn}
             </span>
             <Button size="xs" variant="ghost" onClick={() => (installing ? installer.cancel(brand.cliId) : void cancelInstanceSignIn(brand.cliId))}>
               {C.setup.cancel}
@@ -287,6 +287,7 @@ function BrandRow({
             </TabsList>
           </Tabs>
           <p className="text-muted-foreground text-xs leading-relaxed">{mode === "subscription" ? copy.subscriptionBody : copy.apiBody}</p>
+          {mode === "subscription" && "subscriptionWarning" in copy ? <p className="text-warning-foreground text-xs leading-relaxed">{copy.subscriptionWarning}</p> : null}
         </div>
         {mode === "subscription" ? (
           !cliInstalled ? (

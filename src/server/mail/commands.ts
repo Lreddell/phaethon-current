@@ -14,6 +14,7 @@ import { MANUAL_DELAY_SECONDS, discardDraft, disarmAll, listDrafts, openDraft, r
 import type { MailApp } from "./types.ts";
 import { accountsFor } from "./access.ts";
 import { draftForBlock } from "./block.ts";
+import { approveAction, declineAction, readAction, recoverActions } from "./actions.ts";
 import { appIcon } from "./app-icons.ts";
 import { cancelGraphSignIn, connectGraph, disconnectGraph, graphAccounts } from "./graph-auth.ts";
 import { gmailAuth } from "./google-auth.ts";
@@ -23,6 +24,7 @@ import { shortcutsAvailable } from "../shortcuts/shortcuts.ts";
 import { host } from "../host.ts";
 import { IntegrationFailure, type Health } from "../integrations/registry.ts";
 import { authorizeIntegration } from "../integrations/policy.ts";
+import { removeAttachments, saveFiles } from "../attachments/attachments.ts";
 
 /** Settings › Mail & connectors, and the draft card's buttons. */
 
@@ -223,6 +225,19 @@ commands({
   mail_accounts_for: ({ space }: { space: string }) => accountsFor(space_(space)),
   mail_draft_get: ({ space, id }: { space: string; id: string }) => readDraft(space_(space), id),
   mail_draft_update: ({ space, id, patch }: { space: string; id: string; patch: Partial<DraftFields> }) => updateDraft(space_(space), id, patch ?? {}),
+  /** Files the person picked on the card: saved in the space, then added to the email. */
+  mail_draft_attach: ({ space, id, files }: { space: string; id: string; files: { name: string; data: string }[] }) => {
+    const s = space_(space);
+    const d = readDraft(s, id);
+    const added = saveFiles(s, files);
+    try {
+      return updateDraft(s, id, { attachments: [...(d.attachments ?? []).map((a) => a.path), ...added] });
+    } catch (e) {
+      // Not added after all (too many, too big): the saved copies go again.
+      removeAttachments(s, added);
+      throw e;
+    }
+  },
   /** `now` sends at once; otherwise a short undo window. */
   mail_draft_send: ({ space, id, now, revision }: { space: string; id: string; now?: boolean; revision?: number }) => {
     const scoped = space_(space);
@@ -235,6 +250,11 @@ commands({
   mail_draft_stop: ({ space, id }: { space: string; id: string }) => stopSend(space_(space), id),
   mail_draft_discard: ({ space, id }: { space: string; id: string }) => discardDraft(space_(space), id),
   mail_draft_open: ({ space, id }: { space: string; id: string }) => openDraft(space_(space), id),
+
+  // A move or a saved attachment the agent asked for: only the person's click here does it.
+  mail_action_get: ({ space, id }: { space: string; id: string }) => readAction(space_(space), id),
+  mail_action_approve: ({ space, id }: { space: string; id: string }) => approveAction(space_(space), id),
+  mail_action_decline: ({ space, id }: { space: string; id: string }) => declineAction(space_(space), id),
 
   mail_draft_review: async ({ space, id }: { space: string; id: string }, ctx) => {
     const d = readDraft(space_(space), id);
@@ -273,6 +293,7 @@ commands({
 onStart("recover the outbox", () => {
   const r = recoverOutbox(spaceIds());
   if (r.reverted || r.armed) log.info("outbox recovered", r);
+  recoverActions(spaceIds());
 });
 
 onStop("stop pending sends", () => disarmAll());

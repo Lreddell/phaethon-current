@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mentionText, rankCommands, rankFiles, replaceTrigger, triggerAt } from "./composer-menu.ts";
+import { mentionText, rankCommands, rankFiles, rankPeople, replaceTrigger, triggerAt } from "./composer-menu.ts";
 
 describe("composer autocomplete", () => {
   test("@ opens after a space or at the start, / only at a line start", () => {
@@ -29,5 +29,19 @@ describe("composer autocomplete", () => {
     expect(rankCommands("", false).map((c) => c.id)).toEqual(["new", "model", "attach"]);
     expect(rankCommands("q", true).map((c) => c.id)).toEqual(["quiz"]);
     expect(rankCommands("exam", true).map((c) => c.id)).toEqual(["cram"]);
+  });
+
+  test("@ finds people by the start of any of their names, then by another name they go by", () => {
+    const people = [
+      { name: "Morgan Lee", aliases: [] },
+      { name: "Dana Reyes", aliases: ["my boss"] },
+      { name: "Lee Park", aliases: [] },
+      { name: "Sam Okafor", aliases: ["Sammy"] },
+    ];
+    expect(rankPeople(people, "lee").map((p) => p.name)).toEqual(["Lee Park", "Morgan Lee"]);
+    expect(rankPeople(people, "sammy").map((p) => p.name)).toEqual(["Sam Okafor"]);
+    expect(rankPeople(people, "my").map((p) => p.name)).toEqual(["Dana Reyes"]);
+    expect(rankPeople(people, "").map((p) => p.name)).toEqual(["Dana Reyes", "Lee Park", "Morgan Lee", "Sam Okafor"]);
+    expect(rankPeople(people, "zz")).toEqual([]);
   });
 });

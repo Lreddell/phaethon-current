@@ -35,6 +35,8 @@ export const TELEMETRY_ACTIONS = [
   "latex_exported",
   "mail_connected",
   "mail_sent",
+  "messages_connected",
+  "message_sent",
   "schedule_created",
   "automation_ran",
   "update_checked",
