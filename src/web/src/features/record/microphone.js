@@ -6,7 +6,7 @@ class LectureMicrophone extends AudioWorkletProcessor {
     super();
     this.buffer = new Float32Array(29 * sampleRate);
     this.length = this.elapsed = this.quiet = this.meter = 0;
-    this.peak = 0;
+    this.overlap = 0;
     this.paused = false;
     this.port.onmessage = ({ data }) => {
       this.paused = data !== "resume";
@@ -17,11 +17,16 @@ class LectureMicrophone extends AudioWorkletProcessor {
     };
   }
   flush() {
-    if (this.length && this.peak > 0.003) {
+    // Every sample, including very quiet speech, reaches the engine. A hard
+    // split includes the last second again to give cut words their context.
+    const carry = this.length === this.buffer.length && this.quiet < sampleRate / 4 ? sampleRate : 0;
+    if (this.length > this.overlap) {
       const samples = this.buffer.slice(0, this.length);
-      this.port.postMessage({ samples, at: (this.elapsed - this.length) / sampleRate }, [samples.buffer]);
+      this.port.postMessage({ samples, overlap: this.overlap, at: (this.elapsed - this.length + this.overlap) / sampleRate }, [samples.buffer]);
     }
-    this.length = this.peak = this.quiet = 0;
+    if (carry) this.buffer.copyWithin(0, this.length - carry, this.length);
+    this.length = this.overlap = carry;
+    this.quiet = 0;
   }
   process(inputs) {
     if (this.paused) return true;
@@ -31,7 +36,6 @@ class LectureMicrophone extends AudioWorkletProcessor {
       this.buffer[this.length++] = sample;
       this.elapsed++;
       const value = Math.abs(sample);
-      this.peak = Math.max(this.peak, value);
       this.level = Math.max(this.level || 0, value);
       this.quiet = value < 0.012 ? this.quiet + 1 : 0;
       if (this.length === this.buffer.length || (this.length >= 20 * sampleRate && this.quiet >= sampleRate / 4)) this.flush();

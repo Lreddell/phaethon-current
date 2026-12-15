@@ -5,6 +5,7 @@ import { folderIcons, type Folders, type Notebook } from "#shared/notebooks.ts";
 import { isValidThreadId } from "../core/thread.ts";
 import { spaceDir } from "../core/vault.ts";
 import { lstatOrNull, writeFileAtomic } from "../core/fsx.ts";
+import { freeName } from "../files/add.ts";
 import { visible } from "../lms/access.ts";
 import { Refusal } from "../rpc/registry.ts";
 
@@ -22,19 +23,56 @@ function valid(f: Notebook) {
     && folderIcons.includes(f.icon) && Number.isInteger(f.hue) && f.hue >= 0 && f.hue < 360;
 }
 
-function read(space: string): Folders {
+type Stored = Folders & { roots?: Record<string, string> };
+function read(space: string): Stored {
   const target = file(space);
   if (!lstatOrNull(target)) return { items: [], chats: {} };
-  const data: Folders = JSON.parse(fs.readFileSync(target, "utf8"));
+  const data: Stored = JSON.parse(fs.readFileSync(target, "utf8"));
   if (!Array.isArray(data?.items) || !data.items.every((f) => valid(f) && /^(f|c)-[a-f0-9]{16}$/.test(f.id)) ||
       !data.chats || typeof data.chats !== "object" || Array.isArray(data.chats))
     throw new Refusal("Couldn’t read this space’s chat folders.");
+  if (data.roots && (typeof data.roots !== "object" || Array.isArray(data.roots) ||
+      Object.entries(data.roots).some(([id, dir]) => !/^[fc]-[a-f0-9]{16}$/.test(id) ||
+        typeof dir !== "string" || !dir || dir.startsWith(".") || /[\\/:\x00-\x1f]/.test(dir))))
+    throw new Refusal("This space’s folder paths are invalid.");
   return data;
 }
 
-function save(space: string, data: Folders) {
+function save(space: string, data: Stored) {
   const target = file(space, true);
   writeFileAtomic(target, JSON.stringify(data) + "\n", { mode: 0o600, beforeCommit() { file(space); } });
+}
+
+// The chat index is per space. Its optional working folders live directly
+// in Files. Keep the first path stable across label edits and never adopt,
+// rename or delete somebody's pre-existing files.
+export function folderRoots(space: string) {
+  return read(space).roots ?? {};
+}
+
+function ensureRoot(space: string, notebook: Notebook, data: Stored) {
+  const root = spaceDir(space);
+  const roots = data.roots ??= {};
+  const known = roots[notebook.id];
+  if (known) {
+    if (!lstatOrNull(path.join(root, known))?.isDirectory()) throw new Refusal("The folder moved. Restore it in Files or choose a different folder.");
+    return known;
+  }
+  let label = Array.from(notebook.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").replace(/^[. ]+/, "").replace(/\s+/g, " "))
+    .slice(0, 60).join("").replace(/[. ]+$/, "") || "Folder";
+  if (/^(?:con|nul|aux|prn|com[0-9]|lpt[0-9]|transcripts)(?:\.|$)/i.test(label)) label = "_" + label;
+  const name = freeName(root, label, true);
+  fs.mkdirSync(path.join(root, name), { mode: 0o700 });
+  roots[notebook.id] = name;
+  return name;
+}
+
+export function workingFolder(space: string, notebook: Notebook) {
+  const data = read(space);
+  const existed = data.roots?.[notebook.id];
+  const name = ensureRoot(space, notebook, data);
+  if (!existed) save(space, data);
+  return name;
 }
 
 // Derive course folders from current grants, never from the full course catalogue.
@@ -77,6 +115,7 @@ export function editFolder({ space, folder, remove }: { space: string; folder: N
     const item = { id, name: folder.name.trim(), hue: folder.hue, icon: folder.icon };
     if (data.items.some((f) => f.id === id)) data.items = data.items.map((f) => f.id === id ? item : f);
     else data.items.push(item);
+    if (!existing) ensureRoot(space, item, data);
   }
   save(space, data);
   return { id, folders: folders(space, data) };

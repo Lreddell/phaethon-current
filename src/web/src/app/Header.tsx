@@ -1,3 +1,4 @@
+import { motion, useReducedMotion } from "motion/react";
 import { useRecording } from "@/features/record/session";
 import { BrandWordmark } from "@/components/brand-mark";
 import { Icon } from "@/components/icon";
@@ -172,6 +173,23 @@ function TabMenuItems({ tab, last, only, closable }: { tab: OpenTab; last: boole
   );
 }
 
+function RecordingIcon({ space, icon }: { space: string; icon: (typeof icons)[keyof typeof icons] }) {
+  const phase = useRecording((s) => s.info?.space === space ? s.phase : "idle");
+  const reduced = useReducedMotion();
+  if (phase === "idle") return <Icon icon={icon} />;
+  const live = phase === "recording";
+  const label = live ? "Recording" : phase === "paused" ? "Paused" : phase === "starting" ? "Starting" : phase === "saving" ? "Saving" : "Needs attention";
+  return (
+    <span className="relative grid size-3.5 place-items-center" title={label} role="status">
+      {live && <motion.span aria-hidden className="absolute size-2 rounded-full bg-destructive"
+        animate={reduced ? { opacity: 0.22, scale: 1.6 } : { opacity: [0.4, 0], scale: [1, 1.95] }}
+        transition={reduced ? { duration: 0 } : { duration: 1.6, ease: "easeOut", repeat: Infinity }} />}
+      <span className={cn("size-2 rounded-full", live || phase === "failed" ? "bg-destructive" : "bg-muted-foreground")} />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
 function TabButton({ tab, active, last, only, closable }: { tab: OpenTab; active: boolean; last: boolean; only: boolean; closable: boolean }) {
   const { icon, label, space } = useTabLabel(tab);
   const activate = useNav((s) => s.activateTab);
@@ -198,7 +216,7 @@ function TabButton({ tab, active, last, only, closable }: { tab: OpenTab; active
           close(tab.id);
         }
       }}
-      icon={<Icon icon={icon} />}
+      icon={tab.kind === "view" && tab.view === "record" ? <RecordingIcon space={tab.space} icon={icon} /> : <Icon icon={icon} />}
       label={
         <Truncate tooltip={space && space !== label ? `${label} · ${space}` : label} side="bottom" className={cn("min-w-0 flex-1", !tab.kept && "italic")}>
           {label}

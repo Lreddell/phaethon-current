@@ -25,10 +25,23 @@ export function clock(seconds: number) {
     .filter((n) => n !== null).map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-type Segment = { samples: Float32Array; at: number };
+type Segment = { samples: Float32Array; at: number; overlap: number };
+
+function wordsOf(text: string, previous: string, overlap: number) {
+  const words = text.replace(/\[BLANK_AUDIO\]/gi, " ").trim();
+  if (!overlap || !words || !previous) return words;
+  const parts = words.split(/\s+/);
+  const earlier = previous.trim().split(/\s+/);
+  const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  for (let count = Math.min(6, parts.length, earlier.length); count >= 2; count--) {
+    const tail = earlier.slice(-count).map(normalize);
+    if (tail.every((word, i) => word && word === normalize(parts[i]!))) return parts.slice(count).join(" ");
+  }
+  return words;
+}
 type Session = {
   id: string; info: RecordingInfo; stream?: MediaStream; audio?: AudioContext; node?: AudioWorkletNode;
-  queue: Segment[]; processing: boolean; ended: boolean; stopping: boolean; checkpoint: boolean;
+  lastWords?: string; queue: Segment[]; processing: boolean; ended: boolean; stopping: boolean; checkpoint: boolean;
   timeout?: ReturnType<typeof setTimeout>;
   notesTimer?: ReturnType<typeof setTimeout>;
 };
@@ -72,7 +85,7 @@ export function stopRecording() {
   if (!run || run.stopping) return;
   run.stopping = true;
   update({ phase: "saving", level: 0 });
-  run.stream?.getTracks().forEach((track) => { track.enabled = false; });
+  // Drain the audio thread before releasing the track to preserve the tail.
   run.node?.port.postMessage("stop");
   run.timeout = setTimeout(() => {
     update({ error: "The microphone stopped responding. The last segment may be missing." });
@@ -112,7 +125,7 @@ async function drain(run: Session) {
         const finished = run.ended && !run.queue.length;
         const { text, notes } = state();
         if (text || notes.trim() || state().saved) {
-          const saved = await invoke<string>("speech_checkpoint", { id: run.id, text, notes, finished });
+          const saved = await invoke<string>("speech_checkpoint", { id: run.id, text, notes, finished: finished && !state().error });
           if (run !== current) return;
           update({ saved });
           invalidate(transcriptsKey(run.info.space));
@@ -123,7 +136,8 @@ async function drain(run: Session) {
           cancelRecording();
           if (saved) {
             update({ saved, info: run.info, error });
-            toast.success("Transcript saved", run.info.title || run.info.day);
+            if (error) toast.error("Partial transcript saved", error);
+            else toast.success("Transcript saved", run.info.title || run.info.day);
           } else update({ info: run.info, error: "No speech recognized. Check your microphone and try again." });
           break;
         }
@@ -133,7 +147,9 @@ async function drain(run: Session) {
       if (!part) break;
       const wav = await toBase64(pcmWav(part.samples));
       if (run !== current) break;
-      const { text } = await invoke<{ text: string }>("speech_transcribe", { id: run.id, wav });
+      const { text: raw } = await invoke<{ text: string }>("speech_transcribe", { id: run.id, wav });
+      const text = wordsOf(raw, run.lastWords ?? "", part.overlap);
+      run.lastWords = raw;
       if (run !== current) break;
       run.queue.shift();
       update({ pending: run.queue.length });
