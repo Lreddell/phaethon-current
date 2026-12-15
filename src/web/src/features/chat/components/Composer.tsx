@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SpaceView } from "@/app/api";
 import { useViewActive } from "@/app/Header";
-import { useNav, useOpenThread } from "@/app/store";
+import { chatKey, useNav, useOpenThread } from "@/app/store";
 import { ConnectionLost, FieldError } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -21,10 +21,17 @@ import { groupIdOf, targetForGroup, useCatalog } from "../catalog";
 import { admit, formatBytes, MAX_FILES, mediaTypeOf, toBase64 } from "../lib/attachments";
 import type { Attachment } from "../lib/timeline";
 import { useChats, useSpaceChat } from "../store";
-import { mentionText, rankCommands, rankFiles, replaceTrigger, triggerAt } from "../lib/composer-menu";
+import { mentionText, rankCommands, rankFiles, rankPeople, replaceTrigger, triggerAt } from "../lib/composer-menu";
+import { listPeople } from "@/features/life/api";
+import { subtitle } from "@/features/people/labels";
+import { decodeMentions, encodeMentions, MENTION_EVENT, type MentionDetail, type Mentioned, stillMentioned } from "@/features/people/mentions";
+import { useQuery } from "@/lib/query";
+import { switchTarget, usageWarning, warningKey, warningLine } from "../lib/usage-warning";
+import { usePlanUsage } from "../usage";
 import { ATTACH_EVENT, FILL_EVENT, type FillDetail } from "./ChatActions";
 import { ComposerMenu, type MenuItem, useSpaceFiles } from "./ComposerMenu";
 import { EffortPicker, ModelPicker, OPEN_MODEL_PICKER } from "./ModelPicker";
+import { type SwitchAction, UsageAsk, UsageNotice } from "./UsageNotice";
 
 type Pending = { id: string; file: File; previewUrl?: string };
 export type EditTarget = { index: number; text: string; attachments: Attachment[] };
@@ -36,6 +43,10 @@ const editsText = (el: Element | null): boolean => el instanceof HTMLInputElemen
 
 /** Files picked but not sent yet, per conversation (`draftKey`), kept while another conversation is shown. */
 const stashes = new Map<string, { files: File[]; kept: Attachment[] }>();
+/** What was in the composer before a queued message was opened in it, per conversation; it comes back when the edit ends. */
+const queueStash = new Map<string, { text: string; files: File[]; mentioned: Mentioned[] }>();
+/** Who each `@Name` in a conversation's unsent message means, picked from the menu (features/people/mentions.ts). */
+const mentionStash = new Map<string, Mentioned[]>();
 const pending = (file: File): Pending => ({ id: `${file.name}-${file.size}-${Math.random()}`, file, previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined });
 
 const TUTOR: { id: TutorMode; label: string; hint?: string }[] = [
@@ -45,6 +56,10 @@ const TUTOR: { id: TutorMode; label: string; hint?: string }[] = [
   { id: "socratic", label: "Socratic", hint: "Leads with questions, never the answer" },
   { id: "cram", label: "Exam cram", hint: "Fast review of what’s on the exam" },
 ];
+
+/** Usage warnings the person hid, and those they chose to send past, until the window starts over (lib/usage-warning.ts › warningKey). */
+const hiddenWarnings = new Set<string>();
+const sentAnyway = new Set<string>();
 
 const tutorModesCache = new Map<string, TutorMode>();
 const tutorModeListeners = new Set<() => void>();
@@ -108,7 +123,7 @@ function TutorPicker({ mode, setMode, disabled }: { mode: TutorMode; setMode: (m
           }
         >
           <Icon icon={icons.teacher} />
-          {on ? <span className="@max-md/composer:hidden">{current.label}</span> : null}
+          {on ? <span>{current.label}</span> : null}
         </TooltipTrigger>
         <TooltipPopup>{on ? current.label : "Teaching mode"}</TooltipPopup>
       </Tooltip>
@@ -161,7 +176,24 @@ function PendingChip({ p, onRemove }: { p: Pending; onRemove: () => void }) {
   );
 }
 
-export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = false, dataControls }: { space: SpaceView; draftKey?: string; edit: EditTarget | null; onEditDone: () => void; hero?: boolean; dataControls?: ReactNode }) {
+export function Composer({
+  space,
+  draftKey = space.id,
+  edit,
+  onEditDone,
+  hero = false,
+  dataControls,
+  limitShown = false,
+}: {
+  space: SpaceView;
+  draftKey?: string;
+  edit: EditTarget | null;
+  onEditDone: () => void;
+  hero?: boolean;
+  dataControls?: ReactNode;
+  /** A limit card sits over the composer and already says the plan ran out. */
+  limitShown?: boolean;
+}) {
   const chat = useSpaceChat(space.id);
   const chats = useChats.getState;
   const status = useCoreStatus();
@@ -171,6 +203,11 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const [files, setFiles] = useState<Pending[]>(() => stashes.get(draftKey)?.files.map(pending) ?? []);
   const [kept, setKept] = useState<Attachment[]>(() => stashes.get(draftKey)?.kept ?? []);
+  const [mentioned, setMentioned] = useState<Mentioned[]>(() => mentionStash.get(draftKey) ?? []);
+  // While a reply is being written, a new message is queued (lib/queue.ts); a queued one can be opened here to edit.
+  const convKey = chatKey(space.id, openThread);
+  const queue = useChats((s) => s.queues[convKey]);
+  const queueEditing = queue?.editing ?? null;
   // Coming back to a conversation with an edit under way keeps what was typed rather than starting the edit over.
   const restored = useRef(drafts.has(draftKey) || stashes.has(draftKey));
   const [problem, setProblem] = useState<string | null>(null);
@@ -187,9 +224,12 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
   const found = triggerAt(text, caret);
   const trigger = found && found.start !== dismissed ? found : null;
   const spaceFiles = useSpaceFiles(space.id, trigger?.kind === "mention");
+  const people = useQuery(trigger?.kind === "mention" ? ["people:in", space.id] : null, () => listPeople(space.id));
+  const personItems: MenuItem[] =
+    trigger?.kind === "mention" ? rankPeople(people.data ?? [], trigger.query).map((p) => ({ id: `p:${p.id}`, kind: "person", person: { id: p.id, name: p.name, detail: subtitle(p) } })) : [];
   const items: MenuItem[] =
     trigger?.kind === "mention"
-      ? rankFiles(spaceFiles.files, trigger.query).map((f) => ({ id: `f:${f.path}`, kind: "file", path: f.path }))
+      ? [...personItems, ...rankFiles(spaceFiles.files, trigger.query, personItems.length ? 6 : 8).map((f): MenuItem => ({ id: `f:${f.path}`, kind: "file", path: f.path }))]
       : trigger?.kind === "command"
         ? rankCommands(trigger.query, space.educationEnabled).map((c) => ({ id: `c:${c.id}`, kind: "command", command: c }))
         : [];
@@ -197,17 +237,31 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
   useEffect(() => setActive(0), [menuKey]);
   const syncCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart ?? el.value.length);
 
+  // Where the caret goes once new text is in the box: set as it commits, before another key can land
+  // (a frame later, keys typed straight after picking from the menu went to the end of the text).
+  const caretAfter = useRef<number | null>(null);
   const putText = (next: string, at: number) => {
+    caretAfter.current = at;
     setText(next);
     setCaret(at);
-    requestAnimationFrame(() => {
-      area.current?.focus();
-      area.current?.setSelectionRange(at, at);
-    });
   };
+  useLayoutEffect(() => {
+    const at = caretAfter.current;
+    const el = area.current;
+    if (at === null || !el) return;
+    caretAfter.current = null;
+    el.focus();
+    el.setSelectionRange(at, at);
+  });
 
   const pickItem = (item: MenuItem) => {
     if (!trigger) return;
+    if (item.kind === "person") {
+      const r = replaceTrigger(text, trigger, `@${item.person.name}`);
+      putText(r.text, r.caret);
+      setMentioned((m) => [...m.filter((x) => x.name !== item.person.name), { name: item.person.name, id: item.person.id }]);
+      return;
+    }
     if (item.kind === "file") {
       const r = replaceTrigger(text, trigger, mentionText(item.path));
       putText(r.text, r.caret);
@@ -238,6 +292,10 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
   useEffect(() => {
     drafts.set(draftKey, text);
   }, [draftKey, text]);
+  useEffect(() => {
+    if (mentioned.length) mentionStash.set(draftKey, mentioned);
+    else mentionStash.delete(draftKey);
+  }, [draftKey, mentioned]);
 
   useEffect(() => {
     if (files.length || kept.length) stashes.set(draftKey, { files: files.map((f) => f.file), kept });
@@ -248,11 +306,38 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
     const skip = restored.current;
     restored.current = false;
     if (!edit || skip) return;
-    setText(edit.text);
+    const sent = decodeMentions(edit.text);
+    setText(sent.text);
+    setMentioned(sent.mentioned);
     setKept(edit.attachments);
     setFiles([]);
     area.current?.focus();
   }, [edit]);
+
+  // Opening a queued message puts it here and keeps what was being written; closing the edit brings that back.
+  useEffect(() => {
+    const item = queueEditing ? queue?.items.find((x) => x.id === queueEditing) : undefined;
+    if (item && !queueStash.has(draftKey)) {
+      queueStash.set(draftKey, { text, files: files.map((f) => f.file), mentioned });
+      const queued = decodeMentions(item.text);
+      setText(queued.text);
+      setMentioned(queued.mentioned);
+      setFiles(item.files.map(pending));
+      setKept([]);
+      setProblem(null);
+      requestAnimationFrame(() => {
+        area.current?.focus();
+        area.current?.setSelectionRange(queued.text.length, queued.text.length);
+      });
+    } else if (!item && queueStash.has(draftKey)) {
+      const before = queueStash.get(draftKey)!;
+      queueStash.delete(draftKey);
+      setText(before.text);
+      setFiles(before.files.map(pending));
+      setMentioned(before.mentioned);
+    }
+  }, [queueEditing, draftKey]);
+  const cancelQueueEdit = () => chats().editQueued(space.id, null, openThread);
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -285,6 +370,22 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
   // anywhere else on the page (not in another field, dialog or menu) lands
   // here too, like a desktop chat app.
   const onScreen = useViewActive();
+
+  // "Mention in chat" on a person's panel: their name goes in where the caret is, as if picked from the `@` menu.
+  useEffect(() => {
+    if (!onScreen) return;
+    const mention = (e: Event) => {
+      const d = (e as CustomEvent<MentionDetail>).detail;
+      if (d?.space !== space.id) return;
+      const at = Math.min(area.current?.selectionStart ?? text.length, text.length);
+      const before = text.slice(0, at);
+      const insert = `${before && !/\s$/.test(before) ? " " : ""}@${d.name} `;
+      putText(before + insert + text.slice(at), at + insert.length);
+      setMentioned((m) => [...m.filter((x) => x.name !== d.name), { name: d.name, id: d.id }]);
+    };
+    window.addEventListener(MENTION_EVENT, mention);
+    return () => window.removeEventListener(MENTION_EVENT, mention);
+  });
   useEffect(() => {
     if (!onScreen) return;
     const el = area.current;
@@ -326,10 +427,55 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
     if (group?.ready) void loadModels(group.id);
   }, [group, loadModels]);
   const busy = chat.running;
-  const canSend = !busy && status === "open" && (text.trim().length > 0 || files.length > 0 || kept.length > 0);
+  const hasContent = text.trim().length > 0 || files.length > 0 || kept.length > 0;
+  const canSend = status === "open" && hasContent && !(busy && edit);
+
+  // The plan of the coding agent that answers here: a quiet line from 80% of a window, and one question before sending from 95%.
+  const windows = usePlanUsage(pick?.backend, busy);
+  const warning = pick ? usageWarning(windows, Date.now()) : null;
+  const warnKey = warning && pick ? warningKey(pick.backend, warning) : null;
+  const warnText = warning ? warningLine(group?.name ?? "This assistant", warning, Date.now()) : "";
+  const [asking, setAsking] = useState(false);
+  const [, setHiddenTick] = useState(0);
+  useEffect(() => setAsking(false), [warnKey]);
+  const other = switchTarget(groups, group?.id);
+  const switchAction: SwitchAction = other
+    ? {
+        label: `Switch to ${other.name}`,
+        run: () => {
+          setPick(other.pick);
+          setAsking(false);
+          area.current?.focus();
+        },
+      }
+    : { label: "Add another AI", run: () => openSettings("models") };
 
   const send = async () => {
     if (!canSend) return;
+    // Each `@Name` picked from the menu goes as `@[Name](person:id)`, so the agent is told exactly who.
+    const outgoing = encodeMentions(text, stillMentioned(text, mentioned));
+    if (queueEditing) {
+      chats().updateQueued(space.id, queueEditing, { text: outgoing, files: files.map((f) => f.file) }, openThread);
+      return;
+    }
+    if (busy) {
+      chats().enqueue(space.id, outgoing, files.map((f) => f.file), openThread);
+      drafts.set(draftKey, "");
+      stashes.delete(draftKey);
+      mentionStash.delete(draftKey);
+      setText("");
+      setFiles([]);
+      setKept([]);
+      setMentioned([]);
+      setProblem(null);
+      return;
+    }
+    if (warning?.level === "critical" && warnKey && !sentAnyway.has(warnKey) && !asking) {
+      setAsking(true);
+      return;
+    }
+    if (warnKey && asking) sentAnyway.add(warnKey);
+    setAsking(false);
     // Which conversation this goes to is decided now: reading the files takes a moment, and another conversation may be opened meanwhile.
     const thread = openThread;
     let uploads: Upload[];
@@ -340,10 +486,12 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
       return;
     }
     const shown: Attachment[] = [...kept, ...files.map((f) => ({ name: f.file.name, mediaType: mediaTypeOf(f.file), previewUrl: f.previewUrl, size: f.file.size }))];
-    const prompt = text;
+    const prompt = outgoing;
     // The hero composer unmounts as the timeline appears, so clear the draft now, not in an effect.
     drafts.set(draftKey, "");
     stashes.delete(draftKey);
+    mentionStash.delete(draftKey);
+    setMentioned([]);
     setText("");
     setFiles([]);
     setKept([]);
@@ -373,6 +521,26 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
             Cancel
           </button>
         </div>
+      ) : null}
+      {queueEditing ? (
+        <div className="flex items-center gap-2 px-1 text-muted-foreground text-xs" data-slot="queue-edit-bar">
+          <Icon icon={icons.edit} className="size-3.5" />
+          <span className="flex-1">Editing a queued message · it still sends in its turn</span>
+          <button type="button" className="font-medium text-foreground hover:underline" onClick={cancelQueueEdit}>
+            Cancel
+          </button>
+        </div>
+      ) : null}
+      {asking && warning ? (
+        <UsageAsk
+          text={warnText}
+          action={switchAction}
+          onSend={() => void send()}
+          onCancel={() => {
+            setAsking(false);
+            area.current?.focus();
+          }}
+        />
       ) : null}
       <div
         className={cn("relative rounded-card border bg-card transition-[border-color,box-shadow] focus-within:border-border-strong", dragging && "border-primary/60 ring-2 ring-primary/15")}
@@ -417,7 +585,7 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
           rows={hero ? 3 : 2}
           aria-label="Message"
           data-slot="composer-input"
-          placeholder={edit ? "Edit your message" : "Ask anything…"}
+          placeholder={edit ? "Edit your message" : queueEditing ? "Edit the queued message" : busy ? "Queue a message for when this reply finishes" : "Ask anything…"}
           onChange={(e) => {
             setText(e.target.value);
             syncCaret(e.target);
@@ -457,13 +625,22 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
               e.preventDefault();
               void send();
             }
+            // Up in an empty box opens the last queued message, as in T3 Code and most chat apps.
+            if (e.key === "ArrowUp" && !text && !files.length && !edit && !queueEditing && queue?.items.length) {
+              e.preventDefault();
+              chats().editQueued(space.id, queue.items.at(-1)!.id, openThread);
+            }
             if (e.key === "Escape" && edit) onEditDone();
+            if (e.key === "Escape" && queueEditing) {
+              e.preventDefault();
+              cancelQueueEdit();
+            }
           }}
           className="block max-h-56 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base outline-none placeholder:text-placeholder [overflow-wrap:anywhere]"
         />
         <div className="flex items-center gap-1 px-2.5 pb-2.5">
           <Tooltip>
-            <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} disabled={busy} />}>
+            <TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label="Attach files" onClick={() => picker.current?.click()} />}>
               <Icon icon={icons.attach} />
             </TooltipTrigger>
             <TooltipPopup>Attach files · images, PDFs, Word, text</TooltipPopup>
@@ -486,6 +663,25 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
               <span className="h-7 w-28 animate-skeleton rounded-lg bg-muted" />
             )}
             <span className="w-0.5" />
+            {queueEditing || (busy && hasContent && !edit) ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={queueEditing ? "Update queued message" : "Queue message"}
+                      disabled={!canSend}
+                      onClick={() => void send()}
+                      className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 font-medium text-sm transition-colors hover:bg-accent disabled:opacity-50"
+                    />
+                  }
+                >
+                  {queueEditing ? <Icon icon={icons.check} className="size-3.5" /> : <Icon icon={icons.time} className="size-3.5" />}
+                  {queueEditing ? "Save" : "Queue"}
+                </TooltipTrigger>
+                <TooltipPopup>{queueEditing ? "Save the queued message · Enter" : "Sends when this reply finishes · Enter"}</TooltipPopup>
+              </Tooltip>
+            ) : null}
             <AnimatePresence mode="popLayout" initial={false}>
               {busy ? (
                 <motion.span key="stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ type: "spring", duration: 0.25, bounce: 0.3 }} className="inline-flex">
@@ -496,7 +692,7 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
                     <TooltipPopup>Stop</TooltipPopup>
                   </Tooltip>
                 </motion.span>
-              ) : (
+              ) : queueEditing ? null : (
                 <motion.button
                   key="send"
                   type="button"
@@ -533,6 +729,17 @@ export function Composer({ space, draftKey = space.id, edit, onEditDone, hero = 
             Set up
           </button>
         </p>
+      ) : null}
+      {warning && warnKey && !asking && !problem && !limitShown && group?.ready !== false && !hiddenWarnings.has(warnKey) ? (
+        <UsageNotice
+          level={warning.level}
+          text={warnText}
+          action={switchAction}
+          onHide={() => {
+            hiddenWarnings.add(warnKey);
+            setHiddenTick((n) => n + 1);
+          }}
+        />
       ) : null}
       {chat.pickError ? <FieldError className="px-1">{chat.pickError}</FieldError> : null}
     </div>

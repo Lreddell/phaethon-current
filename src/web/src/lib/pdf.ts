@@ -17,10 +17,11 @@ export async function openPdf(bytes: ArrayBuffer): Promise<PDFDocumentProxy> {
 }
 
 /** Draws one page into `canvas` at `width` CSS pixels, sharp on high-DPI screens. */
-export async function renderPage(doc: PDFDocumentProxy, n: number, canvas: HTMLCanvasElement, width: number): Promise<void> {
+export async function renderPage(doc: PDFDocumentProxy, n: number, canvas: HTMLCanvasElement, width: number, maxHeight?: number): Promise<void> {
   const page = await doc.getPage(n);
   const base = page.getViewport({ scale: 1 });
-  const scale = width / base.width;
+  // A tall page drawn narrower, so all of it shows without scrolling (a figure).
+  const scale = Math.min(width / base.width, maxHeight ? maxHeight / base.height : Infinity);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const vp = page.getViewport({ scale: scale * dpr });
   canvas.width = Math.floor(vp.width);

@@ -71,7 +71,7 @@ describe("lms commands", () => {
     const view = await call<{ access: unknown; spaces: string[] }>("course_access_get", {});
     expect(view.access).toEqual({ school: { "canvas-x/1": ["overview", "files"] } });
     expect(view.spaces).toEqual(["school", "work"]);
-    expect(JSON.parse(fs.readFileSync(path.join(vaultRoot(), ".phaethon/course-access.json"), "utf8"))).toEqual({ school: { "canvas-x/1": ["overview", "files"] } });
+    expect(JSON.parse(fs.readFileSync(path.join(vaultRoot(), ".phaethon/course-access.json"), "utf8"))).toEqual({ _version: 2, school: { "canvas-x/1": ["overview", "files"] } });
     await expect(call("course_access_set", { space: "school", course: "canvas-x/1", parts: ["bogus"] })).rejects.toThrow("isn’t a part of a course");
   });
 

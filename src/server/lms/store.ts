@@ -4,6 +4,7 @@ import type { Seen } from "./access.ts";
 import type { Report } from "./material.ts";
 import { Refusal } from "../rpc/registry.ts";
 import { segment, write } from "./names.ts";
+import { ALL_PARTS } from "./parts.ts";
 import { isKind, rustRound, type CourseGrades, type GradeSummary, type Kind } from "./types.ts";
 
 /**
@@ -49,6 +50,8 @@ export type CourseState = {
   partial?: boolean;
   /** What the last import couldn't bring in, and why ("File “X”: locked for now"). */
   skipped?: string[];
+  /** The person's own handed-in files: the site's file id → its copy under `submissions/`. */
+  submitted?: Record<string, FileRec>;
 };
 
 export type Conn = {
@@ -144,6 +147,7 @@ function courseJson(c: CourseState): Ordered {
     ["material", c.material],
     ["partial", c.partial ? true : undefined],
     ["skipped", c.skipped?.length ? c.skipped : undefined],
+    ["submitted", c.submitted && Object.keys(c.submitted).length ? btree(c.submitted, fileRecJson) : undefined],
   ]);
 }
 
@@ -177,7 +181,9 @@ export function gradesJson(g: CourseGrades): [string, unknown][] {
       "items",
       g.items.map((i) =>
         obj([
+          ["id", i.id],
           ["title", i.title],
+          ["url", i.url],
           ["group", i.group],
           ["score", i.score],
           ["possible", i.possible],
@@ -190,10 +196,12 @@ export function gradesJson(g: CourseGrades): [string, unknown][] {
           ["missing", i.missing],
           ["excused", i.excused],
           ["comments", i.comments],
+          ["submission", i.submission],
         ]),
       ),
     ],
     ["note", g.note],
+    ["periods", g.periods?.length ? g.periods : undefined],
   ];
 }
 
@@ -289,6 +297,8 @@ function parseCourse(v: unknown): CourseState {
     const notes = v.skipped.filter((x): x is string => typeof x === "string");
     if (notes.length) c.skipped = notes;
   }
+  const submitted = mapOf(v, "submitted", parseFileRec);
+  if (Object.keys(submitted).length) c.submitted = submitted;
   return c;
 }
 
@@ -589,12 +599,13 @@ export function upcoming(due: Due[], now: number): [number, Due][] {
 const INDEX_COURSES = 20;
 const INDEX_DUE = 3;
 const INDEX_MAX = 4000;
-const ALL_PARTS = ["overview", "syllabus", "assignments", "announcements", "files", "grades"] as const;
 
 const INDEX_HEADER =
   "# Courses\n\nThese courses were imported from the user's course site, one folder each under courses/ (read-only: they are the site's copy). " +
   "Before answering anything about a course, read its folder with your file tools: README.md (what's coming up, the textbooks and readings), " +
-  "syllabus.md, assignments.md, grades.md (their grades so far), modules.md, and the files and readings the question touches. PDFs and Office files have a text copy beside them " +
+  "syllabus.md, assignments.md, grades.md (their grades so far), grades-history.jsonl (how those grades moved, one JSON line per change), " +
+  "feedback.md (what graders wrote, rubrics as marked, each attempt; the files they handed in are under submissions/), apps.md (outside tools the course uses, which open only on the course site), " +
+  "modules.md, and the files and readings the question touches. PDFs and Office files have a text copy beside them " +
   "(the same name ending in .md); read that. Answer from the course's own material and say which file it came from. " +
   "Where a course lists only some parts, the user chose not to show this space the rest; don't ask for it.\n\n";
 

@@ -88,7 +88,8 @@ describe("access.rs", () => {
     });
     const l = load();
     expect(l.map.size).toBe(1);
-    expect([...l.map.get("school")!.get("canvas-x/1")!].sort()).toEqual(["grades", "overview"]);
+    // A file from before "submissions" and "apps": grades brings the first, the overview the second.
+    expect([...l.map.get("school")!.get("canvas-x/1")!].sort()).toEqual(["apps", "grades", "overview", "submissions"]);
     expect(l.problems.length).toBe(7);
     expect(l.problems).toContain('In “school”, “canvas-x/1”: "bogus" isn’t a part of a course, so it’s ignored.');
     expect(() => set("work", "canvas-x/2", ["syllabus"])).toThrow("course-access.json has something Phaethon doesn’t understand for “work”");
@@ -117,7 +118,7 @@ describe("access.rs", () => {
   it("writes keys sorted, as serde did", () => {
     set("work", "canvas-x/2", ["files", "overview"]);
     set("school", "canvas-x/1", ["grades"]);
-    expect(fs.readFileSync(path.join(dir, ".phaethon", FILE), "utf8")).toBe('{\n  "school": {\n    "canvas-x/1": [\n      "grades"\n    ]\n  },\n  "work": {\n    "canvas-x/2": [\n      "overview",\n      "files"\n    ]\n  }\n}');
+    expect(fs.readFileSync(path.join(dir, ".phaethon", FILE), "utf8")).toBe('{\n  "_version": 2,\n  "school": {\n    "canvas-x/1": [\n      "grades"\n    ]\n  },\n  "work": {\n    "canvas-x/2": [\n      "overview",\n      "files"\n    ]\n  }\n}');
   });
 
   it.skipIf(!canSymlinkFiles)("the file is never read or written through a link", () => {
@@ -136,9 +137,9 @@ describe("access.rs", () => {
     set("school", "canvas-x/2", ["syllabus"]);
     allowAll(["school", "work"], ["canvas-x/1"]);
     let l = load();
-    expect(l.map.get("school")!.get("canvas-x/1")!.size).toBe(6);
+    expect(l.map.get("school")!.get("canvas-x/1")!.size).toBe(ALL_PARTS.length);
     expect([...l.map.get("school")!.get("canvas-x/2")!]).toEqual(["syllabus"]);
-    expect(l.map.get("work")!.get("canvas-x/1")!.size).toBe(6);
+    expect(l.map.get("work")!.get("canvas-x/1")!.size).toBe(ALL_PARTS.length);
     expect(() => allowAll(["nope"], ["canvas-x/1"])).toThrow("There’s no space called “nope”.");
     forget(["canvas-x/1"]);
     l = load();
@@ -225,6 +226,172 @@ describe("access.rs", () => {
     expect(one.access).toEqual({ work: { "canvas-x/2": ["syllabus"] } });
     expect(() => view("nope")).toThrow();
     expect(JSON.parse(JSON.stringify(one.courses[0]))).toEqual({ key: "canvas-x/1", connection: "canvas-x", courseId: "1", name: "Calculus II", folder: "courses/Calculus II" });
+  });
+});
+
+describe("submissions, grade history and apps are parts of their own", () => {
+  const README_NEW =
+    "# Calculus II\n\n**Grades**: 91% (A-) so far. Every grade, by group: [grades.md](grades.md).\n\n## In this folder\n\n- [syllabus.md](syllabus.md): the syllabus\n- [grades.md](grades.md): your grades, by group\n" +
+    "- [grades-history.jsonl](grades-history.jsonl): how your grades moved over time\n- [feedback.md](feedback.md): what your graders wrote\n- [submissions/](submissions): 2 files you handed in\n- [apps.md](apps.md): 1 outside tool the course uses (Gradescope); they open on the course site\n\n" +
+    "## Not imported\n\n- Gradescope: an outside tool, open it on the course site\n- File “x”: locked for now\n";
+
+  function withNewFiles(): string {
+    const calc = path.join(dir, "courses/Calculus II");
+    fs.mkdirSync(path.join(calc, "submissions/PS 4/attempt-1"), { recursive: true });
+    fs.writeFileSync(path.join(calc, "submissions/PS 4/attempt-1/ps4.pdf"), "%PDF mine");
+    fs.writeFileSync(path.join(calc, "submissions/PS 4/attempt-1/ps4.pdf.md"), "My answer to PS 4.\n");
+    fs.writeFileSync(path.join(calc, "feedback.md"), "# Feedback\n\n## PS 4\n\n- **Prof**: Show the ratio test.\n");
+    fs.writeFileSync(path.join(calc, "grades-history.jsonl"), '{"at":"2026-10-01T00:00:00Z","current":{"percent":91},"items":[]}\n');
+    fs.writeFileSync(path.join(calc, "apps.md"), "# Connected apps\n\n## Gradescope\n");
+    fs.writeFileSync(path.join(calc, "README.md"), README_NEW);
+    return calc;
+  }
+  const C = "courses/Calculus II";
+  const NEW = { grades: [`${C}/grades.md`, `${C}/grades-history.jsonl`], submissions: [`${C}/feedback.md`, `${C}/submissions`, `${C}/submissions/PS 4/attempt-1/ps4.pdf`, `${C}/submissions/PS 4/attempt-1/ps4.pdf.md`], apps: [`${C}/apps.md`] };
+
+  it("each new file belongs to its part, however it is written", () => {
+    expect(ALL_PARTS).toEqual(["overview", "syllabus", "assignments", "announcements", "files", "grades", "submissions", "apps"]);
+    for (const f of ["grades-history.jsonl", "Grades-History.JSONL", "grades-history.jsonl. "]) expect(partOf(f), f).toBe("grades");
+    for (const f of ["feedback.md", "FEEDBACK.md", "submissions", "submissions/", "Submissions/HW 1/attempt-1/essay.pdf", "submissions./x", "submissions/HW/attempt-2/grades.md"]) expect(partOf(f), f).toBe("submissions");
+    for (const f of ["apps.md", "Apps.MD"]) expect(partOf(f), f).toBe("apps");
+    // A look-alike elsewhere is an ordinary file.
+    for (const f of ["files/feedback.md", "files/submissions/x.pdf", "pages/apps.md", "submissions.md", "feedback.txt", "apps"]) expect(partOf(f), f).toBe("files");
+  });
+
+  it("a space sees a new part only when it was given it", () => {
+    withNewFiles();
+    const cases: [Part[], (keyof typeof NEW)[]][] = [
+      [["overview", "files", "grades"], ["grades"]],
+      [["submissions"], ["submissions"]],
+      [["overview", "apps"], ["apps"]],
+      [["overview", "syllabus", "assignments", "announcements", "files"], []],
+      [[...ALL_PARTS], ["grades", "submissions", "apps"]],
+    ];
+    for (const [parts, open] of cases) {
+      set("school", "canvas-x/1", parts);
+      const vis = visible("school");
+      const seen = vis.courses[0];
+      const real = vis.dirOf(seen)!;
+      const listed = vis.listCourse(seen, "", real);
+      const walked = vis.walk(seen, real, real, 1000).map(([r]) => r);
+      for (const part of Object.keys(NEW) as (keyof typeof NEW)[]) {
+        for (const p of NEW[part]) {
+          if (open.includes(part)) expect(() => vis.place(p, true), `${parts.join()} ${p}`).not.toThrow();
+          else expect(() => vis.place(p, true), `${parts.join()} ${p}`).toThrow(`"${p}" isn’t among the courses this space can see`);
+        }
+      }
+      expect(listed.includes("feedback.md"), parts.join()).toBe(open.includes("submissions"));
+      expect(listed.includes("submissions/"), parts.join()).toBe(open.includes("submissions"));
+      expect(listed.includes("apps.md"), parts.join()).toBe(open.includes("apps"));
+      expect(listed.includes("grades-history.jsonl"), parts.join()).toBe(open.includes("grades"));
+      expect(walked.some((w) => w.startsWith("submissions/") || w === "feedback.md"), parts.join()).toBe(open.includes("submissions"));
+      expect(walked.includes("apps.md"), parts.join()).toBe(open.includes("apps"));
+      expect(walked.includes("grades-history.jsonl"), parts.join()).toBe(open.includes("grades"));
+    }
+    // Handed-in work is never an ordinary course file: "files" alone doesn't reach it.
+    set("school", "canvas-x/1", ["files"]);
+    expect(() => visible("school").place(`${C}/submissions/PS 4/attempt-1/ps4.pdf.md`, true)).toThrow();
+    // A course mounted whole for a CLI agent needs every part, the new ones included.
+    set("school", "canvas-x/1", ["overview", "syllabus", "assignments", "announcements", "files", "grades"]);
+    expect(visible("school").cliDirs()).toEqual([]);
+    set("school", "canvas-x/1", [...ALL_PARTS]);
+    expect(visible("school").cliDirs().map((d) => d.label)).toEqual([C]);
+  });
+
+  it.skipIf(!canSymlinkFiles)("a link out of an allowed part cannot reach handed-in work or feedback", () => {
+    const calc = withNewFiles();
+    set("school", "canvas-x/1", ["files", "grades"]);
+    symlink(path.join(calc, "submissions"), path.join(calc, "files/mine"));
+    symlink(path.join(calc, "feedback.md"), path.join(calc, "files/fb.md"));
+    symlink(path.join(calc, "apps.md"), path.join(calc, "files/tools.md"));
+    const vis = visible("school");
+    for (const bad of [`${C}/files/mine`, `${C}/files/mine/PS 4/attempt-1/ps4.pdf`, `${C}/files/fb.md`, `${C}/files/tools.md`]) expect(() => vis.place(bad, true), bad).toThrow();
+    const seen = vis.courses[0];
+    const real = vis.dirOf(seen)!;
+    expect(vis.walk(seen, real, real, 1000).some(([r]) => /mine|fb\.md|tools\.md|ps4/.test(r))).toBe(false);
+  });
+
+  it("the readme drops lines about parts the space can't see", () => {
+    withNewFiles();
+    const shownTo = (parts: Part[]) => {
+      set("school", "canvas-x/1", parts);
+      return filterText(visible("school").courses[0], "README.md", README_NEW);
+    };
+    const plain = shownTo(["overview", "syllabus"]);
+    for (const gone of ["grades.md", "grades-history.jsonl", "feedback.md", "submissions", "apps.md", "Gradescope", "91%"]) expect(plain, gone).not.toContain(gone);
+    expect(plain).toContain("- File “x”: locked for now");
+    const graded = shownTo(["overview", "grades"]);
+    expect(graded).toContain("[grades-history.jsonl](grades-history.jsonl)");
+    for (const gone of ["feedback.md", "submissions", "apps.md", "Gradescope"]) expect(graded, gone).not.toContain(gone);
+    const handed = shownTo(["overview", "submissions", "apps"]);
+    expect(handed).toContain("[feedback.md](feedback.md)");
+    expect(handed).toContain("[submissions/](submissions)");
+    expect(handed).toContain("[apps.md](apps.md)");
+    expect(handed).toContain("- Gradescope: an outside tool, open it on the course site");
+    expect(handed).not.toContain("grades");
+    expect(shownTo([...ALL_PARTS])).toBe(README_NEW);
+  });
+
+  it("an access file from before the new parts keeps what each space saw", () => {
+    const calc = withNewFiles();
+    const six = ["overview", "syllabus", "assignments", "announcements", "files", "grades"];
+    writeFile({ school: { "canvas-x/1": six, "canvas-x/2": ["syllabus", "files"] }, work: { "canvas-x/1": ["grades"] }, home: { "canvas-x/1": ["overview"] } });
+    // Read as it stands: everything stays everything; grades brings submissions; the overview brings apps.
+    const l = load();
+    expect(l.problems).toEqual([]);
+    expect([...l.map.get("school")!.get("canvas-x/1")!]).toEqual([...six, "submissions", "apps"]);
+    expect([...l.map.get("school")!.get("canvas-x/2")!]).toEqual(["syllabus", "files"]);
+    expect([...l.map.get("work")!.get("canvas-x/1")!]).toEqual(["grades", "submissions"]);
+    expect([...l.map.get("home")!.get("canvas-x/1")!]).toEqual(["overview", "apps"]);
+    expect(visible("school").cliDirs().map((d) => d.label)).toEqual([C]);
+    expect(() => visible("work").place(`${C}/feedback.md`, true)).not.toThrow();
+    expect(() => visible("work").place(`${C}/apps.md`, true)).toThrow();
+    expect(view(null).access.school["canvas-x/1"]).toEqual(ALL_PARTS);
+    expect(fs.existsSync(path.join(calc, "feedback.md"))).toBe(true);
+
+    // The first change writes the file in the new layout without changing anyone else's view...
+    set("home", "canvas-x/2", ["syllabus"]);
+    expect(raw()).toEqual({
+      _version: 2,
+      school: { "canvas-x/1": [...six, "submissions", "apps"], "canvas-x/2": ["syllabus", "files"] },
+      work: { "canvas-x/1": ["grades", "submissions"] },
+      home: { "canvas-x/1": ["overview", "apps"], "canvas-x/2": ["syllabus"] },
+    });
+    // ...and from then on a part taken away stays away.
+    set("work", "canvas-x/1", ["grades"]);
+    expect([...load().map.get("work")!.get("canvas-x/1")!]).toEqual(["grades"]);
+    expect(() => visible("work").place(`${C}/feedback.md`, true)).toThrow();
+    expect(() => visible("work").place(`${C}/grades-history.jsonl`, true)).not.toThrow();
+    expect(load().problems).toEqual([]);
+  });
+
+  it("the version key is not a space, and study reads the same file the same way", async () => {
+    withNewFiles();
+    writeFile({ _version: 2, school: { "canvas-x/1": ["grades"] } });
+    expect(load().problems).toEqual([]);
+    expect(view(null).access).toEqual({ school: { "canvas-x/1": ["grades"] } });
+    expect(() => set("_version", "canvas-x/1", ["files"])).toThrow();
+    const study = await import("../study/visible.ts");
+    expect(study.PARTS).toEqual(ALL_PARTS);
+    expect(study.partOf("submissions/PS 4/attempt-1/ps4.pdf")).toBe("submissions");
+    let seen = study.visibleFor("school").courses[0];
+    expect([...seen.parts]).toEqual(["grades"]);
+    expect(() => study.visibleFor("school").place(["courses", "Calculus II", "feedback.md"], true)).toThrow();
+    // An older file: study upgrades it exactly as the course tools do.
+    writeFile({ school: { "canvas-x/1": ["grades"] } });
+    seen = study.visibleFor("school").courses[0];
+    expect([...seen.parts]).toEqual(["grades", "submissions"]);
+    expect(study.visibleFor("school").place(["courses", "Calculus II", "feedback.md"], true).kind).toBe("course");
+    expect(() => study.visibleFor("school").place(["courses", "Calculus II", "apps.md"], true)).toThrow();
+  });
+
+  it("the prompt names what a partly shown course leaves out, and nothing of the rest", () => {
+    set("school", "canvas-x/1", ["overview", "grades"]);
+    const idx = promptIndex(visible("school").courses, { courses: {} }, 0)!;
+    expect(idx).toContain("(this space sees only: overview, grades)");
+    expect(idx).toContain("grades-history.jsonl");
+    expect(idx).toContain("feedback.md");
+    expect(idx).toContain("apps.md");
   });
 });
 

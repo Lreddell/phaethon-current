@@ -202,12 +202,14 @@ function PdfBody({ bytes, onMeta }: { bytes: ArrayBuffer; onMeta: (m: string | n
   );
 }
 
-/** One page, drawn when it comes near the visible area and again when the width changes. */
+/** One page, drawn when it comes near the visible area and again when the width or the document (the file changed on disk) does. */
 function PdfPage({ doc, n, width, ratio }: { doc: PDFDocumentProxy; n: number; width: number; ratio: number }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(n <= 2);
-  const [drawn, setDrawn] = useState(0);
+  // What the canvas shows: which document at which width. It keeps showing the old one until the new one is drawn.
+  const [shown, setShown] = useState<{ doc: PDFDocumentProxy; width: number } | null>(null);
+  const drawn = shown ? shown.width : 0;
   const [failed, setFailed] = useState(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -220,14 +222,18 @@ function PdfPage({ doc, n, width, ratio }: { doc: PDFDocumentProxy; n: number; w
   }, [near]);
 
   useEffect(() => {
-    if (!near || !canvas.current || drawn === width) return;
+    if (!near || !canvas.current || (shown?.doc === doc && shown.width === width)) return;
     let live = true;
     const el = canvas.current;
     // pdf.js refuses a second render on a canvas while one runs, so renders queue.
     queue.current = queue.current.then(() =>
       live
         ? renderPage(doc, n, el, width).then(
-            () => live && setDrawn(width),
+            () => {
+              if (!live) return;
+              setShown({ doc, width });
+              setFailed(false);
+            },
             () => live && setFailed(true),
           )
         : undefined,
@@ -235,7 +241,7 @@ function PdfPage({ doc, n, width, ratio }: { doc: PDFDocumentProxy; n: number; w
     return () => {
       live = false;
     };
-  }, [near, doc, n, width, drawn]);
+  }, [near, doc, n, width, shown]);
 
   return (
     <div ref={box} className="relative overflow-hidden rounded-sm border bg-zinc-50" style={{ width, minHeight: drawn ? undefined : Math.round(width * ratio) }}>

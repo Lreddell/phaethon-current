@@ -8,6 +8,7 @@ import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
 import { courseIndexForPrompt } from "../lms/access.ts";
+import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
 import { scopePromptSection, studyPromptSection, STUDY_CHAT_PROMPT } from "../study/prompt.ts";
 import { appGuidePromptSection } from "./app-guide.ts";
 import { NORMAL_MODE_CONTINUATION, tutorSection, type TutorMode } from "./tutor.ts";
@@ -106,6 +107,7 @@ export function volatilePrompt(space: string, mode: TutorMode, turn?: TurnContex
     // With a mail account the draft_email tool does this; without one, the block still gives an email card (and a way to set mail up).
     safe(() => (mailEnabledFor(space) ? undefined : emailBlockPrompt(space))),
     safe(() => courseIndexForPrompt(space)),
+    safe(() => courseUpdatesPromptSection(space)),
     safe(() => scopePromptSection(space)),
     safe(() => studyPromptSection(space)),
     tutorSection(mode) ?? (hasHistory ? NORMAL_MODE_CONTINUATION : undefined),

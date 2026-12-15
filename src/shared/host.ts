@@ -53,6 +53,8 @@ export type HostOp =
   | { op: "windowAutofill"; window: number; allowedHosts: string[]; username: string; password: string; submit?: boolean }
   /** Shows and focuses a sign-in window (for example when a silent refresh needs Duo). */
   | { op: "windowShow"; window: number }
+  /** What the sign-in window's page is asking for (`SignInPage`). Reads no field values. */
+  | { op: "windowInspect"; window: number }
   | { op: "windowClose"; window: number }
   /** Brings an open sign-in window to the front. */
   | { op: "windowFocus"; window: number }
@@ -102,6 +104,8 @@ export type TrayState = {
   openAtLogin: boolean;
   /** Replies being written right now (a window closed mid-reply stays alive, hidden, until they finish). */
   running: number;
+  /** Messages queued in a window that will go out by themselves when the reply before them ends (kept alive like `running`). */
+  queued: number;
   /** Emails counting down to send. */
   sending: { space: string; id: string; to: string; subject: string; sendAt: number }[];
   /** Automations: how many are on, the next one, and whether they're paused. */
@@ -137,6 +141,21 @@ export type UpdateDownloadResult = { kind: "ok" } | { kind: "failed"; error: Upd
 export type HostCookie = { name: string; value: string; domain: string; path: string; secure: boolean; httpOnly: boolean; expires?: number };
 
 export type RenderedWebPage = { url: string; title: string; text: string; links: { text: string; url: string }[] };
+
+/**
+ * What a sign-in page shows, for telling a page that wants the person (a
+ * password box, a Duo prompt) from one that is only passing through.
+ */
+export type SignInPage = {
+  /** A visible password box. */
+  password: boolean;
+  /** A visible box for a username or email (the first step of a two-step login). */
+  username: boolean;
+  /** Duo's frame or form is in the page. */
+  duo: boolean;
+  /** The hosts of the page's frames, lowercased. */
+  frames: string[];
+};
 
 export type HostEventBody =
   | { kind: "windowNavigated"; window: number; url: string }

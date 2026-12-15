@@ -6,9 +6,9 @@ import { cancel, claim, release } from "../../core/runs.ts";
 import { ensureVault } from "../../core/vault.ts";
 import "../commands.ts";
 import { INELIGIBLE_MESSAGE } from "../cli.ts";
-import { claudeFallback, geminiAliases, listModels, parseClaudeModels, parseCodexAppModels, parseCodexDebug } from "../models.ts";
+import { claudeFallback, listModels, parseAntigravityModels, parseClaudeModels, parseCodexAppModels, parseCodexDebug } from "../models.ts";
 import { catalogSupportsReasoning } from "../reasoning.ts";
-import { geminiOutcome, instanceRunKey, prepareGeminiHome, runKey, signIn } from "../signin.ts";
+import { geminiOutcome, instanceRunKey, runKey, signIn } from "../signin.ts";
 import { alive, FakeLog, fakeBin, waitFor } from "./helpers.ts";
 
 const env = tempHome("phaethon-cli-signin-");
@@ -44,37 +44,44 @@ describe("sign-in", () => {
     process.env.FAKE_LOGGED_IN = "0";
     expect((await call<{ status: string }>("agent_cli_sign_in", { cli: "codex" })).status).toBe("notSignedIn");
     delete process.env.FAKE_LOGGED_IN;
-    await expect(call("agent_cli_sign_in", { cli: "claude" })).rejects.toThrow("Phaethon signs in only to Codex and Gemini CLI.");
+    await expect(call("agent_cli_sign_in", { cli: "claude" })).rejects.toThrow("Phaethon signs in only to Codex and Antigravity.");
   });
 
-  it("signs in to Gemini CLI by answering its consent, with Google chosen in its settings", async () => {
-    const home = path.join(env.appData, "claude-config", "default-gemini");
-    const n = log.runs() + 1;
-    expect(await call("agent_cli_sign_in", { cli: "gemini" })).toEqual({ status: "signedIn", message: "Signed in to Gemini CLI for this Phaethon folder." });
-    expect(log.text(`consent-${n}`)).toBe("y\n");
-    const childEnv = log.env(n);
-    // macOS /var aliases and Windows 8.3 temp paths name the same directory.
-    expect({ ...childEnv, cwd: fs.realpathSync.native(String(childEnv.cwd)) }).toMatchObject({ GEMINI_CLI_HOME: home, GEMINI_CLI_TRUST_WORKSPACE: "true", cwd: fs.realpathSync.native(path.join(home, "sign-in")) });
-    expect(log.args(n).slice(0, 2)).toEqual(["--output-format", "text"]);
-    expect(JSON.parse(fs.readFileSync(path.join(home, ".gemini", "settings.json"), "utf8"))).toEqual({ security: { auth: { selectedType: "oauth-personal" } } });
+  it("signs in to Antigravity with agy login, its own browser sign-in, and checks with agy login --status", async () => {
+    const signedOut = path.join(log.dir, "signed-out");
+    // Already signed in: nothing to do, no browser.
+    let n = log.runs() + 1;
+    expect(await call("agent_cli_sign_in", { cli: "gemini" })).toEqual({ status: "signedIn", message: "Signed in to Antigravity." });
+    expect(log.args(n)).toEqual(["login", "--status"]);
+    expect(log.runs()).toBe(n);
+    fs.writeFileSync(signedOut, "");
+    n = log.runs() + 1;
+    expect(await call("agent_cli_sign_in", { cli: "gemini" })).toEqual({ status: "signedIn", message: "Signed in to Antigravity." });
+    expect([log.args(n), log.args(n + 1), log.args(n + 2)]).toEqual([["login", "--status"], ["login"], ["login", "--status"]]);
+    // The person's own sign-in: their home, not the vault's folder.
+    expect(log.env(n + 1).HOME).toBe(process.env.HOME ?? null);
+    fs.writeFileSync(signedOut, "");
     process.env.FAKE_SIGN_IN = "fail";
-    expect(await call("agent_cli_sign_in", { cli: "gemini" })).toEqual({ status: "notSignedIn", message: "Gemini CLI didn’t finish signing in: Error: Login was cancelled in the browser" });
+    expect(await call("agent_cli_sign_in", { cli: "gemini" })).toEqual({ status: "notSignedIn", message: "Antigravity didn’t finish signing in: login cancelled: the browser sign-in was closed" });
     delete process.env.FAKE_SIGN_IN;
   });
 
   it("stops promptly when cancelled, and the group is gone", async () => {
     process.env.FAKE_SIGN_IN = "hang";
-    const n = log.runs() + 1;
+    fs.writeFileSync(path.join(log.dir, "signed-out"), "");
+    // The status check first, then the sign-in that hangs.
+    const n = log.runs() + 2;
     const pending = call<{ status: string; message: string }>("agent_cli_sign_in", { cli: "gemini" });
     expect(await waitFor(() => log.has(`pid-${n}`))).toBe(true);
     const started = Date.now();
     expect(await call("agent_cli_sign_in_cancel", { cli: "gemini" })).toBe(true);
-    expect(await pending).toEqual({ status: "cancelled", message: "Signing in to Gemini CLI was stopped." });
+    expect(await pending).toEqual({ status: "cancelled", message: "Signing in to Antigravity was stopped." });
     expect(Date.now() - started).toBeLessThan(3000);
     // Gone within a moment: a killed process is a zombie until it's reaped, and macOS answers kill(0) for one.
     expect(await waitFor(() => !alive(Number(log.text(`pid-${n}`))), 2000)).toBe(true);
     expect(cancel(runKey("gemini"))).toBe(false);
     delete process.env.FAKE_SIGN_IN;
+    fs.rmSync(path.join(log.dir, "signed-out"), { force: true });
   });
 
   it("signs in a named Claude Code connection with claude auth login and its own folder", async () => {
@@ -101,29 +108,13 @@ describe("sign-in", () => {
     await expect(call("agent_instance_sign_in", { id: "claude-work", sso: true, email: "--console" })).rejects.toThrow("That doesn’t look like an email address.");
   });
 
-  it("reads Gemini CLI's words", () => {
+  it("reads Antigravity's words when a sign-in didn't finish", () => {
     expect(geminiOutcome("x IneligibleTierError y")).toEqual({ status: "notSignedIn", message: INELIGIBLE_MESSAGE });
-    expect(geminiOutcome("This client is no longer supported for Gemini Code Assist for individuals. Migrate to https://antigravity.google")).toEqual({ status: "notSignedIn", message: INELIGIBLE_MESSAGE });
-    expect(geminiOutcome("Error authenticating: FatalAuthenticationError: Error: Token expired\n").message).toBe("Gemini CLI didn’t finish signing in: Error: Token expired");
-    expect(geminiOutcome("Error authenticating: Error: Token expired\n").message).toBe("Gemini CLI didn’t finish signing in: Token expired");
-    expect(geminiOutcome("No input provided via stdin.").status).toBe("signedIn");
-    expect(geminiOutcome("")).toEqual({ status: "notSignedIn", message: "Gemini CLI didn’t finish signing in. Try again." });
-  });
-
-  it("prepares Gemini CLI's settings only when nothing is chosen, leaving unreadable files alone", () => {
-    const home = path.join(env.home, "g");
-    prepareGeminiHome(home);
-    const file = path.join(home, ".gemini", "settings.json");
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ security: { auth: { selectedType: "oauth-personal" } } });
-    fs.writeFileSync(file, JSON.stringify({ ui: 1, security: { auth: { selectedType: "gemini-api-key" } } }));
-    prepareGeminiHome(home);
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).security.auth.selectedType).toBe("gemini-api-key");
-    fs.writeFileSync(file, JSON.stringify({ ui: 1, security: "x" }));
-    prepareGeminiHome(home);
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ ui: 1, security: { auth: { selectedType: "oauth-personal" } } });
-    fs.writeFileSync(file, "// comment\n{}");
-    prepareGeminiHome(home);
-    expect(fs.readFileSync(file, "utf8")).toBe("// comment\n{}");
+    expect(geminiOutcome("Opening your browser...\nError: login cancelled: no authorization code was entered\n").message).toBe("Antigravity didn’t finish signing in: login cancelled: no authorization code was entered");
+    expect(geminiOutcome("\u001b[31mError: token exchange failed\u001b[0m\n").message).toBe("Antigravity didn’t finish signing in: token exchange failed");
+    // The sign-in address is never repeated.
+    expect(geminiOutcome("  https://accounts.google.com/o/oauth2/auth?x=1\n")).toEqual({ status: "notSignedIn", message: "Antigravity didn’t finish signing in. Try again." });
+    expect(geminiOutcome("")).toEqual({ status: "notSignedIn", message: "Antigravity didn’t finish signing in. Try again." });
   });
 });
 
@@ -173,21 +164,28 @@ describe("model catalogs", () => {
     await expect(call("agent_cli_models", { cli: "opencode" })).rejects.toThrow("Phaethon doesn’t know that assistant.");
   });
 
-  it("read Gemini CLI's aliases from its bundle", () => {
-    const dir = path.join(env.home, "gemini-bundle");
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "a.txt"), 'var GEMINI_MODEL_ALIAS_X = "x";');
-    fs.writeFileSync(path.join(dir, "gemini.js"), 'var GEMINI_MODEL_ALIAS_AUTO = "auto";\nvar GEMINI_MODEL_ALIAS_PRO = "pro";\nvar GEMINI_MODEL_ALIAS_FLASH_LITE = "flash-lite";\nvar GEMINI_MODEL_ALIAS_BAD = "--x";');
-    expect(geminiAliases(dir)).toEqual([
-      { id: "auto", name: "Auto" },
-      { id: "pro", name: "Pro" },
-      { id: "flash-lite", name: "Flash-Lite" },
-    ]);
+  it("come from agy models, grouped into models with the thinking levels each lists", async () => {
+    const models = await call("agent_cli_models", { cli: "gemini" });
+    expect(models).toEqual({
+      defaultModel: "gemini-4-neon",
+      models: [
+        { id: "gemini-4-neon", name: "Gemini 4 Neon", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "high" },
+        { id: "gemini-4-carbon", name: "Gemini 4 Carbon", reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium" },
+        { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+        { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", reasoningEfforts: ["low", "high"], defaultReasoningEffort: "low" },
+      ],
+    });
+    expect(catalogSupportsReasoning(models as never, "gemini-4-carbon", "xhigh")).toBe(false);
+    expect(catalogSupportsReasoning(models as never, "gemini-4-neon", "xhigh")).toBe(true);
+    expect(parseAntigravityModels("Fetching available models...\n")).toBeNull();
+    fs.writeFileSync(path.join(log.dir, "signed-out"), "");
+    expect(await call("agent_cli_models", { cli: "gemini" })).toEqual({ models: [], note: "Sign in to Antigravity to see its models." });
+    fs.rmSync(path.join(log.dir, "signed-out"));
   });
 
   it("say when a CLI isn't installed", async () => {
     await call("agent_instance_save", { instance: { id: "gemini-gone", cli: "gemini", name: "Gone", binary: path.join(env.home, "none", "gemini") } });
-    expect(await call("agent_instance_models", { id: "gemini-gone" })).toEqual({ models: [], note: "Gemini CLI isn’t installed." });
+    expect(await call("agent_instance_models", { id: "gemini-gone" })).toEqual({ models: [], note: "The Antigravity CLI isn’t installed." });
   });
 });
 
@@ -197,15 +195,13 @@ describe("status", () => {
     expect(info.map((i) => i.id)).toEqual(["claude", "codex", "gemini", "opencode"]);
     expect(info[0]).toMatchObject({ installed: true, loggedIn: true, loginCommand: "claude", ownHome: false });
     expect(info[1]).toMatchObject({ installed: true, loggedIn: true, ownHome: true, loginCommand: `CODEX_HOME="${path.join(env.appData, "claude-config", "default-codex")}" codex login` });
-    expect(info[2]).toMatchObject({ installed: true, loggedIn: false });
+    expect(info[2]).toMatchObject({ installed: true, loggedIn: true, ownHome: true, loginCommand: "agy login" });
     expect(info[3]).toMatchObject({ name: "OpenCode", supported: false, loginCommand: "opencode auth login" });
     expect(await call("claude_cli_status")).toEqual({ installed: true, path: process.env.PHAETHON_CLAUDE_BIN });
-    // Presence of oauth_creds.json marks Gemini CLI as signed in without reading the file.
-    const geminiDir = path.join(env.appData, "claude-config", "default-gemini", ".gemini");
-    fs.mkdirSync(geminiDir, { recursive: true });
-    fs.writeFileSync(path.join(geminiDir, "oauth_creds.json"), "{}");
+    // Antigravity's own `agy login --status` says when it's signed out.
+    fs.writeFileSync(path.join(log.dir, "signed-out"), "");
     const after = await call<{ id: string; loggedIn: boolean | null }[]>("agent_clis_status");
-    expect(after[2]).toMatchObject({ id: "gemini", loggedIn: true });
-    fs.rmSync(path.join(geminiDir, "oauth_creds.json"));
+    expect(after[2]).toMatchObject({ id: "gemini", loggedIn: false });
+    fs.rmSync(path.join(log.dir, "signed-out"));
   });
 });

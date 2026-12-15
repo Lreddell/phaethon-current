@@ -47,7 +47,7 @@ const spaces = fresh
 
 // ---- Course sites ----
 
-const ALL = ["overview", "syllabus", "assignments", "announcements", "files", "grades"];
+const ALL = ["overview", "syllabus", "assignments", "announcements", "files", "grades", "submissions", "apps"];
 // Names arrive the way a registrar stores them (term prefix, capitals, CRN); `folder` is what an import names the course's folder.
 const lmsCourseList: { id: string; name: string; code?: string; term?: string; current: boolean; folder: string }[] = [
   { id: "101", name: "FA26: LOGIC AND DISCRETE MATH: 40211", code: "FA26-NF-MTH-214-001", term: "Fall 2026", current: true, folder: "Logic and Discrete Math" },
@@ -467,6 +467,9 @@ function gradeData() {
     comments: [] as string[],
     ...extra,
   });
+  // The course grade as it was recorded on each read (grades-history.jsonl).
+  const read = (d: number, percent: number, letter: string) => ({ at: Date.now() + d * DAY, percent, letter });
+  const file = (id: string, name: string, dir: string, size: number) => ({ id, name, size, mime: "application/pdf", path: `submissions/${dir}/${name}` });
   return [
     {
       connection: "c1",
@@ -476,14 +479,49 @@ function gradeData() {
       folder: "courses/Calculus II",
       updated: Date.now() - 2 * 3600_000,
       current: { percent: 78.6, letter: "C+" },
+      trend: [read(-62, 84.2, "B"), read(-48, 82.9, "B-"), read(-33, 83.4, "B"), read(-20, 80.1, "B-"), read(-15, 76.3, "C"), read(-9, 77.2, "C+"), read(-5, 79, "C+"), read(-0.1, 78.6, "C+")],
+      periods: [
+        { title: "First half", start: at(-75), end: at(-8), weight: 50, current: { percent: 80.4, letter: "B-" }, final: { percent: 80.4, letter: "B-" } },
+        { title: "Second half", start: at(-8), end: at(45), weight: 50, current: { percent: 76.8, letter: "C+" }, final: { percent: 21.5, letter: "F" }, now: true },
+      ],
       groups: [
         { name: "Homework", weight: 30 },
         { name: "Quizzes", weight: 20 },
         { name: "Exams", weight: 50 },
       ],
       items: [
-        item("Homework 1", "Homework", 18, 20, { due: at(-30) }),
-        item("Homework 2", "Homework", 0, 20, { due: at(-16), missing: true, submitted: false }),
+        item("Homework 1", "Homework", 18, 20, {
+          id: "9001",
+          url: "https://canvas.example.edu/courses/102/assignments/9001",
+          due: at(-30),
+          late: true,
+          comments: ["Resubmission accepted. The substitution in 4 is right now.", "Two points off for the late first attempt."],
+          submission: {
+            state: "graded",
+            submittedAt: at(-28.5),
+            gradedAt: at(-26),
+            attempt: 2,
+            type: "online_upload",
+            secondsLate: 5460,
+            pointsDeducted: 2,
+            latePolicy: "late",
+            attempts: [
+              { attempt: 1, submittedAt: at(-29.94), state: "graded", type: "online_upload", score: 14, late: true, files: [file("f1", "hw1.pdf", "Homework 1/attempt-1", 182_400)] },
+              { attempt: 2, submittedAt: at(-28.5), state: "graded", type: "online_upload", score: 18, late: true, files: [file("f2", "hw1-revised.pdf", "Homework 1/attempt-2", 201_900), { id: "f3", name: "scratch-work.heic", size: 48_000_000 }] },
+            ],
+            comments: [
+              { author: "Dr. Example", at: at(-29), attempt: 1, text: "Check the substitution in problem 4: du is missing a factor of 2.", links: [{ name: "hw1-marked.pdf", url: "https://canvas.example.edu/files/771/download" }] },
+              { mine: true, author: "You", at: at(-28.6), attempt: 2, text: "Fixed 4 and redid 5 with the same method.", links: [] },
+              { author: "Dr. Example", at: at(-26), attempt: 2, text: "Resubmission accepted. The substitution in 4 is right now.\nTwo points off for the late first attempt.", links: [] },
+            ],
+            rubric: [
+              { criterion: "Correctness", description: "Answers are right and exact", possible: 12, points: 11, rating: "Mostly correct", comment: "Sign slip in 6b.", ratings: [{ label: "All correct", points: 12 }, { label: "Mostly correct", points: 10 }, { label: "Several errors", points: 6 }] },
+              { criterion: "Method shown", possible: 6, points: 6, rating: "Complete", ratings: [{ label: "Complete", points: 6 }, { label: "Partial", points: 3 }] },
+              { criterion: "Presentation", possible: 2, points: 1, rating: "Hard to follow in places", ratings: [{ label: "Clear", points: 2 }, { label: "Hard to follow in places", points: 1 }] },
+            ],
+          },
+        }),
+        item("Homework 2", "Homework", 0, 20, { due: at(-16), missing: true, submitted: false, submission: { state: "unsubmitted", latePolicy: "missing", attempts: [], comments: [], rubric: [] } }),
         item("Quiz 1", "Quizzes", 8, 10, { due: at(-12) }),
         item("Midterm 1", "Exams", 81, 100, { due: at(-6), comments: ["Review integration by parts before the next exam."] }),
         item("Homework 3", "Homework", undefined, 20, { due: at(3) }),
@@ -503,6 +541,7 @@ function gradeData() {
       updated: Date.now() - 2 * 3600_000,
       current: { percent: 91.25, letter: "A-", points: 146, possible: 160 },
       final: { percent: 42.1, letter: "F" },
+      trend: [read(-27, 94, "A"), read(-20, 96.25, "A"), read(-13, 90.8, "A-"), read(-6, 91.25, "A-")],
       groups: [{ name: "Problem sets" }, { name: "Labs" }],
       items: [
         item("Problem set 1", "Problem sets", 47, 50, { due: at(-28), comments: ["Clean proofs.", "Watch the base case in 3b."] }),
@@ -510,7 +549,20 @@ function gradeData() {
         item("Lab 1", "Labs", 30, 30, { due: at(-21) }),
         item("Lab 2", "Labs", 28, 30, { due: at(-7) }),
         item("Participation", "Labs", undefined, 0, { graded: true, grade: "complete", submitted: true }),
-        item("Problem set 3", "Problem sets", undefined, 50, { due: at(-1), submitted: true }),
+        item("Problem set 3", "Problem sets", undefined, 50, {
+          due: at(-1),
+          submitted: true,
+          url: "https://canvas.example.edu/courses/101/assignments/9103",
+          submission: {
+            state: "submitted",
+            submittedAt: at(-1.2),
+            attempt: 1,
+            type: "online_text_entry",
+            attempts: [{ attempt: 1, submittedAt: at(-1.2), state: "submitted", type: "online_text_entry", text: "1. By induction on n. Base case n = 1: the sum is 1 = 1(1 + 1)/2.\n\n2. Suppose the claim holds for k. Then adding k + 1 to both sides gives (k + 1)(k + 2)/2.", files: [] }],
+            comments: [],
+            rubric: [],
+          },
+        }),
         item("Lab 3", "Labs", undefined, 30, { due: at(-2), excused: true, graded: true }),
       ],
     },
@@ -581,6 +633,7 @@ export default {
     c.signedIn = true;
     return { ...c, courses: [...c.courses] };
   },
+  lms_connect_cancel: () => null,
   lms_courses: async (args: Args) => {
     await sleep(400);
     const c = connections.find((x) => x.id === args.connection);

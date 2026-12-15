@@ -29,7 +29,10 @@ const remember = <V,>(map: Map<string, V>, key: string, value: V) => {
   map.set(key, value);
 };
 
-function PdfPages({ id }: { id: string }) {
+/** The tallest a figure is drawn: the whole picture fits in the block, with nothing hidden below a scroll. */
+const FIGURE_MAX_HEIGHT = 480;
+
+function PdfPages({ id, figure }: { id: string; figure: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -73,7 +76,7 @@ function PdfPages({ id }: { id: string }) {
         const count = Math.min(doc.numPages, canvases.length);
         for (let i = 0; i < count; i++) {
           if (!live) return;
-          await renderPage(doc, i + 1, canvases[i]!, width);
+          await renderPage(doc, i + 1, canvases[i]!, width, figure ? FIGURE_MAX_HEIGHT : undefined);
         }
         if (live && box.current) remember(heights, id, box.current.offsetHeight);
       } catch (e) {
@@ -83,7 +86,7 @@ function PdfPages({ id }: { id: string }) {
     return () => {
       live = false;
     };
-  }, [doc, id]);
+  }, [doc, id, figure]);
 
   if (error) return <p className="p-3 text-muted-foreground text-xs">Couldn’t show the PDF: {error}</p>;
   return (
@@ -166,7 +169,7 @@ export function LatexBlock({ source, space, streaming }: { source: string; space
           <Skeleton data-pending="" className="h-48 w-full rounded-md" />
         </div>
       ) : outcome.status === "ok" ? (
-        <PdfPages id={outcome.id} />
+        <PdfPages id={outcome.id} figure={figure} />
       ) : (
         <div className="flex flex-col gap-2 p-3">
           <div className="flex items-start gap-2 text-sm">

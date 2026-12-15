@@ -1,5 +1,5 @@
 import type { AppTarget } from "#shared/host.ts";
-import { commands, Refusal } from "../rpc/registry.ts";
+import { commands, Refusal, type CallContext } from "../rpc/registry.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { host } from "../host.ts";
 import { onStart, onStop } from "../lifecycle.ts";
@@ -37,6 +37,15 @@ function spaceIds(): string[] {
 
 let trayWasActive = false;
 
+/**
+ * Messages each window has queued that will go out by themselves, as its
+ * chat store reports them: a window closed meanwhile stays (hidden) until
+ * they have, as it does for a reply being written. A window that goes away
+ * takes its count with it.
+ */
+const queuedBy = new Map<AbortSignal, number>();
+export const queuedCount = () => [...queuedBy.values()].reduce((a, b) => a + b, 0);
+
 // What the menu bar shows: replies being written, sends counting down, automations.
 setTrayParts(() => {
   const sending = spaceIds().flatMap((space) => {
@@ -56,6 +65,7 @@ setTrayParts(() => {
   trayWasActive = replies > 0 || sending.length > 0 || Boolean(running);
   return {
     running: replies,
+    queued: queuedCount(),
     sending,
     automations: { on: automations.length, ...(upcoming ? { next: { title: upcoming.title, at: upcoming.next! } } : {}), ...(running ? { runningTitle: running.title } : {}) },
   };
@@ -117,6 +127,21 @@ commands({
   },
   automations_resume: () => setBackgroundSettings({ pausedUntil: null }),
   notifications_recent: () => recentNotifications(),
+  chat_queue_report: ({ count }: { count: number }, ctx: CallContext) => {
+    const n = Math.max(0, Math.min(10_000, Math.floor(Number(count) || 0)));
+    if (!queuedBy.has(ctx.signal))
+      ctx.signal.addEventListener(
+        "abort",
+        () => {
+          queuedBy.delete(ctx.signal);
+          pushTray();
+        },
+        { once: true },
+      );
+    queuedBy.set(ctx.signal, n);
+    pushTray();
+    return null;
+  },
   notifications_seen: () => markSeen(),
   /** A test notification, so the person can see that (and how) they arrive. */
   notify_test: async () => ({

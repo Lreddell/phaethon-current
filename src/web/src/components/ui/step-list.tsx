@@ -33,6 +33,7 @@ export function formatDuration(ms: number): string {
 
 export type StepState = "done" | "active" | "pending" | "failed";
 
+/** Content that opens and closes with a height spring (a fade only, with reduced motion). */
 function Collapse({ open, children }: { open: boolean; children: React.ReactNode }) {
   const reduce = useReducedMotion();
   return (
@@ -220,4 +221,4 @@ function ToolSummary({
   );
 }
 
-export { Step, StepList, ThoughtToggle, ToolSummary };
+export { Collapse, Step, StepList, ThoughtToggle, ToolSummary };

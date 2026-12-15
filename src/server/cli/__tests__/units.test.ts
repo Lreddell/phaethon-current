@@ -92,11 +92,11 @@ describe("plain helpers", () => {
 
   it("say how each CLI signs in, in its own words", () => {
     expect(notLoggedInMessage("claude", null)).toBe(NOT_LOGGED_IN_MESSAGE);
-    for (const cli of ["codex", "gemini"] as const) {
-      const said = notLoggedInMessage(cli, "/x/default-codex");
-      expect(said).toMatch(/isn’t signed in for this Phaethon folder.*Settings › AI & Models/);
-      expect(said).not.toContain("/x/");
-    }
+    const codex = notLoggedInMessage("codex", "/x/default-codex");
+    expect(codex).toMatch(/isn’t signed in for this Phaethon folder.*Settings › AI & Models/);
+    expect(codex).not.toContain("/x/");
+    // Antigravity's sign-in is the person's Google account, not the folder's.
+    expect(notLoggedInMessage("gemini", "/x/default-gemini")).toBe("Antigravity isn’t signed in. Sign in with your Google account in Settings › AI & Models, then send your message again.");
     expect(notLoggedInMessage("claude", "/x/default")).toBe(NOT_LOGGED_IN_MESSAGE);
     expect(loginCommand("codex", "/x/default-codex")).toBe('CODEX_HOME="/x/default-codex" codex login');
     expect(loginCommand("claude", null)).toBe("claude");
@@ -104,7 +104,9 @@ describe("plain helpers", () => {
     expect(cliOfBackend("gemini-cli")).toBe("gemini");
     expect(validReasoning("claude", "ultra")).toBe(false);
     expect(validReasoning("codex", "ultra")).toBe(true);
-    expect(validReasoning("gemini", "high")).toBe(false);
+    expect(validReasoning("gemini", "high")).toBe(true);
+    expect(validReasoning("gemini", "ultra")).toBe(false);
+    expect(loginCommand("gemini", "/x/default-gemini")).toBe("agy login");
   });
 
   it("keep sessions per CLI and instance, refusing malformed ids", () => {
@@ -157,6 +159,10 @@ describe("plain helpers", () => {
     expect(classifyCliError("fetch failed: ECONNREFUSED 127.0.0.1:443", "")).toBe("network");
     expect(classifyCliError("HTTP 429 RESOURCE_EXHAUSTED quota exceeded", "")).toBe("rateLimit");
     expect(classifyCliError("503 Service Unavailable: backend overloaded", "")).toBe("unavailable");
+    expect(classifyCliError("Claude AI usage limit reached|1765600000", "")).toBe("rateLimit");
+    expect(classifyCliError("You've hit your usage limit. Try again at 3:40 PM.", "")).toBe("rateLimit");
+    expect(classifyCliError("5-hour limit reached ∙ resets 3pm", "")).toBe("rateLimit");
+    expect(classifyCliError("The file is over the size limit.", "")).toBe("cli");
     expect(classifyCliError("unexpected flag", "plain stderr")).toBe("cli");
   });
 });

@@ -7,7 +7,7 @@ import { MCP_SERVER, type ToolHost } from "./phaethon-tools.ts";
 
 /**
  * Phaethon's tools as an MCP server (streamable HTTP, JSON responses) for
- * Claude Code and Gemini CLI. It listens on 127.0.0.1 only, and every turn
+ * Claude Code and Antigravity. It listens on 127.0.0.1 only, and every turn
  * gets its own random token: a request without a live token is refused, and
  * the token stops working when the turn ends. Nothing else is served here.
  */

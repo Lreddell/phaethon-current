@@ -6,6 +6,7 @@ import { StartTruncate } from "@/components/truncate";
 import { Icon, type IconData } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { Spinner } from "@/components/ui/spinner";
+import { Avatar } from "@/features/settings/life/shared";
 import { FileIcon } from "@/features/viewer/FileIcon";
 import { errorText, invoke } from "@/lib/core";
 import type { ComposerCommand, Trigger } from "../lib/composer-menu";
@@ -16,7 +17,12 @@ import type { ComposerCommand, Trigger } from "../lib/composer-menu";
  * mouse can pick too.
  */
 
-export type MenuItem = { id: string; kind: "file"; path: string } | { id: string; kind: "command"; command: ComposerCommand };
+export type MenuItem =
+  | { id: string; kind: "person"; person: { id: string; name: string; detail: string } }
+  | { id: string; kind: "file"; path: string }
+  | { id: string; kind: "command"; command: ComposerCommand };
+
+const GROUP: Record<MenuItem["kind"], string> = { person: "People", file: "Files in this space", command: "Commands" };
 
 type Listed = { path: string; modified: number; size: number };
 const cache = new Map<string, { at: number; files: Listed[] }>();
@@ -79,7 +85,13 @@ export function ComposerMenu({
   useLayoutEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
-  const label = trigger.kind === "mention" ? "Files in this space" : "Commands";
+  // One group per kind, in the order given (people, then files); the arrows run through them all.
+  const groups: { kind: MenuItem["kind"]; rows: { item: MenuItem; i: number }[] }[] = [];
+  items.forEach((item, i) => {
+    const last = groups.at(-1);
+    if (last?.kind === item.kind) last.rows.push({ item, i });
+    else groups.push({ kind: item.kind, rows: [{ item, i }] });
+  });
   return (
     <motion.div
       initial={{ opacity: 0, y: 6, scale: 0.98 }}
@@ -93,24 +105,27 @@ export function ComposerMenu({
       <Command autoHighlight={false} mode="none" items={items}>
         <div ref={list}>
           {items.length ? (
-            <CommandList className="max-h-72 overflow-y-auto p-1" aria-label={label}>
-              <CommandGroup items={items}>
-                <CommandGroupLabel className="px-2 pt-1 pb-1.5 type-label">{label}</CommandGroupLabel>
-                {items.map((item, i) => (
-                  <CommandItem
-                    key={item.id}
-                    value={item}
-                    data-index={i}
-                    active={i === active}
-                    onMouseMove={() => i !== active && onActive(i)}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onPick(item)}
-                    className="flex h-8 items-center gap-2 rounded-md px-2 text-sm"
-                  >
-                    {item.kind === "file" ? <FileRow path={item.path} /> : <CommandRow command={item.command} />}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
+            <CommandList className="max-h-72 overflow-y-auto p-1" aria-label={trigger.kind === "mention" ? "People and files" : "Commands"}>
+              {groups.map((g) => (
+                <CommandGroup key={g.kind} items={g.rows.map((r) => r.item)}>
+                  <CommandGroupLabel className="px-2 pt-1 pb-1.5 type-label">{GROUP[g.kind]}</CommandGroupLabel>
+                  {g.rows.map(({ item, i }) => (
+                    <CommandItem
+                      key={item.id}
+                      value={item}
+                      data-index={i}
+                      data-kind={item.kind}
+                      active={i === active}
+                      onMouseMove={() => i !== active && onActive(i)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onPick(item)}
+                      className="flex h-8 items-center gap-2 rounded-md px-2 text-sm"
+                    >
+                      {item.kind === "person" ? <PersonRow person={item.person} /> : item.kind === "file" ? <FileRow path={item.path} /> : <CommandRow command={item.command} />}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              ))}
             </CommandList>
           ) : (
             <p className="flex h-10 items-center gap-2 px-3 text-muted-foreground text-xs">
@@ -121,7 +136,7 @@ export function ComposerMenu({
               ) : error ? (
                 <span className="text-error-foreground">Couldn’t list the files: {error}</span>
               ) : trigger.kind === "mention" ? (
-                "No file matches that name."
+                "No one in People and no file matches that name."
               ) : (
                 "No command matches. Try /quiz, /new, /model or /attach."
               )}
@@ -130,6 +145,16 @@ export function ComposerMenu({
         </div>
       </Command>
     </motion.div>
+  );
+}
+
+function PersonRow({ person }: { person: { name: string; detail: string } }) {
+  return (
+    <>
+      <Avatar name={person.name} className="size-5" />
+      <span className="shrink-0 truncate font-medium">{person.name}</span>
+      {person.detail ? <span className="min-w-0 truncate text-muted-foreground text-xs">{person.detail}</span> : null}
+    </>
   );
 }
 

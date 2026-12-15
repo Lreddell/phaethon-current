@@ -23,7 +23,7 @@ describe("chat actions", () => {
     expect(CHAT_ACTION_IDS).toEqual([
       "add-files", "add-folder", "attach-files", "show-folder", "import-courses", "new-space",
       "settings-assistant", "settings-appearance", "settings-accessibility", "settings-spaces", "settings-courses",
-      "settings-memory", "settings-people", "settings-mail", "settings-automations", "settings-about",
+      "settings-memory", "settings-people", "settings-mail", "settings-messages", "settings-automations", "settings-about",
     ]);
     expect(SETTINGS_SECTION["settings-accessibility"]).toBe("appearance");
     expect(fileManagerName("MacIntel")).toBe("Finder");
@@ -124,6 +124,20 @@ describe("math", () => {
     expect(normalizeMathDelimiters("so \\(x^2\\) holds")).toBe("so $x^2$ holds");
     expect(prepareMath("Then \\[ \\det(A) = 0 \\] follows")).toBe("Then \n$$\n\\det(A) = 0\n$$\n follows");
     expect(prepareMath("$$a+b$$")).toBe("$$\na+b\n$$");
+  });
+
+  test("a display block written over several lines with its $$ on the math's own lines is closed", () => {
+    // As a reply wrote it: everything after the matrix was drawn as one red formula error.
+    const text = "Add across:\n\n$$\\begin{pmatrix} 0 & 1 \\\\ 1 & 0 \\end{pmatrix}\n\\;\\to\\;\n\\begin{pmatrix} 1 \\\\ 1 \\end{pmatrix}$$\n\nHere's why.";
+    expect(prepareMath(text)).toBe(
+      "Add across:\n\n$$\n\\begin{pmatrix} 0 & 1 \\\\ 1 & 0 \\end{pmatrix}\n\\;\\to\\;\n\\begin{pmatrix} 1 \\\\ 1 \\end{pmatrix}\n$$\n\nHere's why.",
+    );
+    expect(prepareMath("$$\nx\ny$$")).toBe("$$\nx\ny\n$$");
+    expect(prepareMath("$$a\n$$")).toBe("$$\na\n$$");
+    // Already on lines of their own: unchanged.
+    expect(prepareMath("$$\nx\n$$")).toBe("$$\nx\n$$");
+    // Words after the close move to their own line.
+    expect(prepareMath("$$x\ny$$ so it holds")).toBe("$$\nx\ny\n$$\nso it holds");
   });
 
   test("a dollar amount stays text, math with digits stays math", () => {

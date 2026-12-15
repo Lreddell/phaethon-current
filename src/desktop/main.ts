@@ -17,6 +17,7 @@ import { createTray } from "./tray.ts";
 import { desktopStatus, describeStatus, windowsOverlay } from "./windows-status.ts";
 import { startCore, type CoreProcess } from "./core-process.ts";
 import { loadSignInPage } from "./sign-in-load.ts";
+import { inspectSignInPage, keepSessionCookies } from "./sign-in-session.ts";
 import { updateCheck, updateDownload, updateInstall } from "./updater.ts";
 import { knownAppIcon } from "./app-icons.ts";
 import { keepWindowState, loadWindowState } from "./window-state.ts";
@@ -539,7 +540,8 @@ async function handle(op: HostOp): Promise<unknown> {
         center: true,
         show: visible,
         parent: visible ? mainWindow : undefined,
-        webPreferences: { partition: op.partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
+        // A hidden window signing back in runs its redirects at full speed.
+        webPreferences: { partition: op.partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: visible },
       });
       lockPermissions(window.webContents.session, NO_PERMISSIONS);
       const id = window.id;
@@ -577,9 +579,12 @@ async function handle(op: HostOp): Promise<unknown> {
         // After the first page, never repeat a sign-in form submission or a Duo step.
         if (hasLoadedPage && isMainFrame && description !== "ERR_ABORTED") failed(description);
       });
+      const signInSession = contents.session;
       window.on("closed", () => {
         signInWindows.delete(id);
         core?.emit({ kind: "windowClosed", window: id });
+        // So the school's sign-in outlives this run of the app (see keepSessionCookies).
+        void keepSessionCookies(signInSession.cookies).catch(() => {});
       });
       void loadSignInPage(contents, op.url, () => hasLoadedPage).then((error) => {
         if (error !== null) failed(error);
@@ -681,6 +686,11 @@ async function handle(op: HostOp): Promise<unknown> {
       const result = await window.webContents.executeJavaScript(script).catch(() => ({ filled: false, submitted: false }));
       return result && typeof result === "object" && "filled" in result ? result : { filled: false, submitted: false };
     }
+    case "windowInspect": {
+      const window = signInWindows.get(op.window);
+      if (!window) throw new Error("That sign-in window is closed.");
+      return inspectSignInPage(window.webContents);
+    }
     case "windowShow": {
       const window = signInWindows.get(op.window);
       if (window && !window.isDestroyed()) {
@@ -749,11 +759,11 @@ function applyTrayState(state: TrayState): void {
     const description = describeStatus(state);
     if (!before || describeStatus(before) !== description) mainWindow.setOverlayIcon(windowsOverlay(desktopStatus(state)), description);
   }
-  if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] state: ${JSON.stringify({ running: state.running, sending: state.sending.length, automations: state.automations.on, recent: state.recent.length, unseen: state.unseen, keepRunning: state.keepRunning })}`);
+  if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] state: ${JSON.stringify({ running: state.running, queued: state.queued, sending: state.sending.length, automations: state.automations.on, recent: state.recent.length, unseen: state.unseen, keepRunning: state.keepRunning })}`);
   // Start at login, in the menu bar only (packaged builds: a dev build would register Electron itself).
   if (app.isPackaged && before?.openAtLogin !== state.openAtLogin) app.setLoginItemSettings({ openAtLogin: state.openAtLogin, args: ["--hidden"] });
   // A window closed while a reply was being written was only hidden; once nothing runs, it goes (and its memory with it).
-  if (state.running === 0 && mainWindow && !mainWindow.isVisible() && hiddenForReply) {
+  if (state.running === 0 && !state.queued && mainWindow && !mainWindow.isVisible() && hiddenForReply) {
     hiddenForReply = false;
     mainWindow.destroy();
   }
@@ -777,7 +787,8 @@ function openApp(target?: AppTarget): void {
  * Closing the window keeps Phaethon in the menu bar (unless the person turned
  * that off): the window is destroyed, so its memory goes with it, and only the
  * small main process and the core stay. A window closed while a reply is being
- * written is hidden until the reply ends, so the reply isn't cut off.
+ * written, or with messages queued behind it, is hidden until they end, so
+ * nothing is cut off.
  */
 function watchMainWindow(window: BrowserWindow): void {
   if (process.platform === "win32") {
@@ -787,9 +798,11 @@ function watchMainWindow(window: BrowserWindow): void {
   }
   window.on("close", (event) => {
     if (quitting || !keepRunning()) return;
-    if ((trayState?.running ?? 0) > 0) {
+    if ((trayState?.running ?? 0) > 0 || (trayState?.queued ?? 0) > 0) {
       event.preventDefault();
       hiddenForReply = true;
+      // It stays only to finish that work, so Chromium mustn't slow it down as it does a hidden window.
+      window.webContents.setBackgroundThrottling(false);
       window.hide();
       if (process.platform === "darwin") app.dock?.hide();
     }
@@ -803,6 +816,7 @@ function bringBack(): void {
   if (captureTo) return;
   if (!mainWindow) return openApp();
   hiddenForReply = false;
+  mainWindow.webContents.setBackgroundThrottling(true);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();

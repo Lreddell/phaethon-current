@@ -33,12 +33,14 @@ export type DriveContext = {
   run: Run;
   /** Phaethon's own tools for this turn (memory, people, mail…), when the agent can take them. */
   tools?: ToolHost;
-  /** The same tools over local MCP for Claude Code and Gemini CLI: the address, the turn's token, and Claude's config file. */
+  /** The same tools over local MCP for Claude Code and Antigravity: the address, the turn's token, and Claude's config file. */
   mcp?: { url: string; token: string; configFile: string };
 };
 
 /** How a CLI is launched for one turn. Throwing an Error gives a `cli` error and nothing is sent. */
 export type Invocation = {
+  /** A subcommand that must come before the connection's own launch arguments (Antigravity's `acp`). */
+  subcommand?: string;
   args: string[];
   input?: string;
   env?: Record<string, string>;
