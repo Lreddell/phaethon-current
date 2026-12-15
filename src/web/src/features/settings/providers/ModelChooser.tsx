@@ -11,6 +11,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { listModels, type ModelInfo, type ProviderInfo } from "./api";
 import { isValidModelFor, matchModels, modelLabel } from "./logic";
+import { modelSemantics } from "@/features/chat/model-semantics";
 
 /**
  * A provider's model, chosen from its list (searchable) or typed in when the
@@ -76,7 +77,7 @@ export function ModelChooser({
         {label ? <Truncate className="flex-1">{label}</Truncate> : <span className="flex-1 truncate text-placeholder">Choose a model</span>}
         <Icon icon={icons.chevronDown} className="size-3.5 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverPopup side="bottom" align="end" padding="none" className="w-80 max-w-(--viewport-max-width)" initialFocus={() => searchRef.current ?? undefined}>
+      <PopoverPopup side="bottom" align="end" padding="none" className="w-96 max-w-(--viewport-max-width)" initialFocus={() => searchRef.current ?? undefined}>
         <ModelChooserPanel
           provider={provider}
           current={current}
@@ -116,7 +117,25 @@ function ModelChooserPanel({
   const listRef = useRef<HTMLDivElement>(null);
   const hideTip = useRef<(() => void) | null>(null);
 
-  const rows = useMemo(() => matchModels(models ?? [], query), [models, query]);
+  const annotated = useMemo(
+    () =>
+      (models ?? []).map((m, idx) => ({
+        m,
+        sem: modelSemantics({ id: m.id, name: m.name, provider: provider.id, rankIndex: (models?.length ?? 0) > 1 ? idx : undefined, sees: m.sees }),
+      })),
+    [models, provider.id],
+  );
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return annotated;
+    const direct = new Set(matchModels(models ?? [], query).map((m) => m.id));
+    const words = q.split(/\s+/);
+    return annotated.filter(({ m, sem }) => {
+      if (direct.has(m.id)) return true;
+      const hay = `${sem.title} ${m.id} ${sem.badge ?? ""} ${sem.summary ?? ""} ${sem.keywords}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }, [annotated, models, query]);
   const typed = query.trim();
   const canType = !!typed && isValidModelFor(provider.id, typed) && !(models ?? []).some((m) => m.id === typed) && (rows.length === 0 || !models);
   const total = rows.length + (canType ? 1 : 0);
@@ -125,11 +144,15 @@ function ModelChooserPanel({
   const virtualizer = useVirtualizer({
     count: total,
     getScrollElement: () => listRef.current,
-    estimateSize: () => 32,
-    getItemKey: (i) => (i < rows.length ? rows[i]!.id : `__typed:${typed}`),
-    initialRect: { width: 320, height: 320 },
+    estimateSize: (i) => (i < rows.length && rows[i]!.sem.summary ? 46 : 34),
+    getItemKey: (i) => (i < rows.length ? rows[i]!.m.id : `__typed:${typed}`),
+    initialRect: { width: 384, height: 320 },
     overscan: 8,
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [rows, virtualizer]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -140,7 +163,7 @@ function ModelChooserPanel({
       virtualizer.scrollToIndex(next, { align: "auto" });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (hi < rows.length && rows[hi]) onChoose(rows[hi].id);
+      if (hi < rows.length && rows[hi]) onChoose(rows[hi].m.id);
       else if (canType) onChoose(typed);
     }
   };
@@ -178,7 +201,7 @@ function ModelChooserPanel({
               {virtualizer.getVirtualItems().map((v) => {
                 const i = v.index;
                 if (i < rows.length) {
-                  const m = rows[i]!;
+                  const { m, sem } = rows[i]!;
                   const selected = m.id === current || !!(current && m.aliases?.includes(current));
                   return (
                     <div
@@ -190,13 +213,36 @@ function ModelChooserPanel({
                       onMouseMove={() => hi !== i && setHi(i)}
                       onClick={() => onChoose(m.id)}
                       style={{ transform: `translateY(${v.start}px)` }}
-                      className="absolute inset-x-0 top-0 flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-sm data-highlighted:bg-accent"
+                      className={cn(
+                        "absolute inset-x-0 top-0 flex cursor-pointer items-center gap-2 rounded-sm px-2 text-sm data-highlighted:bg-accent",
+                        sem.summary ? "h-[46px]" : "h-[34px]",
+                      )}
                     >
-                      <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                        <Truncate lazy className="shrink">{m.name}</Truncate>
-                        {m.name !== m.id ? <Truncate lazy className="min-w-0 flex-1 font-mono text-2xs text-subtle-foreground">{m.id}</Truncate> : null}
-                      </span>
-                      <Icon icon={icons.check} className={cn("size-3.5 text-primary", selected ? "opacity-100" : "opacity-0")} />
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <Truncate lazy className={cn("shrink", selected && "font-medium")}>
+                            {sem.title}
+                          </Truncate>
+                          {sem.title !== m.id ? <Truncate lazy className="min-w-0 flex-1 font-mono text-2xs text-subtle-foreground">{m.id}</Truncate> : null}
+                        </span>
+                        {sem.summary ? (
+                          <span aria-hidden className="truncate text-2xs text-muted-foreground leading-tight">
+                            {sem.summary}
+                          </span>
+                        ) : null}
+                      </div>
+                      {sem.badge ? (
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "shrink-0 rounded-md px-1.5 py-0.5 font-medium text-2xs leading-none",
+                            sem.badge === "Best" ? "bg-primary/10 text-primary" : "bg-muted/80 text-muted-foreground",
+                          )}
+                        >
+                          {sem.badge}
+                        </span>
+                      ) : null}
+                      <Icon icon={icons.check} className={cn("size-3.5 shrink-0 text-primary", selected ? "opacity-100" : "opacity-0")} />
                     </div>
                   );
                 }

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, session, shell } from "electron";
 import fs from "node:fs";
+import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,6 +9,7 @@ import type { AppNotification, AppTarget, HostOp, TrayState } from "../shared/ho
 import { createTray } from "./tray.ts";
 import { startCore, type CoreProcess } from "./core-process.ts";
 import { loadSignInPage } from "./sign-in-load.ts";
+import { inspectSignInPage, keepSessionCookies } from "./sign-in-session.ts";
 import { updateCheck, updateDownload, updateInstall } from "./updater.ts";
 import { keepWindowState, loadWindowState } from "./window-state.ts";
 
@@ -29,12 +31,6 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: 
 // Sign-in cookies are copied to the core's own keychain entry, so the browser profile can do without.
 if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");
 
-// Skia Graphite (Chromium's Metal rasterizer on macOS) draws vector paths with multisampling: an icon's
-// curves and the active tab's corners came out in about 7 grey levels, stepped instead of smooth.
-// Ganesh, still GPU rasterization, antialiases them analytically (100+ levels, as text is).
-// Measured by screenshotting the real window over CDP with and without the switch.
-app.commandLine.appendSwitch("disable-features", "SkiaGraphite");
-
 // A dev build installs beside the release: its own name, so its own userData (browser profile,
 // window state) and single-instance lock. electron-builder.dev.yml names the packaged app the same.
 if (CHANNEL === "dev") {
@@ -45,7 +41,8 @@ if (CHANNEL === "dev") {
 // Headless capture (scripts/capture.mjs) renders offscreen, skips the single-instance lock and uses
 // a throwaway browser profile, so a capture never reads or leaves state in the app's real one.
 if (captureTo) app.setPath("userData", process.env.PHAETHON_CAPTURE_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-capture-")));
-if (!captureTo && !app.requestSingleInstanceLock()) {
+const hasSingleInstanceLock = Boolean(captureTo) || app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
   app.quit();
 }
 
@@ -146,6 +143,166 @@ function lockPermissions(target: Electron.Session, allowed: ReadonlySet<string>)
 }
 const APP_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 const NO_PERMISSIONS = new Set<string>();
+const WEB_RENDER_PARTITION = "phaethon-web-ephemeral";
+let webRenderSessionReady = false;
+
+function isPrivateIpLiteral(raw: string): boolean {
+  const host = raw.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  if (isIP(host) === 4) {
+    const [a, b, c] = host.split(".").map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b! >= 64 && b! <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b! >= 16 && b! <= 31) ||
+      (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a! >= 224
+    );
+  }
+  if (isIP(host) === 6) {
+    if (host === "::" || host === "::1") return true;
+    if (host.startsWith("::ffff:")) {
+      const tail = host.slice("::ffff:".length);
+      return isIP(tail) === 4 ? isPrivateIpLiteral(tail) : true;
+    }
+    return /^f[c-f]/i.test(host) || /^fe[89ab]/i.test(host) || /^2001:0?db8:/i.test(host);
+  }
+  return false;
+}
+
+function isPublicRenderUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return false;
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+    if (!h) return false;
+    const allowLoopback = process.env.PHAETHON_TEST === "1" && process.env.PHAETHON_WEB_ALLOW_LOOPBACK === "1";
+    if (allowLoopback && (h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "::1")) return true;
+    if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".localdomain") || h.endsWith(".arpa")) {
+      return false;
+    }
+    if (isIP(h)) return !isPrivateIpLiteral(h);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureWebRenderSession(): Electron.Session {
+  const s = session.fromPartition(WEB_RENDER_PARTITION);
+  if (!webRenderSessionReady) {
+    webRenderSessionReady = true;
+    lockPermissions(s, NO_PERMISSIONS);
+    s.on("will-download", (event) => event.preventDefault());
+  }
+  return s;
+}
+
+async function renderPublicWebPage(rawUrl: string, timeoutMs?: number): Promise<{ url: string; title: string; text: string; links: { text: string; url: string }[] }> {
+  if (!isPublicRenderUrl(rawUrl)) throw new Error("Only public http:// and https:// URLs can be rendered.");
+  const webSession = ensureWebRenderSession();
+  const limitMs = Math.min(15_000, Math.max(2_000, typeof timeoutMs === "number" && Number.isFinite(timeoutMs) ? timeoutMs : 10_000));
+  const win = new BrowserWindow({
+    show: false,
+    width: 1280,
+    height: 900,
+    webPreferences: {
+      partition: WEB_RENDER_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      images: false,
+      spellcheck: false,
+    },
+  });
+  const contents = win.webContents;
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+  contents.on("will-navigate", (event, nextUrl) => {
+    if (!isPublicRenderUrl(nextUrl)) event.preventDefault();
+  });
+  contents.on("will-redirect", (event, nextUrl) => {
+    if (!isPublicRenderUrl(nextUrl)) event.preventDefault();
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const loaded = new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        contents.removeListener("did-finish-load", onDone);
+        contents.removeListener("did-fail-load", onFail);
+      };
+      const onDone = () => {
+        cleanup();
+        resolve();
+      };
+      const onFail = (_e: unknown, _code: number, desc: string, _u: string, isMainFrame: boolean) => {
+        if (isMainFrame && desc !== "ERR_ABORTED") {
+          cleanup();
+          reject(new Error(desc || "Failed to load page."));
+        }
+      };
+      contents.once("did-finish-load", onDone);
+      contents.on("did-fail-load", onFail);
+      timer = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, Math.max(1500, limitMs - 800));
+    });
+    loaded.catch(() => {});
+    await win.loadURL(rawUrl).catch((err) => {
+      if ((err as { code?: string })?.code !== "ERR_ABORTED") throw err;
+    });
+    await loaded;
+    // Give client-side SPA frameworks a brief settle window after load.
+    await new Promise((r) => setTimeout(r, 600));
+    if (win.isDestroyed()) throw new Error("Render window closed.");
+
+    const data = await contents.executeJavaScript(`(() => {
+      try {
+        const cloneRoot = (document.querySelector('main, article') || document.body || document.documentElement).cloneNode(true);
+        cloneRoot.querySelectorAll('script, style, noscript, svg, template, iframe').forEach((n) => n.remove());
+        const text = (cloneRoot.innerText || cloneRoot.textContent || '').replace(/\\r\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+        const links = [];
+        const seen = new Set();
+        const cur = new URL(window.location.href);
+        cur.hash = '';
+        for (const a of document.querySelectorAll('a[href]')) {
+          if (links.length >= 40) break;
+          const href = a.getAttribute('href') || '';
+          if (!href || href.startsWith('#')) continue;
+          let u;
+          try { u = new URL(href, window.location.href); } catch { continue; }
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+          u.hash = '';
+          const str = u.toString();
+          if (str === cur.toString() || seen.has(str)) continue;
+          const label = (a.innerText || a.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+          if (!label) continue;
+          seen.add(str);
+          links.push({ text: label, url: str });
+        }
+        return { url: window.location.href, title: String(document.title || ''), text, links };
+      } catch {
+        return null;
+      }
+    })()`);
+    if (!data || typeof data !== "object") throw new Error("Could not extract rendered page content.");
+    return data as { url: string; title: string; text: string; links: { text: string; url: string }[] };
+  } finally {
+    clearTimeout(timer);
+    if (!win.isDestroyed()) win.destroy();
+    await webSession.clearStorageData().catch(() => {});
+  }
+}
 
 /**
  * The system's own menu for text: right-click in a field (spelling fixes,
@@ -316,7 +473,8 @@ async function handle(op: HostOp): Promise<unknown> {
         center: true,
         show: visible,
         parent: visible ? mainWindow : undefined,
-        webPreferences: { partition: op.partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
+        // A hidden window signing back in runs its redirects at full speed.
+        webPreferences: { partition: op.partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: visible },
       });
       lockPermissions(window.webContents.session, NO_PERMISSIONS);
       const id = window.id;
@@ -354,9 +512,12 @@ async function handle(op: HostOp): Promise<unknown> {
         // After the first page, never repeat a sign-in form submission or a Duo step.
         if (hasLoadedPage && isMainFrame && description !== "ERR_ABORTED") failed(description);
       });
+      const signInSession = contents.session;
       window.on("closed", () => {
         signInWindows.delete(id);
         core?.emit({ kind: "windowClosed", window: id });
+        // So the school's sign-in outlives this run of the app (see keepSessionCookies).
+        void keepSessionCookies(signInSession.cookies).catch(() => {});
       });
       void loadSignInPage(contents, op.url, () => hasLoadedPage).then((error) => {
         if (error !== null) failed(error);
@@ -458,6 +619,11 @@ async function handle(op: HostOp): Promise<unknown> {
       const result = await window.webContents.executeJavaScript(script).catch(() => ({ filled: false, submitted: false }));
       return result && typeof result === "object" && "filled" in result ? result : { filled: false, submitted: false };
     }
+    case "windowInspect": {
+      const window = signInWindows.get(op.window);
+      if (!window) throw new Error("That sign-in window is closed.");
+      return inspectSignInPage(window.webContents);
+    }
     case "windowShow": {
       const window = signInWindows.get(op.window);
       if (window && !window.isDestroyed()) {
@@ -475,6 +641,8 @@ async function handle(op: HostOp): Promise<unknown> {
     case "partitionClear":
       await session.fromPartition(op.partition).clearStorageData();
       return null;
+    case "webRender":
+      return renderPublicWebPage(op.url, op.timeoutMs);
     case "focusApp":
       mainWindow?.show();
       mainWindow?.focus();
@@ -520,11 +688,11 @@ function applyTrayState(state: TrayState): void {
   const before = trayState;
   trayState = state;
   tray?.update(state);
-  if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] state: ${JSON.stringify({ running: state.running, sending: state.sending.length, automations: state.automations.on, recent: state.recent.length, unseen: state.unseen, keepRunning: state.keepRunning })}`);
+  if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] state: ${JSON.stringify({ running: state.running, queued: state.queued, sending: state.sending.length, automations: state.automations.on, recent: state.recent.length, unseen: state.unseen, keepRunning: state.keepRunning })}`);
   // Start at login, in the menu bar only (packaged builds: a dev build would register Electron itself).
   if (app.isPackaged && before?.openAtLogin !== state.openAtLogin) app.setLoginItemSettings({ openAtLogin: state.openAtLogin, args: ["--hidden"] });
   // A window closed while a reply was being written was only hidden; once nothing runs, it goes (and its memory with it).
-  if (state.running === 0 && mainWindow && !mainWindow.isVisible() && hiddenForReply) {
+  if (state.running === 0 && !state.queued && mainWindow && !mainWindow.isVisible() && hiddenForReply) {
     hiddenForReply = false;
     mainWindow.destroy();
   }
@@ -548,14 +716,17 @@ function openApp(target?: AppTarget): void {
  * Closing the window keeps Phaethon in the menu bar (unless the person turned
  * that off): the window is destroyed, so its memory goes with it, and only the
  * small main process and the core stay. A window closed while a reply is being
- * written is hidden until the reply ends, so the reply isn't cut off.
+ * written, or with messages queued behind it, is hidden until they end, so
+ * nothing is cut off.
  */
 function watchMainWindow(window: BrowserWindow): void {
   window.on("close", (event) => {
     if (quitting || !keepRunning()) return;
-    if ((trayState?.running ?? 0) > 0) {
+    if ((trayState?.running ?? 0) > 0 || (trayState?.queued ?? 0) > 0) {
       event.preventDefault();
       hiddenForReply = true;
+      // It stays only to finish that work, so Chromium mustn't slow it down as it does a hidden window.
+      window.webContents.setBackgroundThrottling(false);
       window.hide();
       if (process.platform === "darwin") app.dock?.hide();
     }
@@ -565,76 +736,79 @@ function watchMainWindow(window: BrowserWindow): void {
   });
 }
 
-// The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
-// window's own frame may ask.
-ipcMain.on("phaethon:connect", (event) => {
-  if (!core || event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
-  event.sender.postMessage("phaethon:port", null, [core.connect()]);
-});
-
 function bringBack(): void {
   if (captureTo) return;
   if (!mainWindow) return openApp();
   hiddenForReply = false;
+  mainWindow.webContents.setBackgroundThrottling(true);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
 }
 
-app.on("second-instance", bringBack);
-// macOS: clicking the Dock icon brings the window back.
-app.on("activate", bringBack);
-
-app.on("web-contents-created", (_e, contents) => {
-  contents.on("will-attach-webview", (event) => event.preventDefault());
-});
-
-app.whenReady().then(async () => {
-  lockPermissions(session.defaultSession, APP_PERMISSIONS);
-  core = await startCore({
-    entry: path.join(distDir, "server", "main.mjs"),
-    appVersion: app.getVersion(),
-    env: { PHAETHON_PACKAGED: app.isPackaged ? "1" : "", PHAETHON_SELF_UPDATE: canSelfUpdate() ? "1" : "0" },
-    handle,
-    onExit: (code) => {
-      if (!quitting) {
-        dialog.showErrorBox("Phaethon stopped", `Phaethon's core stopped unexpectedly (code ${code}). Restart the app to continue.`);
-        app.quit();
-      }
-    },
+if (hasSingleInstanceLock) {
+  // The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
+  // window's own frame may ask.
+  ipcMain.on("phaethon:connect", (event) => {
+    if (!core || event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
+    event.sender.postMessage("phaethon:port", null, [core.connect()]);
   });
-  serveApp();
-  if (!captureTo)
-    tray = createTray({
-      open: openApp,
-      action: (action) => {
-        if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] action: ${JSON.stringify(action)}`);
-        core?.emit({ kind: "trayAction", action });
+
+  app.on("second-instance", bringBack);
+  // macOS: clicking the Dock icon brings the window back.
+  app.on("activate", bringBack);
+
+  app.on("web-contents-created", (_e, contents) => {
+    contents.on("will-attach-webview", (event) => event.preventDefault());
+  });
+
+  app.whenReady().then(async () => {
+    lockPermissions(session.defaultSession, APP_PERMISSIONS);
+    core = await startCore({
+      entry: path.join(distDir, "server", "main.mjs"),
+      appVersion: app.getVersion(),
+      env: { PHAETHON_PACKAGED: app.isPackaged ? "1" : "", PHAETHON_SELF_UPDATE: canSelfUpdate() ? "1" : "0" },
+      handle,
+      onExit: (code) => {
+        if (!quitting) {
+          dialog.showErrorBox("Phaethon stopped", `Phaethon's core stopped unexpectedly (code ${code}). Restart the app to continue.`);
+          app.quit();
+        }
       },
-      quit: () => app.quit(),
     });
-  if (!captureTo && startHidden()) {
-    if (process.platform === "darwin") app.dock?.hide();
-  } else {
-    mainWindow = createMainWindow();
-    watchMainWindow(mainWindow);
-    if (captureTo) void capture(mainWindow);
-  }
-});
+    serveApp();
+    if (!captureTo)
+      tray = createTray({
+        open: openApp,
+        action: (action) => {
+          if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] action: ${JSON.stringify(action)}`);
+          core?.emit({ kind: "trayAction", action });
+        },
+        quit: () => app.quit(),
+      });
+    if (!captureTo && startHidden()) {
+      if (process.platform === "darwin") app.dock?.hide();
+    } else {
+      mainWindow = createMainWindow();
+      watchMainWindow(mainWindow);
+      if (captureTo) void capture(mainWindow);
+    }
+  });
 
-app.on("window-all-closed", () => {
-  // Phaethon stays in the menu bar to run reminders, automations and timed sends; the Dock icon goes with the window.
-  if (keepRunning()) {
-    if (process.platform === "darwin") app.dock?.hide();
-    return;
-  }
-  app.quit();
-});
+  app.on("window-all-closed", () => {
+    // Phaethon stays in the menu bar to run reminders, automations and timed sends; the Dock icon goes with the window.
+    if (keepRunning()) {
+      if (process.platform === "darwin") app.dock?.hide();
+      return;
+    }
+    app.quit();
+  });
 
-app.on("before-quit", (event) => {
-  if (quitting || !core) return;
-  event.preventDefault();
-  quitting = true;
-  core.emit({ kind: "quitting" });
-  void core.stop().finally(() => app.quit());
-});
+  app.on("before-quit", (event) => {
+    if (quitting || !core) return;
+    event.preventDefault();
+    quitting = true;
+    core.emit({ kind: "quitting" });
+    void core.stop().finally(() => app.quit());
+  });
+}

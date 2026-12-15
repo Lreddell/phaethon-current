@@ -56,6 +56,11 @@ export function setSignInWindowUrl(id: number, url: string): void {
   if (active && active.id === id) active.url = url;
 }
 
+/** A hidden sign-in window was shown to the person: from now it can be focused like any other. */
+export function markSignInWindowShown(): void {
+  if (active) active.silent = false;
+}
+
 export function releaseSignInWindow(): void {
   active = null;
 }

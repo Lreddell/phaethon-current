@@ -3,6 +3,7 @@ import { ArrowDown01Icon, ArrowRight02Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "@/components/icon";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { trackSiteEvent, type SitePath } from "./analytics.ts";
 import { platformName, size } from "./format.ts";
 import { RELEASES_URL, type Platform, type Snapshot } from "./github.ts";
 import { PLATFORMS } from "./layout.tsx";
@@ -12,12 +13,22 @@ const primary = buttonVariants({ size: "xl", shape: "pill" });
 const menuItem = "flex min-h-8 cursor-pointer select-none items-center gap-3 rounded-sm px-2 py-1 text-foreground text-sm outline-none data-highlighted:bg-accent sm:min-h-7";
 
 /** The visitor's installer, with every other one (and the downloads page) a click away in its menu. */
-export function DownloadButton({ snap, platform }: { snap: Snapshot; platform: Platform }) {
+export function DownloadButton({ snap, platform, source = "hero", path }: { snap: Snapshot; platform: Platform; source?: string; path?: SitePath }) {
   const all = snap.release?.installers ?? [];
   const first = all.find((i) => i.platform === platform);
   return (
     <div className="inline-flex">
-      <a href={first?.url ?? "/download"} className={cn(primary, "rounded-r-none pr-3.5 before:rounded-r-none")}>
+      <a
+        href={first?.url ?? "/download"}
+        onClick={() =>
+          trackSiteEvent(first ? "download_click" : "cta_click", {
+            path,
+            platform,
+            target: first ? `${source}-${platform}-${first.arch}` : `${source}-all-downloads`,
+          })
+        }
+        className={cn(primary, "rounded-r-none pr-3.5 before:rounded-r-none")}
+      >
         <PlatformLogo platform={platform} className="size-4" />
         Download for {platformName[platform]}
       </a>
@@ -38,7 +49,18 @@ export function DownloadButton({ snap, platform }: { snap: Snapshot; platform: P
                       {platformName[p]}
                     </Menu.GroupLabel>
                     {files.map((f) => (
-                      <Menu.LinkItem key={f.url} href={f.url} className={menuItem}>
+                      <Menu.LinkItem
+                        key={f.url}
+                        href={f.url}
+                        onClick={() =>
+                          trackSiteEvent("download_click", {
+                            path,
+                            platform: f.platform,
+                            target: `${source}-menu-${f.platform}-${f.arch}-${f.kind}`,
+                          })
+                        }
+                        className={menuItem}
+                      >
                         {f.label}
                         <span className="sr-only">, </span>
                         <span className="ml-auto text-muted-foreground text-xs tabular-nums">
@@ -50,7 +72,11 @@ export function DownloadButton({ snap, platform }: { snap: Snapshot; platform: P
                 );
               })}
               <Menu.Separator className="mx-2 my-1 h-px bg-border" />
-              <Menu.LinkItem href={all.length ? "/download" : RELEASES_URL} className={menuItem}>
+              <Menu.LinkItem
+                href={all.length ? "/download" : RELEASES_URL}
+                onClick={() => trackSiteEvent("cta_click", { path, platform, target: `${source}-all-downloads` })}
+                className={menuItem}
+              >
                 All downloads and notes
                 <Icon icon={ArrowRight02Icon} className="ml-auto size-4 text-muted-foreground" />
               </Menu.LinkItem>

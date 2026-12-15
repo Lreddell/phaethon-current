@@ -192,7 +192,9 @@ commands({
     if (typeof confidence !== "number" || !Number.isInteger(confidence) || confidence < 0 || confidence > 255) {
       throw "invalid args `confidence` for command `study_rate`: expected a whole number from 0 to 255";
     }
-    return store.rate(dir, text(deck, "deck", "study_rate"), text(card, "card", "study_rate"), confidence, Date.now());
+    const res = store.rate(dir, text(deck, "deck", "study_rate"), text(card, "card", "study_rate"), confidence, Date.now());
+    telemetry.capture("usage", "action_completed", { action: "flashcard_reviewed" });
+    return res;
   },
 
   study_quiz: ({ space, path }: { space: string; path: string }) => store.loadQuiz(spaceDir(space), text(path, "path", "study_quiz"))[1],
@@ -217,6 +219,12 @@ commands({
         emit({ type: "cancelled" });
         return null;
       }
+      if (out) {
+        telemetry.capture("usage", "action_completed", {
+          action: "deck_created",
+          ...(typeof out.cards === "number" ? { count: Math.min(10_000, out.cards) } : {}),
+        });
+      }
       return out;
     }),
 
@@ -235,6 +243,12 @@ commands({
         emit({ type: "cancelled" });
         return null;
       }
+      if (out) {
+        telemetry.capture("usage", "action_completed", {
+          action: "quiz_generated",
+          ...(typeof out.questions === "number" ? { count: Math.min(10_000, out.questions) } : {}),
+        });
+      }
       return out;
     }),
 
@@ -250,6 +264,7 @@ commands({
     stream(onEvent, async (emit) => {
       const dir = spaceDir(space);
       const attempt = await submit(dir, text(path, "path", "study_quiz_submit"), answers ?? {}, lazyModel(space, pickFor(space, model)), emit, Date.now());
+      telemetry.capture("usage", "action_completed", { action: "quiz_completed" });
       return { attempt };
     }),
 
@@ -307,6 +322,10 @@ commands({
           return null;
         }
         const [path, n, grounding] = first;
+        telemetry.capture("usage", "action_completed", {
+          action: p.kind === "quiz" ? "quiz_generated" : "deck_created",
+          count: Math.min(10_000, n),
+        });
         emit(doneEvent(path, n, grounding));
       } catch (e) {
         emit({ type: "error", message: errText(e) });
@@ -345,6 +364,7 @@ commands({
         emit({ type: "cancelled" });
         return null;
       }
+      if (out) telemetry.capture("usage", "action_completed", { action: "plan_generated" });
       return out;
     }),
 

@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { trackPageView } from "./analytics.ts";
+import { detectPlatform } from "./format.ts";
 import type { Snapshot } from "./github.ts";
 import { Shell, useLive, type Route } from "./layout.tsx";
 import { DownloadPage } from "./pages/download.tsx";
@@ -12,7 +14,7 @@ import { reveal } from "./reveal.ts";
  * download.html, status.html, iu.html: Cloudflare serves them at /, /download,
  * /status and /iu); the build fills in its head from here and prerenders its body.
  */
-export const routes: Record<Route, { file: string; path: string; title: string; description: string }> = {
+export const routes: Record<Route, { file: string; path: string; title: string; description: string; image?: string }> = {
   home: {
     file: "index.html",
     path: "/",
@@ -36,6 +38,7 @@ export const routes: Record<Route, { file: string; path: string; title: string; 
     path: "/iu",
     title: "Phaethon for IU",
     description: "Connect IU Canvas, IU REALLMS and your IU ChatGPT Edu plan in one free, local workspace built for Indiana University coursework.",
+    image: "/og-iu.jpg",
   },
 };
 
@@ -48,6 +51,9 @@ export function routeFor(file: string): Route {
 export function App({ route, built }: { route: Route; built: Snapshot }) {
   const live = useLive(built);
   useEffect(reveal, []);
+  useEffect(() => {
+    trackPageView(routes[route].path as "/" | "/iu" | "/download" | "/status", detectPlatform());
+  }, [route]);
   return (
     <Shell route={route} stars={live.snap.stars} bleed={route === "home" || route === "iu"}>
       {route === "home" ? <HomePage {...live} /> : route === "download" ? <DownloadPage {...live} /> : route === "iu" ? <IuPage {...live} /> : <StatusPage {...live} />}

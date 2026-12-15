@@ -33,6 +33,7 @@ function stage(home: string): void {
 }
 
 test("with no coding agent installed, onboarding installs Claude Code and signs in through a school", async ({ page }) => {
+  test.setTimeout(90_000);
   core = await startCore({
     setup: stage,
     env: {
@@ -44,22 +45,23 @@ test("with no coding agent installed, onboarding installs Claude Code and signs 
   });
   await core.open(page, { onboarding: true });
   await page.getByRole("button", { name: "Get started" }).click();
-  await page.getByRole("button", { name: /A coding agent/ }).click();
-  await expect(page.getByText("None is installed yet.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Your spaces" })).toBeVisible();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Connect your classes" })).toBeVisible();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Connect your AI" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Install Claude Code from claude.ai" }).click();
-  await expect(page.getByText("Claude Code is installed.")).toBeVisible({ timeout: 30_000 });
-  expect(fs.existsSync(path.join(core.home, ".local", "bin", win ? "claude.cmd" : "claude"))).toBe(true);
-
-  await page.getByRole("button", { name: "My school or work signs me in (SSO)" }).click();
+  await page.getByRole("button", { name: "School or work SSO" }).click();
   try {
-    await expect(page.getByText("In use")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Ready", { exact: true }).first()).toBeVisible({ timeout: 60_000 });
   } catch (e) {
     // What the core and the fake CLI saw, for a failure on another platform.
     const auth = path.join(core.home, "fake", "auth.log");
-    console.log(`core log:\n${core.log()}\nauth.log:\n${fs.existsSync(auth) ? fs.readFileSync(auth, "utf8") : "(none)"}`);
+    const installed = fs.existsSync(path.join(core.home, ".local", "bin", win ? "claude.cmd" : "claude"));
+    console.log(`installed: ${installed}\ncore log:\n${core.log()}\nauth.log:\n${fs.existsSync(auth) ? fs.readFileSync(auth, "utf8") : "(none)"}`);
     throw e;
   }
+  expect(fs.existsSync(path.join(core.home, ".local", "bin", win ? "claude.cmd" : "claude"))).toBe(true);
   const logins = fs
     .readFileSync(path.join(core.home, "fake", "auth.log"), "utf8")
     .trim()

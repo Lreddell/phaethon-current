@@ -3,6 +3,7 @@ import {
   errorMessage,
   request,
   SessionExpired,
+  type EventFilters,
   type EventPage,
   type Overview,
   type TelemetryCategory,
@@ -11,16 +12,29 @@ import {
 const MAX_EXPORT_BYTES = 50 * 1024 * 1024;
 const LOAD_FAILED = "Couldn’t load telemetry. Try again.";
 
-type Query = { days: number; category: TelemetryCategory | ""; refresh: number; onExpired: () => void };
+type Query = {
+  days: number;
+  category: TelemetryCategory | "";
+  filters?: EventFilters;
+  refresh: number;
+  onExpired: () => void;
+};
 
-const queryString = (days: number, category: TelemetryCategory | "") =>
-  new URLSearchParams({ days: String(days), ...(category ? { category } : {}) }).toString();
+const queryString = (days: number, category: TelemetryCategory | "", filters: EventFilters = {}) => {
+  const params = new URLSearchParams({ days: String(days) });
+  if (category) params.set("category", category);
+  if (filters.provider) params.set("provider", filters.provider);
+  if (filters.errorCode) params.set("errorCode", filters.errorCode);
+  if (filters.school) params.set("school", filters.school);
+  if (filters.sessionId) params.set("sessionId", filters.sessionId);
+  return params.toString();
+};
 
 /**
  * Loads the overview and the first page of events for a period and category, plus "load more" and
  * NDJSON export over the same query. Results are cached per query for the life of the session.
  */
-export function useTelemetry({ days, category, refresh, onExpired }: Query) {
+export function useTelemetry({ days, category, filters = {}, refresh, onExpired }: Query) {
   const cache = useRef(new Map<string, { overview: Overview; events: EventPage }>());
   const [overview, setOverview] = useState<Overview | null>(null);
   const [events, setEvents] = useState<EventPage | null>(null);
@@ -32,7 +46,7 @@ export function useTelemetry({ days, category, refresh, onExpired }: Query) {
   const generation = useRef(0);
   const pageRequest = useRef<AbortController | null>(null);
   const exportRequest = useRef<AbortController | null>(null);
-  const query = queryString(days, category);
+  const query = queryString(days, category, filters);
 
   const fail = (controller: AbortController, e: unknown) => {
     if (controller.signal.aborted) return;
@@ -43,7 +57,7 @@ export function useTelemetry({ days, category, refresh, onExpired }: Query) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const key = `${days}:${category}`;
+    const key = query;
     const cached = cache.current.get(key);
     generation.current++;
     setBusy(true);
@@ -53,7 +67,7 @@ export function useTelemetry({ days, category, refresh, onExpired }: Query) {
     setOverview(cached?.overview ?? null);
     Promise.all([
       request<Overview>(`/overview?days=${days}`, { signal }),
-      request<EventPage>(`/events?${queryString(days, category)}`, { signal }),
+      request<EventPage>(`/events?${query}`, { signal }),
     ])
       .then(([overview, events]) => {
         if (signal.aborted) return;
@@ -69,7 +83,7 @@ export function useTelemetry({ days, category, refresh, onExpired }: Query) {
       controller.abort();
       pageRequest.current?.abort();
     };
-  }, [days, category, refresh, onExpired]);
+  }, [days, query, refresh, onExpired]);
 
   useEffect(() => () => exportRequest.current?.abort(), []);
 

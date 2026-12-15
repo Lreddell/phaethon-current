@@ -4,7 +4,7 @@ vi.mock("electron", () => ({ Menu: {}, nativeImage: {}, Tray: class {} }));
 const { menuTemplate } = await import("../src/desktop/tray.ts");
 
 const h = { open: vi.fn(), action: vi.fn(), quit: vi.fn() };
-const base = { keepRunning: true, openAtLogin: false, running: 0, sending: [], automations: { on: 0 }, recent: [], unseen: 0 };
+const base = { keepRunning: true, openAtLogin: false, running: 0, queued: 0, sending: [], automations: { on: 0 }, recent: [], unseen: 0 };
 const labels = (items: { label?: string; type?: string }[]) => items.map((i) => i.label ?? `--${i.type}`);
 
 describe("the menu-bar menu", () => {
@@ -18,6 +18,7 @@ describe("the menu-bar menu", () => {
       {
         ...base,
         running: 2,
+        queued: 1,
         sending: [{ space: "work", id: "d_1", to: "dana@corp.com", subject: "Out sick", sendAt: now + 40_000 }],
         automations: { on: 2, next: { title: "Morning inbox check", at: now + 30 * 60_000 } },
         recent: [{ id: "n1", kind: "reminder", title: "In 10 min: Team sync", body: "", at: now, target: { kind: "thread", space: "work", thread: "9" } }],
@@ -30,6 +31,7 @@ describe("the menu-bar menu", () => {
       "Open Phaethon",
       "--separator",
       "Writing 2 replies…",
+      "1 message queued",
       "Sending “Out sick” to dana@corp.com in 40 s",
       "Stop sending",
       "Next: Morning inbox check in 30 min",

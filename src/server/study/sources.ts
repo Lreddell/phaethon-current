@@ -278,6 +278,48 @@ function findFiles(space: string, visible: Visible, inputs: string[], focus: str
   return out;
 }
 
+/**
+ * A document chosen from the space itself (a PDF attached in chat, slides saved
+ * from an email) has no text copy the way an imported course file does: read
+ * it now and save the copy beside it (`<file>.md`), as an import would, so a
+ * quiz can be made from it instead of failing with "has no text copy".
+ * A document with no text in it (a scan with no recognition available) is left
+ * as it is, and the quiz says so.
+ */
+export async function makeTextCopies(space: string, visible: Visible, inputs: readonly string[]): Promise<void> {
+  let root: string;
+  try {
+    root = canonical(space);
+  } catch {
+    return;
+  }
+  for (const input of inputs) {
+    const shown = stripSuffixAll(input.trim(), "/");
+    if (!shown) continue;
+    let src: Source;
+    try {
+      src = resolve(root, visible, shown);
+    } catch {
+      continue;
+    }
+    if (src.kind !== "local" || !lstat(src.path)?.isFile() || isText(src.path) || lstat(`${src.path}.md`)) continue;
+    const { extract, kindOf } = await import("../lms/text/index.ts");
+    if (kindOf(src.path) === "other") continue;
+    let text: string;
+    try {
+      text = (await extract(src.path)).trim();
+    } catch {
+      continue;
+    }
+    if (!text) continue;
+    try {
+      fs.writeFileSync(`${src.path}.md`, `# Text of ${path.basename(src.path)}\n\n${text}\n`, { flag: "wx" });
+    } catch {
+      // Written meanwhile, or the folder can't be written: gather says what it can't read.
+    }
+  }
+}
+
 /** PDF text copies break lines after every symbol: join those fragments, drop the copy's header, squeeze spaces. */
 export function clean(text: string): string {
   const out: string[] = [];

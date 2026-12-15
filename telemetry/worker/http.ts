@@ -20,10 +20,12 @@ export function hasOnlyKeys(record: Record<string, unknown>, allowed: readonly s
 }
 
 const JSON_CONTENT_TYPE = /^application\/json(?:\s*;|$)/i;
+const BEACON_CONTENT_TYPE = /^(?:application\/json|text\/plain)(?:\s*;|$)/i;
 
 /** Reads a JSON body, enforcing `maxBytes` as the body streams in since Content-Length is optional. */
-export async function readJSON(request: Request, maxBytes: number): Promise<unknown> {
-  if (!JSON_CONTENT_TYPE.test(request.headers.get("Content-Type") ?? "")) throw new HttpError(415);
+export async function readJSON(request: Request, maxBytes: number, allowPlainText = false): Promise<unknown> {
+  const matcher = allowPlainText ? BEACON_CONTENT_TYPE : JSON_CONTENT_TYPE;
+  if (!matcher.test(request.headers.get("Content-Type") ?? "")) throw new HttpError(415);
   const declaredLength = request.headers.get("Content-Length");
   if (declaredLength !== null && (!/^\d+$/.test(declaredLength) || Number(declaredLength) > maxBytes)) {
     throw new HttpError(413);

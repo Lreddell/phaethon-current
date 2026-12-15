@@ -3,6 +3,7 @@ import { connectHost, parentPort } from "./host.ts";
 import { log } from "./log.ts";
 import { runStart, runStop } from "./lifecycle.ts";
 import { serve } from "./rpc/server.ts";
+import { telemetry } from "./telemetry/client.ts";
 import "./commands.ts";
 
 /**
@@ -48,6 +49,13 @@ async function main(): Promise<void> {
     process.exit(0);
   };
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => void stop(signal));
+  process.on("unhandledRejection", (reason) => {
+    log.error("unhandled rejection", reason);
+    telemetry.capture("diagnostics", "app_error", { source: "main", code: "unhandled", fatal: false });
+  });
+  process.on("uncaughtExceptionMonitor", () => {
+    telemetry.capture("diagnostics", "app_error", { source: "main", code: "unhandled", fatal: true });
+  });
 }
 
 main().catch((e) => {

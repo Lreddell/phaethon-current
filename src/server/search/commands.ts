@@ -18,9 +18,22 @@ commands({
       }
     } else scope = [[space, spaceDir(space)]];
     telemetry.capture("usage", "action_completed", { action: "search_used" });
+    const started = performance.now();
     try {
-      return await search(scope, String(query ?? ""));
+      const results = await search(scope, String(query ?? ""));
+      telemetry.capture("diagnostics", "perf_metric", {
+        metric: "search_query",
+        durationMs: Math.min(86_400_000, Math.round(performance.now() - started)),
+        count: Math.min(10_000, results.conversations.length),
+        outcome: "succeeded",
+      });
+      return results;
     } catch (e) {
+      telemetry.capture("diagnostics", "perf_metric", {
+        metric: "search_query",
+        durationMs: Math.min(86_400_000, Math.round(performance.now() - started)),
+        outcome: "failed",
+      });
       throw new Refusal(`The search stopped unexpectedly: ${messageOf(e)}`);
     }
   },

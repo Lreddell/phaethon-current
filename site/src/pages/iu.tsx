@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { trackSiteEvent } from "../analytics.ts";
 import { AppWindow } from "../app-window.tsx";
 import { DownloadButton } from "../download-button.tsx";
 import { formatVersion, size } from "../format.ts";
@@ -54,8 +55,12 @@ function Hero({ snap, platform, loading }: { snap: Snapshot; platform: Platform;
           Connect IU Canvas, REALLMS and ChatGPT Edu in two minutes for practically unlimited free AI grounded in your actual coursework.
         </p>
         <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-          <DownloadButton snap={snap} platform={platform} />
-          <a href="#setup" className={buttonVariants({ size: "xl", variant: "outline", shape: "pill" })}>
+          <DownloadButton snap={snap} platform={platform} source="iu-hero" path="/iu" />
+          <a
+            href="#setup"
+            onClick={() => trackSiteEvent("cta_click", { path: "/iu", platform, target: "iu-3-step-setup" })}
+            className={buttonVariants({ size: "xl", variant: "outline", shape: "pill" })}
+          >
             3-step setup
             <Icon icon={ArrowDown02Icon} />
           </a>
@@ -317,8 +322,12 @@ function QuickSetup({ snap, platform }: { snap: Snapshot; platform: Platform }) 
         </ol>
 
         <div data-reveal="" className="mt-10 flex flex-wrap items-center justify-center gap-3">
-          <DownloadButton snap={snap} platform={platform} />
-          <a href="/download" className={buttonVariants({ size: "xl", variant: "ghost", shape: "pill" })}>
+          <DownloadButton snap={snap} platform={platform} source="iu-setup" path="/iu" />
+          <a
+            href="/download"
+            onClick={() => trackSiteEvent("cta_click", { path: "/iu", platform, target: "iu-all-platforms" })}
+            className={buttonVariants({ size: "xl", variant: "ghost", shape: "pill" })}
+          >
             All platforms
             <Icon icon={ArrowRight02Icon} />
           </a>

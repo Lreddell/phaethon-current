@@ -1,5 +1,6 @@
 import { commands, Refusal } from "../rpc/registry.ts";
 import { onStart, onStop } from "../lifecycle.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { describeCron, toCron } from "./cron.ts";
 import { digestSettings, registerBuiltinJobs, runSchedule, setDigestSettings, type DigestSettings } from "./builtin.ts";
 import { addSchedule, describeSchedule, readSchedules, removeSchedule, updateSchedule, type ScheduleInput } from "./schedules.ts";
@@ -17,7 +18,11 @@ commands({
     setJobEnabled(id, enabled === true);
     return viewJobs();
   },
-  job_run: async ({ id }: { id: string }) => ({ result: await runJob(id) }),
+  job_run: async ({ id }: { id: string }) => {
+    const result = await runJob(id);
+    telemetry.capture("usage", "action_completed", { action: "automation_ran" });
+    return { result };
+  },
 
   schedules_list: () => readSchedules().map(view),
 
@@ -30,6 +35,7 @@ commands({
     }
     const s = addSchedule(input, "user");
     resetBaseline(`schedule:${s.id}`);
+    telemetry.capture("usage", "action_completed", { action: "schedule_created" });
     return view(s);
   },
 
@@ -44,7 +50,9 @@ commands({
   schedule_run_now: async ({ id }: { id: string }) => {
     const s = readSchedules().find((x) => x.id === id);
     if (!s) throw new Refusal("That schedule no longer exists.");
-    return runSchedule(s);
+    const res = await runSchedule(s);
+    telemetry.capture("usage", "action_completed", { action: "automation_ran" });
+    return res;
   },
 
   /** "daily 7:30 am" → its cron and how it reads, for the editor's live hint. */

@@ -1,6 +1,7 @@
 import { host } from "../host.ts";
 import { log } from "../log.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { keychainDelete, keychainGet, keychainSet } from "./secrets.ts";
 import { activeSignInWindow } from "./sign-in-window.ts";
 import { vaultName } from "./vault.ts";
@@ -109,6 +110,7 @@ export function saveIuCredentials(input: { username: string; password?: string; 
     updatedAt: Date.now(),
   };
   keychainSet(iuCredentialsAccount(), JSON.stringify(next), "could not save your IU login to the keychain");
+  telemetry.capture("usage", "action_completed", { action: "iu_credentials_saved", school: "iu" });
   return { saved: true, username: next.username, autoFill: next.autoFill, updatedAt: next.updatedAt };
 }
 

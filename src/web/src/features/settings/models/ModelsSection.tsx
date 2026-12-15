@@ -11,7 +11,10 @@ import { Truncate } from "@/components/truncate";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
+import { lmsConnections } from "@/features/courses/api";
+import type { LmsConnection } from "@/features/courses/lib/types";
 import { invalidate } from "@/lib/query";
+import { isIuProfile } from "@/lib/school";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog, CopyButton, Loader, Row, RowDetail, SettingsGroup, Status, SwitchRow, useLoad } from "../ui";
 import { AddAccount, InstanceRow } from "../agents/accounts";
@@ -58,7 +61,7 @@ const BRANDS: readonly BrandDef[] = [
 ];
 const BRAND_PROVIDERS = new Set<ProviderId>(BRANDS.map((b) => b.providerId));
 
-type ModelsData = { settings: Settings; clis: CliStatus[]; instances: InstanceView[] };
+type ModelsData = { settings: Settings; clis: CliStatus[]; instances: InstanceView[]; connections: LmsConnection[] };
 type Tone = "ready" | "warning" | "neutral" | "error" | "busy";
 
 function notifySettingsChanged(what: SettingsChangedDetail["what"] = "backend") {
@@ -227,8 +230,8 @@ function PlanSetup({ brand, onChanged, onUseKey, onRecheck, rechecking }: { bran
   return (
     <>
       <Row
-        label={C.setup.title(info.name)}
-        description={installable ? C.setup.body(info.name, info.company) : C.setup.manualOnly(info.name)}
+        label={C.setup.title(info.setupName ?? info.name)}
+        description={installable ? (info.setupBody ?? C.setup.body(info.name, info.company)) : C.setup.manualOnly(info.setupName ?? info.name)}
         below={
           failure ? (
             <div className="flex flex-col gap-2 pt-0.5">
@@ -251,7 +254,7 @@ function PlanSetup({ brand, onChanged, onUseKey, onRecheck, rechecking }: { bran
           <>
             <span role="status" className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
               <Spinner size="sm" />
-              {installing ? C.setup.installing(info.name) : C.setup.signingIn}
+              {installing ? C.setup.installing(info.setupName ?? info.name) : C.setup.signingIn}
             </span>
             <Button size="xs" variant="ghost" onClick={() => (installing ? installer.cancel(brand.cliId) : void cancelInstanceSignIn(brand.cliId))}>
               {C.setup.cancel}
@@ -368,6 +371,7 @@ function BrandRow({
             </TabsList>
           </Tabs>
           <p className="text-muted-foreground text-xs leading-relaxed">{mode === "subscription" ? copy.subscriptionBody : copy.apiBody}</p>
+          {mode === "subscription" && "subscriptionWarning" in copy ? <p className="text-warning-foreground text-xs leading-relaxed">{copy.subscriptionWarning}</p> : null}
         </div>
         {mode === "subscription" ? (
           !cliInstalled ? (
@@ -513,8 +517,13 @@ function QuickStart({ onSubscription, onApiKey, onLocal }: { onSubscription: () 
 export function ModelsSection() {
   const state = useLoad<ModelsData>(
     async () => {
-      const [settings, clis, instances] = await Promise.all([getSettings(), cliStatuses(), listInstances()]);
-      return { settings, clis, instances };
+      const [settings, clis, instances, connections] = await Promise.all([
+        getSettings(),
+        cliStatuses(),
+        listInstances(),
+        lmsConnections().catch(() => [] as LmsConnection[]),
+      ]);
+      return { settings, clis, instances, connections };
     },
     [],
     "settings:models",
@@ -524,6 +533,7 @@ export function ModelsSection() {
 
   /** One row open at a time: a brand id or a provider id. */
   const [open, setOpen] = useState<string | null>(null);
+  const [showCampus, setShowCampus] = useState(false);
   const [brandModes, setBrandModes] = useState<Partial<Record<BrandId, BrandMode>>>({});
   const [rechecking, setRechecking] = useState(false);
   const [fallbackBusy, setFallbackBusy] = useState(false);
@@ -531,8 +541,13 @@ export function ModelsSection() {
 
   const reload = async (announce = false) => {
     try {
-      const [settings, clis, instances] = await Promise.all([getSettings(), cliStatuses(), listInstances()]);
-      state.setData({ settings, clis, instances });
+      const [settings, clis, instances, connections] = await Promise.all([
+        getSettings(),
+        cliStatuses(),
+        listInstances(),
+        lmsConnections().catch(() => [] as LmsConnection[]),
+      ]);
+      state.setData({ settings, clis, instances, connections });
       if (announce) notifySettingsChanged("backend");
     } catch (e) {
       toast.error(C.errors.refresh, cleanMessage(e));
@@ -557,7 +572,10 @@ export function ModelsSection() {
     if (settingsTarget.brand) {
       const brandId = resolveBrandId(settingsTarget.brand);
       if (brandId) openRow(brandId, settingsTarget.mode);
-      else if (data.settings.providers.some((p) => p.id === settingsTarget.brand)) openRow(settingsTarget.brand);
+      else if (data.settings.providers.some((p) => p.id === settingsTarget.brand)) {
+        if (settingsTarget.brand === "reallms") setShowCampus(true);
+        openRow(settingsTarget.brand);
+      }
     } else if (settingsTarget.mode === "subscription") {
       const first = BRANDS.find((b) => !brandState(b, data).subReady) ?? BRANDS[0]!;
       openRow(first.id, "subscription");
@@ -590,7 +608,9 @@ export function ModelsSection() {
         const nothingReady = !settings.providerReady && !brandReady && !otherReady;
 
         const others = settings.providers.filter((p) => !BRAND_PROVIDERS.has(p.id));
-        const cloud = others.filter((p) => !p.local && p.id !== "custom");
+        const isIu = isIuProfile({ settings, connections: data.connections });
+        const reallms = others.find((p) => p.id === "reallms");
+        const cloud = others.filter((p) => !p.local && p.id !== "custom" && p.id !== "reallms");
         const local = others.filter((p) => p.local);
         const custom = others.filter((p) => p.id === "custom");
         const unsupported = clis.filter((c) => (!c.supported || !(CLI_IDS as readonly string[]).includes(c.id)) && c.installed);
@@ -603,7 +623,13 @@ export function ModelsSection() {
 
         return (
           <>
-            {nothingReady ? <QuickStart onSubscription={() => openRow("claude", "subscription")} onApiKey={() => openRow("google", "api")} onLocal={() => openRow("ollama")} /> : null}
+            {nothingReady ? <QuickStart onSubscription={() => openRow(isIu ? "openai" : "claude", "subscription")} onApiKey={() => openRow("google", "api")} onLocal={() => openRow("ollama")} /> : null}
+
+            {isIu && reallms ? (
+              <SettingsGroup label={C.sections.campus.label} note={C.sections.campus.note} data-testid="models-campus">
+                {serviceRows([reallms])}
+              </SettingsGroup>
+            ) : null}
 
             <SettingsGroup label={C.sections.popular.label} note={C.sections.popular.note || undefined} data-testid="models-brands">
               {BRANDS.map((brand) => {
@@ -651,6 +677,25 @@ export function ModelsSection() {
               <SettingsGroup label={C.sections.custom.label} note={C.sections.custom.note || undefined} data-testid="models-custom">
                 {serviceRows(custom)}
               </SettingsGroup>
+            ) : null}
+
+            {!isIu && reallms ? (
+              <section className="flex flex-col gap-1.5" data-testid="models-campus-toggle">
+                <button
+                  type="button"
+                  aria-expanded={showCampus}
+                  onClick={() => setShowCampus((v) => !v)}
+                  className="inline-flex items-center gap-1.5 self-start px-1 text-muted-foreground text-xs transition-colors hover:text-foreground"
+                >
+                  <Icon icon={icons.chevronRight} className={cn("size-3.5 transition-transform", showCampus && "rotate-90")} />
+                  School &amp; campus AI
+                </button>
+                {showCampus ? (
+                  <SettingsGroup data-testid="models-campus">
+                    {serviceRows([reallms])}
+                  </SettingsGroup>
+                ) : null}
+              </section>
             ) : null}
 
             <SettingsGroup label={C.sections.reliability.label} note={C.sections.reliability.note || undefined}>

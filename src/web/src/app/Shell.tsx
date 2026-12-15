@@ -2,6 +2,7 @@ import { animate } from "motion/react";
 import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { DotMatrix } from "@/components/art";
 import { toast } from "@/components/toast";
+import { useSignInAgainNotices } from "@/features/courses/lib/sign-in-again";
 import { ChatView } from "@/features/chat/ChatView";
 import { useCourses } from "@/features/courses/store";
 import { Channel, errorText, invoke, onCoreStatus } from "@/lib/core";
@@ -12,7 +13,7 @@ import { CommandPalette } from "./CommandPalette";
 import { AppHeader, HeaderSlots, ViewActive } from "./Header";
 import { matchShortcut } from "./shortcuts";
 import { Sidebar } from "./Sidebar";
-import { type SettingsSection, useNav, type View } from "./store";
+import { type SettingsSection, useNav, type View, viewerAway } from "./store";
 import { VIEWS } from "./views";
 import type { AppTarget } from "#shared/host.ts";
 import type { Run } from "#shared/course-import.ts";
@@ -151,6 +152,7 @@ function cycleLandmark(direction: 1 | -1): void {
 function useShortcuts() {
   useEscLeavesSettings();
   useAppEvents();
+  useSignInAgainNotices();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const m = matchShortcut(e);
@@ -295,7 +297,10 @@ export function Shell() {
   const peek = useNav((s) => s.peek);
   const toggleSidebar = useNav((s) => s.toggleSidebar);
   const setCompact = useNav((s) => s.setCompact);
-  const viewer = useNav((s) => s.viewer);
+  const viewer = useNav((s) => s.viewer !== null);
+  // The file panel belongs to conversations and Files. Settings, and a page like Grades that no
+  // file was opened from, put it away; it is as it was on coming back.
+  const away = useNav(viewerAway);
   return (
     <div className="h-full bg-background">
       <SidebarProvider
@@ -317,7 +322,7 @@ export function Shell() {
                 </main>
                 {viewer ? (
                   <Suspense fallback={null}>
-                    <FileViewer />
+                    <FileViewer hidden={away} />
                   </Suspense>
                 ) : null}
               </div>

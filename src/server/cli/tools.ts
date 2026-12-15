@@ -166,7 +166,7 @@ export function commandLabel(command: string | undefined): string {
 
 /**
  * The command line a coding agent ran, as the person would read it: Claude
- * Code's and Gemini CLI's `command`, Codex's `command` (a string, or the argv
+ * Code's and Antigravity's `command`, Codex's `command` (a string, or the argv
  * list older versions send), or a `cmd`, without the shell it was wrapped in
  * and with paths in the space shown as they are there. Undefined when the
  * input names no command.

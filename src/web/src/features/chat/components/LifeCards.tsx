@@ -11,19 +11,21 @@ import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { setScheduleEnabled, updateMemory } from "@/features/life/api";
 import { EmailCard } from "./EmailCard";
+import { MailActionCard } from "./MailActionCard";
+import { TextCard } from "./TextCard";
 
 /**
  * What the agent did for the person's life outside the files, in chat: a quiet
  * line when it remembered or closed something (with Undo), added to a person
  * or a profile; a card for a schedule it suggests (off until turned on); and
- * the email card, which shows exactly what would go, from which account, and
- * counts down before anything is sent.
+ * the email and text cards, which show exactly what would go, from which
+ * account or to which conversation, and count down before anything is sent.
  */
 
-type LifeRecord = Extract<UiRecord, { kind: "memory" | "person" | "profile" | "mailDraft" | "schedule" }>;
+type LifeRecord = Extract<UiRecord, { kind: "memory" | "person" | "profile" | "mailDraft" | "textDraft" | "mailAction" | "schedule" }>;
 
 export function isLifeRecord(r: UiRecord): r is LifeRecord {
-  return r.kind === "memory" || r.kind === "person" || r.kind === "profile" || r.kind === "mailDraft" || r.kind === "schedule";
+  return r.kind === "memory" || r.kind === "person" || r.kind === "profile" || r.kind === "mailDraft" || r.kind === "textDraft" || r.kind === "mailAction" || r.kind === "schedule";
 }
 
 function Line({ icon, children }: { icon: IconData; children: React.ReactNode }) {
@@ -74,14 +76,16 @@ function MemoryLine({ record }: { record: Extract<UiRecord, { kind: "memory" }> 
   );
 }
 
-function PersonLine({ record }: { record: Extract<UiRecord, { kind: "person" }> }) {
-  const openSettings = useNav((s) => s.openSettings);
+function PersonLine({ record, space }: { record: Extract<UiRecord, { kind: "person" }>; space: string }) {
+  const openPerson = useNav((s) => s.openPerson);
   return (
     <Line icon={icons.person}>
       <span className="shrink-0">{record.action === "created" ? "Added to people:" : "Updated"}</span>
       <span className="shrink-0 text-foreground">{record.name}</span>
       {record.detail ? <span className="min-w-0 truncate text-subtle-foreground">· {record.detail}</span> : null}
-      <LinkButton onClick={() => openSettings("people")}>Open</LinkButton>
+      <LinkButton onClick={() => openPerson(space, record.id)} label={`Open ${record.name}`}>
+        Open
+      </LinkButton>
     </Line>
   );
 }
@@ -129,13 +133,17 @@ export function LifeRecordView({ record, space }: { record: LifeRecord; space: s
     case "memory":
       return <MemoryLine record={record} />;
     case "person":
-      return <PersonLine record={record} />;
+      return <PersonLine record={record} space={space} />;
     case "profile":
       return <ProfileLine record={record} />;
     case "schedule":
       return <ScheduleCard record={record} />;
     case "mailDraft":
       return <EmailCard space={space} id={record.id} intent={record.intent} />;
+    case "textDraft":
+      return <TextCard space={space} id={record.id} intent={record.intent} />;
+    case "mailAction":
+      return <MailActionCard space={space} id={record.id} />;
   }
 }
 

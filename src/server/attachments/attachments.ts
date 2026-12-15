@@ -285,6 +285,59 @@ export function saveUploads(space: string, uploads: Upload[]): Block[] {
   return saveUploadsIn(spaceDir(space), uploads);
 }
 
+/**
+ * Files the person added to an email or a text from its card: any kind of
+ * file (they go to other people, not to a model), saved like a message's
+ * attachments in `attachments/<date>/`, all or none. Returns their paths in
+ * the space.
+ */
+export function saveFilesIn(dir: string, files: { name: string; data: string }[]): string[] {
+  if (!Array.isArray(files) || !files.length) return [];
+  if (files.length > MAX_FILES) throw new Refusal(`Add at most ${MAX_FILES} files at once.`);
+  const ready = files.map((f) => ({ label: displayName(f?.name), name: cleanName(String(f?.name ?? "")), bytes: Buffer.from(String(f?.data ?? ""), "base64") }));
+  const empty = ready.find((r) => !r.bytes.length);
+  if (empty) throw new Refusal(`${empty.label} is empty, so nothing was added.`);
+  if (ready.reduce((n, r) => n + r.bytes.length, 0) > MAX_TOTAL) throw new Refusal("These files are too large together (the limit is 30 MB at once), so nothing was added.");
+  return writeAll(dir, ready);
+}
+
+/**
+ * Copies files from outside the space (a coding agent's project folder) into
+ * its `attachments/<date>/`, so a draft keeps them by their place in the
+ * space. Sizes are the caller's to check. All or none.
+ */
+export function copyFilesIn(dir: string, reals: string[]): string[] {
+  if (!reals.length) return [];
+  return writeAll(
+    dir,
+    reals.map((real) => ({ label: displayName(path.basename(real)), name: cleanName(path.basename(real)), bytes: fs.readFileSync(real) })),
+  );
+}
+
+function writeAll(dir: string, ready: { label: string; name: string; bytes: Uint8Array }[]): string[] {
+  const dirRel = `${FOLDER}/${today()}`;
+  const target = resolveIn(dir, dirRel, false);
+  const written: string[] = [];
+  const paths: string[] = [];
+  for (const r of ready) {
+    try {
+      fs.mkdirSync(target, { recursive: true });
+      const real = resolveIn(dir, dirRel, true);
+      const { candidate, full } = createUnique(real, r.name, r.bytes);
+      written.push(full);
+      paths.push(`${dirRel}/${candidate}`);
+    } catch (e) {
+      for (const w of written) fs.rmSync(w, { force: true });
+      throw new Refusal(`${r.label} could not be saved: ${messageOf(e)}`);
+    }
+  }
+  return paths;
+}
+
+export function saveFiles(space: string, files: { name: string; data: string }[]): string[] {
+  return saveFilesIn(spaceDir(space), files);
+}
+
 // ---- Expansion -----------------------------------------------------------------
 
 export type Sight = { images: boolean; pdf: boolean };

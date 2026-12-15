@@ -4,6 +4,7 @@ import { Icon } from "@/components/icon";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { trackSiteEvent } from "../analytics.ts";
 import { AppWindow } from "../app-window.tsx";
 import { DownloadButton } from "../download-button.tsx";
 import { formatVersion, size, when } from "../format.ts";
@@ -46,8 +47,12 @@ function Hero({ snap, platform, loading }: { snap: Snapshot; platform: Platform;
           Phaethon is a free app for your computer that puts your AI in one place. Use Claude, GPT or a model that runs on your own machine, and give each part of your life its own space, saved as files you keep.
         </p>
         <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-          <DownloadButton snap={snap} platform={platform} />
-          <a href={REPO_URL} className={buttonVariants({ size: "xl", variant: "outline", shape: "pill" })}>
+          <DownloadButton snap={snap} platform={platform} source="home-hero" path="/" />
+          <a
+            href={REPO_URL}
+            onClick={() => trackSiteEvent("outbound_click", { path: "/", platform, target: "github-repo" })}
+            className={buttonVariants({ size: "xl", variant: "outline", shape: "pill" })}
+          >
             <Icon icon={GithubIcon} />
             View source
           </a>

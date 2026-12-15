@@ -1,14 +1,16 @@
 import { create } from "zustand";
 import { errorText, invoke } from "@/lib/core";
-import { CLI_INFO, type CliModels, type CliStatus } from "@/features/settings/agents/api";
+import { type CliModels, type CliStatus } from "@/features/settings/agents/api";
 import { getSettings, listModels, SETTINGS_CHANGED_EVENT, type ModelInfo, type ProviderId, type Settings } from "@/features/settings/providers/api";
 import { isAdded, providerModel, readableModel, splitRef, toRef } from "@/features/settings/providers/logic";
+import { cleanModelTitle, modelSemantics, type ModelBadge } from "./model-semantics";
 import type { Backend, ModelPick } from "./api";
 
 /**
  * What the composer's model picker offers: every provider set up for
  * Phaethon's own agent and every coding agent on this computer, each with its
- * models (loaded when first needed) and the reasoning levels a model takes.
+ * models (loaded when first needed), plain-English semantic guidance, and the
+ * reasoning levels a model takes.
  */
 
 export type CatalogModel = {
@@ -16,6 +18,9 @@ export type CatalogModel = {
   backend: Backend;
   model: string | null;
   name: string;
+  badge?: ModelBadge | null;
+  summary?: string | null;
+  keywords?: string;
   efforts: string[];
   defaultEffort?: string;
 };
@@ -49,29 +54,68 @@ type Catalog = {
 const OWN_EFFORTS = ["low", "medium", "high"];
 const CLI_BACKEND = { claude: "claude-cli", codex: "codex-cli", gemini: "gemini-cli" } as const;
 
-const displayModelName = (id: string, name?: string) => (name && name !== id ? name : readableModel(id));
-
-function ownModels(provider: ProviderId, list: ModelInfo[]): CatalogModel[] {
-  return list.map((m) => ({
-    backend: "phaethon",
-    model: toRef(provider, m.id),
-    name: displayModelName(m.id, m.name),
-    efforts: provider === "anthropic" ? OWN_EFFORTS : (m.reasoningEfforts ?? []).filter((e) => OWN_EFFORTS.includes(e)),
-    defaultEffort: provider === "anthropic" ? "medium" : m.defaultReasoningEffort,
-  }));
+function friendlyCliName(cli: "claude" | "codex" | "gemini", school?: string | null): string {
+  if (cli === "claude") return "Claude";
+  if (cli === "codex") return school === "iu" ? "ChatGPT Edu" : "ChatGPT";
+  return "Google Gemini";
 }
 
-function cliModels(cli: "claude" | "codex" | "gemini", catalog: CliModels): CatalogModel[] {
+function friendlyProviderName(id: ProviderId, fallback: string): string {
+  if (id === "reallms") return "IU Campus AI";
+  return fallback;
+}
+
+const displayModelName = (id: string, name?: string) => cleanModelTitle(name && name !== id ? name : readableModel(id), id);
+
+function ownModels(provider: ProviderId, list: ModelInfo[]): CatalogModel[] {
+  return list.map((m, idx) => {
+    const raw = displayModelName(m.id, m.name);
+    const sem = modelSemantics({ id: m.id, name: raw, provider, rankIndex: list.length > 1 ? idx : undefined, sees: m.sees });
+    return {
+      backend: "phaethon",
+      model: toRef(provider, m.id),
+      name: sem.title,
+      badge: sem.badge,
+      summary: m.description || sem.summary,
+      keywords: sem.keywords,
+      efforts: provider === "anthropic" ? OWN_EFFORTS : (m.reasoningEfforts ?? []).filter((e) => OWN_EFFORTS.includes(e)),
+      defaultEffort: provider === "anthropic" ? "medium" : m.defaultReasoningEffort,
+    };
+  });
+}
+
+function cliModels(cli: "claude" | "codex" | "gemini", catalog: CliModels, school?: string | null): CatalogModel[] {
   const backend = CLI_BACKEND[cli];
-  const rows: CatalogModel[] = catalog.models.map((m) => ({
-    backend,
-    model: m.id,
-    name: displayModelName(m.id, m.name),
-    efforts: m.reasoningEfforts ?? [],
-    defaultEffort: m.defaultReasoningEffort,
-  }));
+  const groupName = friendlyCliName(cli, school);
+  const rows: CatalogModel[] = catalog.models.map((m, idx) => {
+    const raw = displayModelName(m.id, m.name);
+    const sem = modelSemantics({ id: m.id, name: raw, provider: cli, rankIndex: idx });
+    return {
+      backend,
+      model: m.id,
+      name: sem.title,
+      badge: sem.badge,
+      summary: m.description || sem.summary,
+      keywords: sem.keywords,
+      efforts: m.reasoningEfforts ?? [],
+      defaultEffort: m.defaultReasoningEffort,
+    };
+  });
   const def = catalog.models.find((m) => m.id === catalog.defaultModel);
-  return [{ backend, model: null, name: `${CLI_INFO[cli].name} default`, efforts: def?.reasoningEfforts ?? [], defaultEffort: def?.defaultReasoningEffort }, ...rows];
+  const defSem = modelSemantics({ name: `${groupName} default`, isDefault: true });
+  return [
+    {
+      backend,
+      model: null,
+      name: defSem.title,
+      badge: defSem.badge,
+      summary: defSem.summary,
+      keywords: defSem.keywords,
+      efforts: def?.reasoningEfforts ?? [],
+      defaultEffort: def?.defaultReasoningEffort,
+    },
+    ...rows,
+  ];
 }
 
 // An account refresh invalidates model requests started for the previous account.
@@ -106,7 +150,7 @@ export const useCatalog = create<Catalog>((set, get) => ({
                 : "Not set up";
           return {
             id: p.id,
-            name: p.name,
+            name: friendlyProviderName(p.id, p.name),
             backend: "phaethon" as Backend,
             ready: need === null,
             need,
@@ -122,10 +166,10 @@ export const useCatalog = create<Catalog>((set, get) => ({
         .map((c) => {
           const id = CLI_BACKEND[c.id];
           const old = prev.get(id);
-          const need = !c.installed ? "Not installed" : c.loggedIn === true ? null : "Not signed in";
+          const need = !c.installed ? "Not set up" : c.loggedIn === true ? null : "Not signed in";
           return {
             id,
-            name: CLI_INFO[c.id].name,
+            name: friendlyCliName(c.id, settings.school),
             backend: id,
             ready: need === null,
             need,
@@ -167,7 +211,7 @@ export const useCatalog = create<Catalog>((set, get) => ({
       } else {
         const cli = g.backend.slice(0, -4) as "claude" | "codex" | "gemini";
         const catalog = await invoke<CliModels>("agent_cli_models", { cli });
-        patch({ status: "ready", models: cliModels(cli, catalog), note: catalog.note });
+        patch({ status: "ready", models: cliModels(cli, catalog, get().settings?.school), note: catalog.note });
       }
     } catch (e) {
       patch({ status: "error", error: errorText(e) });
@@ -190,13 +234,13 @@ export function findModel(groups: CatalogGroup[], pick: ModelPick): CatalogModel
   return groups.find((g) => g.id === groupIdOf(pick))?.models.find((m) => m.model === pick.model);
 }
 
-/** A pick's model as words: "Claude Opus 5.5", "GPT-5.5", "Claude Code default". */
+/** A pick's model as words: "Claude Opus 5.5", "GPT-OSS 120B", "ChatGPT default". */
 export function pickName(groups: CatalogGroup[], pick: ModelPick): string {
   const found = findModel(groups, pick);
   if (found) return found.name;
-  if (pick.backend === "phaethon") return pick.model ? readableModel(splitRef(pick.model).model) : "Default model";
+  if (pick.backend === "phaethon") return pick.model ? cleanModelTitle(readableModel(splitRef(pick.model).model), splitRef(pick.model).model) : "Default model";
   const cli = pick.backend.slice(0, -4) as "claude" | "codex" | "gemini";
-  return pick.model ? readableModel(pick.model) : `${CLI_INFO[cli].name} default`;
+  return pick.model ? cleanModelTitle(readableModel(pick.model), pick.model) : `${friendlyCliName(cli, useCatalog.getState().settings?.school)} default`;
 }
 
 /** Maps a catalog group id to a Settings › AI & Models deep-link target. */

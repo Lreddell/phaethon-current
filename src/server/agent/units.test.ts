@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { tempHome } from "../../../tests/harness.ts";
+import { call, tempHome } from "../../../tests/harness.ts";
+import "./tutor.ts";
 import { ensureVault, spacesRoot, vaultRoot } from "../core/vault.ts";
 import { attachPending, pendingQuestion, recordBlock, type Message } from "../core/thread.ts";
 import { toUi } from "../threads/store.ts";
@@ -163,6 +164,18 @@ describe("system prompt", () => {
     expect(a.stable).toBe(b.stable);
     expect(a.stable).toBe(stablePrompt(true));
     expect(stablePrompt(false)).not.toContain("send_to_user");
+    // What the user sends as their own is written in their voice, not from a template.
+    for (const claude of [true, false]) {
+      const p = stablePrompt(claude);
+      expect(p).toContain("Something the user will send as their own");
+      // Complaints from real use: skipped questions, an answer that was only a link, a setup to scroll up for, unexplained symbols, unasked quiz questions.
+      expect(p).toContain("Answer every question in the user's message.");
+      expect(p).toContain("A link or a citation backs up an answer; it never is the answer.");
+      expect(p).toContain("restate its setup");
+      expect(p).toContain("say what each symbol means");
+      expect(p).toContain("Don't end with a question for the user to answer unless a tutor mode is on");
+      expect(p).not.toContain("end with one short question");
+    }
     expect(a.stable).toContain("# Explaining something");
     expect(a.stable).toContain("Length follows the material");
     expect(a.stable).not.toContain("keep replies short");
@@ -248,10 +261,15 @@ describe("compaction", () => {
     delete process.env.PHAETHON_COMPACT_AT;
   });
 
-  it("tutor mode setting reads back for the prompt", () => {
+  it("tutor mode setting reads back for the prompt", async () => {
     updateSpaceMeta("school", { tutorMode: "cram" });
     expect(volatilePrompt("school", "cram")).toContain("Exam cram");
-    updateSpaceMeta("school", { tutorMode: undefined });
+    await call("space_tutor_mode_set", { space: "school", mode: "socratic" });
+    expect(await call("space_tutor_modes_list")).toEqual({ school: "socratic" });
+    await call("space_tutor_mode_set", { space: "school", mode: "normal" });
+    expect(await call("space_tutor_modes_list")).toEqual({});
+    expect(volatilePrompt("school", "normal")).not.toContain("# Tutor mode");
+    expect(volatilePrompt("school", "normal", undefined, true)).toContain("Teaching mode is Normal");
   });
 });
 

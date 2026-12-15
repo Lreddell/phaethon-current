@@ -246,3 +246,105 @@ test("grades: what needs attention comes before the full tables, in order", asyn
   await table.getByRole("button", { name: COURSE }).click();
   await expect(table.locator("table")).toHaveCount(0);
 });
+
+test("grades: the recorded trend has a text alternative, and an assignment opens to its attempts, feedback and rubric", async ({ page }) => {
+  const now = Date.now();
+  const at = (d: number) => new Date(now + d * 86_400_000).toISOString();
+  const base = { group: "Sets", possible: 20, submitted: true, graded: true, late: false, missing: false, excused: false, comments: [] as string[] };
+  const essay = {
+    ...base,
+    id: "7001",
+    title: "Proof essay",
+    url: "https://canvas.example/courses/1/assignments/7001",
+    score: 18,
+    percent: 90,
+    due: at(-10),
+    late: true,
+    comments: ["Much clearer the second time."],
+    submission: {
+      state: "graded",
+      attempt: 2,
+      type: "online_upload",
+      secondsLate: 5460,
+      pointsDeducted: 2,
+      attempts: [
+        { attempt: 1, submittedAt: at(-9.9), type: "online_upload", score: 14, late: true, files: [{ id: "f1", name: "essay.pdf", path: "submissions/Proof essay/attempt-1/essay.pdf" }] },
+        { attempt: 2, submittedAt: at(-9), type: "online_text_entry", score: 18, late: true, text: "Suppose p implies q.", files: [] },
+      ],
+      comments: [
+        { author: "Dr. Example", at: at(-8), attempt: 2, text: "Much clearer the second time.", links: [{ name: "marked.pdf", url: "https://canvas.example/files/9/download" }] },
+        { mine: true, at: at(-9), attempt: 2, text: "Rewrote the second half.", links: [] },
+      ],
+      rubric: [
+        { criterion: "Argument", possible: 15, points: 14, rating: "Sound", comment: "One gap in step 3.", ratings: [] },
+        { criterion: "Writing", possible: 5, points: 4, rating: "Clear", ratings: [] },
+      ],
+    },
+  };
+  const grades = {
+    courses: {
+      "canvas-x/1": {
+        connection: "canvas-x",
+        courseId: "1",
+        course: COURSE,
+        folder: `courses/${COURSE}`,
+        updated: now,
+        current: { percent: 88.5, letter: "B+" },
+        groups: [{ name: "Sets" }],
+        items: [essay, { ...base, title: "Plain set", score: 16, percent: 80, due: at(-20) }],
+        periods: [{ title: "Fall term", current: { percent: 88.5, letter: "B+" }, now: true }],
+      },
+    },
+  };
+  const history = [
+    { at: at(-40), current: { percent: 82, letter: "B-" }, items: [] },
+    { at: at(-20), current: { percent: 80, letter: "B-" }, items: [] },
+    { at: at(-8), current: { percent: 88.5, letter: "B+" }, items: [] },
+  ];
+  core = await startCore({
+    setup: (home) => {
+      vault(home, grades);
+      fs.writeFileSync(path.join(home, "Phaethon", "default", "courses", COURSE, "grades-history.jsonl"), `${history.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    },
+  });
+  await core.open(page);
+  await page.getByRole("list", { name: "Views" }).getByRole("button", { name: /^Grades/ }).click();
+
+  // The line is what was recorded on each read, named in words and backed by a table of its points.
+  await page.getByRole("tab", { name: "Term" }).click();
+  const trend = page.getByTestId("grades-trend");
+  await expect(trend).toHaveAttribute("data-source", "recorded");
+  await expect(trend).toHaveAttribute("aria-label", /^Grade trend\. 82% on .+ to 88\.5% on .+: up 6\.5 points over 3 readings\. Lowest 80%, highest 88\.5%\.$/);
+  await expect(page.getByRole("table", { name: "Grade trend, point by point" }).getByRole("row")).toHaveCount(4);
+  await expect(page.getByTestId("grades-periods")).toContainText("Fall term");
+
+  // Only a row with something behind it opens; the button says what it opens and whether it is open.
+  const table = page.getByTestId("grades-course");
+  await expect(table.getByRole("button", { name: /^Details/ })).toHaveCount(1);
+  const open = table.getByRole("button", { name: "Details for Proof essay , 1 comment" });
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+  expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  const details = page.getByTestId("grades-details");
+  await expect(details).toHaveAttribute("id", (await open.getAttribute("aria-controls"))!);
+  await expect(details).toContainText("1 h 31 min late");
+  await expect(details).toContainText("2 points off for lateness");
+  // Newest attempt first, each with its own score.
+  const attempts = details.getByRole("listitem").filter({ hasText: /^Attempt \d/ });
+  await expect(attempts.nth(0)).toContainText("Attempt 2");
+  await expect(attempts.nth(0)).toContainText("18 / 20");
+  await expect(attempts.nth(0)).toContainText("Suppose p implies q.");
+  await expect(attempts.nth(1)).toContainText("14 / 20");
+  await expect(details.getByRole("button", { name: "essay.pdf , open" })).toBeVisible();
+  await expect(details.getByRole("link", { name: /marked\.pdf/ })).toHaveAttribute("href", "https://canvas.example/files/9/download");
+  await expect(details.getByRole("link", { name: /Open on the course site/ })).toHaveAttribute("href", essay.url);
+  const rubric = details.getByRole("table", { name: "Rubric as marked" });
+  await expect(rubric.getByRole("row", { name: /Argument/ })).toContainText("One gap in step 3.");
+  await expect(rubric.getByRole("row", { name: /Total/ })).toContainText("18 / 20");
+  if (process.env.GRADES_SHOTS) await page.screenshot({ path: path.join(process.env.GRADES_SHOTS, "grades-e2e-details.png"), fullPage: true });
+
+  await page.keyboard.press("Enter");
+  await expect(details).toHaveCount(0);
+});

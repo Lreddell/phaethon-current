@@ -1,10 +1,11 @@
 import { createContext, memo, type ReactNode, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { observeResize } from "@/lib/observe-resize";
 import { cn } from "@/lib/utils";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { installMathCopy } from "../lib/copy-math";
 import { prepareMath } from "../lib/math";
 import { citationOf, holdPartialCitation, markCitations } from "../lib/study-cite";
 import { ACTIONS_FENCE } from "../lib/chat-actions";
@@ -29,6 +30,8 @@ import { EmailBlock } from "./EmailCard";
  */
 
 type Ctx = { space: string; streaming: boolean; messageKey: string };
+
+installMathCopy();
 
 const KATEX_OPTIONS = { throwOnError: false, strict: "ignore", errorColor: "var(--error-foreground)" } as const;
 
@@ -141,6 +144,13 @@ const MarkdownCtx = createContext<Ctx>({ space: "", streaming: false, messageKey
 const REMARK_PLUGINS: Parameters<typeof ReactMarkdown>[0]["remarkPlugins"] = [remarkGfm, [remarkMath, { singleDollarTextMath: true }]];
 const REHYPE_PLUGINS: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [[rehypeKatex, KATEX_OPTIONS]];
 
+/**
+ * Link targets reach `MdLink` as written: the default filter blanks every scheme but
+ * http(s)/mailto, so a file:///… link an agent wrote turned into a dead blue span.
+ * `MdLink` only ever puts http(s)/mailto into an href; images keep the default filter.
+ */
+const URL_TRANSFORM: UrlTransform = (url, key) => (key === "href" ? url : defaultUrlTransform(url));
+
 const MdPre: Components["pre"] = ({ children }) => <>{children}</>;
 const MdCode: Components["code"] = ({ className, children, node }) => {
   const ctx = useContext(MarkdownCtx);
@@ -165,7 +175,8 @@ const MdLink: Components["a"] = ({ href, children }) => {
   if (cite) return <CitationChip space={ctx.space} citation={cite} />;
   const target = linkTarget(href);
   if (target.kind === "file") return <FileChip space={ctx.space} path={target.path} variant="inline" label={children} />;
-  if (target.kind !== "external") return <span className="md-link">{children}</span>;
+  // A link to nothing (an anchor, an unknown scheme) reads as plain words, not as a link that does nothing.
+  if (target.kind !== "external") return <>{children}</>;
   return <ExternalLink url={target.url}>{children}</ExternalLink>;
 };
 const MdTable: Components["table"] = ({ children }) => (
@@ -201,7 +212,7 @@ export const Markdown = memo(function Markdown({
   return (
     <MarkdownCtx value={ctx}>
       <div ref={ref} className={cn("markdown", inline && "markdown-inline", className)}>
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={inline ? MD_COMPONENTS_INLINE : MD_COMPONENTS}>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} urlTransform={URL_TRANSFORM} components={inline ? MD_COMPONENTS_INLINE : MD_COMPONENTS}>
           {source}
         </ReactMarkdown>
       </div>

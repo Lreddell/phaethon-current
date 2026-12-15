@@ -10,18 +10,20 @@ import { waitFor } from "./helpers.ts";
 
 const env = tempHome("phaethon-cli-install-");
 const win = process.platform === "win32";
-const saved = { PATH: process.env.PATH, claude: process.env.PHAETHON_CLAUDE_BIN, codex: process.env.PHAETHON_CODEX_BIN };
+const saved = { PATH: process.env.PATH, claude: process.env.PHAETHON_CLAUDE_BIN, codex: process.env.PHAETHON_CODEX_BIN, gemini: process.env.PHAETHON_GEMINI_BIN };
 
 beforeAll(() => {
   // No real Claude Code on PATH and no fake: the test home is the only place it can appear.
   delete process.env.PHAETHON_CLAUDE_BIN;
   delete process.env.PHAETHON_CODEX_BIN;
+  delete process.env.PHAETHON_GEMINI_BIN;
   process.env.PATH = win ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32") : "/usr/bin:/bin";
 });
 afterAll(() => {
   process.env.PATH = saved.PATH;
   if (saved.claude) process.env.PHAETHON_CLAUDE_BIN = saved.claude;
   if (saved.codex) process.env.PHAETHON_CODEX_BIN = saved.codex;
+  if (saved.gemini) process.env.PHAETHON_GEMINI_BIN = saved.gemini;
   env.cleanup();
 });
 afterEach(() => fs.rmSync(path.join(env.home, ".local"), { recursive: true, force: true }));
@@ -55,6 +57,11 @@ describe("installing a coding agent", () => {
     expect(installerUrl("claude", "win32")).toBe("https://claude.ai/install.ps1");
     expect(installerUrl("codex", "linux")).toBe("https://chatgpt.com/codex/install.sh");
     expect(installerUrl("codex", "win32")).toBe("https://chatgpt.com/codex/install.ps1");
+    expect(installerUrl("gemini", "darwin")).toBe("https://antigravity.google/cli/install.sh");
+    expect(installerUrl("gemini", "win32")).toBe("https://antigravity.google/cli/install.ps1");
+    expect(isOfficial("gemini", "https://antigravity.google/cli/install.sh")).toBe(true);
+    expect(isOfficial("gemini", "https://antigravity.google.example.com/cli/install.sh")).toBe(false);
+    expect(isOfficial("gemini", "https://storage.googleapis.com/x/install.sh")).toBe(false);
     expect(isOfficial("claude", "https://downloads.claude.ai/claude-code-releases/bootstrap.sh")).toBe(true);
     expect(isOfficial("claude", "http://claude.ai/install.sh")).toBe(false);
     expect(isOfficial("claude", "https://claude.ai.example.com/install.sh")).toBe(false);
@@ -112,8 +119,17 @@ describe("installing a coding agent", () => {
     expect(await call("agent_cli_install_cancel", { cli: "claude" })).toBe(false);
   });
 
-  it("leaves Gemini CLI to npm and refuses anything that isn't a coding agent", async () => {
-    expect(await call("agent_cli_install", { cli: "gemini" })).toEqual({ status: "unsupported", message: "Gemini CLI has no installer Phaethon can run. Install it with npm, then check again." });
+  it("installs Antigravity with Google's installer, finding agy where it puts it", async () => {
+    const agy = script({
+      unix: ['mkdir -p "$HOME/.local/bin"', 'printf "#!/bin/sh\\n" > "$HOME/.local/bin/agy"', 'chmod +x "$HOME/.local/bin/agy"'],
+      win: [`New-Item -ItemType Directory -Force -Path "$env:HOME\\.local\\bin" | Out-Null`, `Set-Content -Path "$env:HOME\\.local\\bin\\agy.cmd" -Value "@echo off"`],
+    });
+    expect(await installCli("gemini", script({ unix: ["exit 0"], win: ["exit 0"] }))).toEqual({ status: "failed", message: "Antigravity’s installer finished, but Phaethon can’t find agy yet. Check again in a moment." });
+    expect(await installCli("gemini", agy)).toEqual({ status: "installed", message: "Antigravity is installed." });
+    expect(await installCli("gemini", agy)).toEqual({ status: "installed", message: "Antigravity is already installed." });
+  });
+
+  it("refuses anything that isn't a coding agent", async () => {
     await expect(call("agent_cli_install", { cli: "rm -rf" })).rejects.toThrow("Unknown coding agent.");
     const held = claim(installRunKey("claude"))!;
     expect(await call("agent_cli_install", { cli: "claude" })).toEqual({ status: "busy", message: "Claude Code is already being installed." });

@@ -1,4 +1,15 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+
+/**
+ * Saves a screenshot for people to look over. None is an assertion, so one
+ * whose capture hangs (seen once on a Windows runner) is noted on the test
+ * instead of failing it.
+ */
+async function shot(page: Page, testInfo: TestInfo, name: string, options: Parameters<Page["screenshot"]>[0] = {}) {
+  await page
+    .screenshot({ ...options, path: testInfo.outputPath(name), timeout: 10_000 })
+    .catch((e: unknown) => testInfo.annotations.push({ type: "screenshot skipped", description: `${name}: ${String(e).split("\n")[0]}` }));
+}
 
 async function choose(page: Page, label: string, option: string) {
   await page.getByRole("combobox", { name: label, exact: true }).click();
@@ -36,7 +47,7 @@ test("staff signs in, examines a trace, filters events, exports, and signs out",
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("sign-in.png") });
+  await shot(page, testInfo, "sign-in.png");
   await page.getByLabel("Email or username", { exact: true }).fill("tester@example.test");
   await page.getByLabel("Password", { exact: true }).fill("wrong-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -50,7 +61,7 @@ test("staff signs in, examines a trace, filters events, exports, and signs out",
   await expect(page.getByRole("region", { name: "Event detail" })).toContainText("Contact [email]");
   await page.getByText("Raw record", { exact: true }).click();
   await expect(page.locator("pre")).toContainText("self-signed");
-  await page.screenshot({ path: testInfo.outputPath("explorer.png"), fullPage: true, animations: "disabled" });
+  await shot(page, testInfo, "explorer.png", { fullPage: true, animations: "disabled" });
   await choose(page, "Event category", "Usage");
   await expect(page.getByText("No shared events in this period.")).toBeVisible();
   await choose(page, "Event category", "Chat traces");
@@ -64,7 +75,7 @@ test("staff signs in, examines a trace, filters events, exports, and signs out",
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("mobile-dark.png"), fullPage: true, animations: "disabled" });
+  await shot(page, testInfo, "mobile-dark.png", { fullPage: true, animations: "disabled" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await openSidebar(page);
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -118,11 +129,11 @@ test("super admin manages accounts and reviews access changes", async ({ page },
   await choose(page, "Role", "Viewer");
   await editor.getByRole("button", { name: "Save account" }).click();
   await expect(page.getByRole("alert")).toContainText("Keep at least one active super admin");
-  await page.screenshot({ path: testInfo.outputPath("staff-access.png"), fullPage: true, animations: "disabled" });
+  await shot(page, testInfo, "staff-access.png", { fullPage: true, animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("staff-mobile-dark.png"), fullPage: true, animations: "disabled" });
+  await shot(page, testInfo, "staff-mobile-dark.png", { fullPage: true, animations: "disabled" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -197,7 +208,7 @@ test("sign-in has placeholders, stable session loading, and one pending submissi
   });
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Checking your session" })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("session-skeleton.png"), animations: "disabled" });
+  await shot(page, testInfo, "session-skeleton.png", { animations: "disabled" });
   releaseSession();
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.locator("header, nav")).toHaveCount(0);
@@ -209,11 +220,11 @@ test("sign-in has placeholders, stable session loading, and one pending submissi
   await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "text");
   await page.getByRole("button", { name: "Hide password", exact: true }).click();
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.screenshot({ path: testInfo.outputPath("sign-in-light.png"), animations: "disabled" });
+  await shot(page, testInfo, "sign-in-light.png", { animations: "disabled" });
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.screenshot({ path: testInfo.outputPath("sign-in-dark.png"), animations: "disabled" });
+  await shot(page, testInfo, "sign-in-dark.png", { animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: testInfo.outputPath("sign-in-mobile.png"), animations: "disabled" });
+  await shot(page, testInfo, "sign-in-mobile.png", { animations: "disabled" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await submit.click();
   await expect(submit).toHaveAttribute("aria-busy", "true");
@@ -239,13 +250,13 @@ test("overview uses skeletons, custom menus and sidebar preferences", async ({ p
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Loading telemetry", exact: true })).toBeVisible();
   await expect(page.getByText("No shared events in this period.")).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath("overview-skeleton.png"), animations: "disabled" });
+  await shot(page, testInfo, "overview-skeleton.png", { animations: "disabled" });
   releaseOverview();
   await expect(page.getByRole("button", { name: "Usage 1,642" })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("overview.png"), animations: "disabled" });
+  await shot(page, testInfo, "overview.png", { animations: "disabled" });
   await page.getByRole("combobox", { name: "Time period" }).click();
   await expect(page.getByRole("listbox")).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("custom-menu.png"), animations: "disabled" });
+  await shot(page, testInfo, "custom-menu.png", { animations: "disabled" });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Preferences", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Preferences", exact: true })).toBeVisible();
@@ -253,12 +264,12 @@ test("overview uses skeletons, custom menus and sidebar preferences", async ({ p
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Theme", exact: true })).toContainText("Dark");
-  await page.screenshot({ path: testInfo.outputPath("preferences.png"), animations: "disabled" });
+  await shot(page, testInfo, "preferences.png", { animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeVisible();
   await openSidebar(page);
   await expect(page.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("mobile-sidebar.png"), animations: "disabled" });
+  await shot(page, testInfo, "mobile-sidebar.png", { animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeFocused();
 });
@@ -290,7 +301,7 @@ test("staff retains cached rows across navigation and waits for confirmed mutati
   await expect(page.getByRole("status", { name: "Loading staff", exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Loading access changes", exact: true })).toBeVisible();
   await expect(page.getByText("No access changes yet.")).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath("staff-skeleton.png"), animations: "disabled" });
+  await shot(page, testInfo, "staff-skeleton.png", { animations: "disabled" });
   releaseStaff(); releaseAudit();
   await expect(page.getByRole("button", { name: `Manage ${member.email}` })).toBeVisible();
   await page.getByRole("button", { name: "Overview", exact: true }).click();
@@ -330,7 +341,7 @@ test("saved appearance controls sign-in art and session failures replace skeleto
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/dark/);
   expect(await page.locator(".telemetry-art").evaluate((el) => getComputedStyle(el).getPropertyValue("--art-hero-0").trim())).toBe("oklch(17% 0.035 262)");
-  await page.screenshot({ path: testInfo.outputPath("sign-in-saved-dark-light-os.png"), animations: "disabled" });
+  await shot(page, testInfo, "sign-in-saved-dark-light-os.png", { animations: "disabled" });
 });
 
 test("settings expose sign-out errors and preserve sidebar state across same-layout resizes", async ({ page }) => {
@@ -408,4 +419,150 @@ test("forbidden staff revalidation clears privileged cached data", async ({ page
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.getByText("private-staff@example.test", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => Object.values(localStorage).some((value) => String(value).includes("private-staff@example.test")))).toBe(false);
+});
+
+test("rich analytics overview, funnel, provider diagnostics, error drilldown, and session journey", async ({ page }, testInfo) => {
+  const sessionId = "11111111-1111-4111-8111-111111111111";
+  const events = [
+    {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+      category: "diagnostics",
+      event: "turn_completed",
+      receivedAt: "2026-11-19T12:05:00.000Z",
+      sentAt: "2026-11-19T12:05:00.000Z",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      outcome: "failed",
+      provider: "reallms",
+      model: "glm-5.3-flash",
+      errorCode: "rateLimit",
+      school: "iu",
+      durationMs: 920,
+      sessionId,
+    },
+    {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+      category: "usage",
+      event: "onboarding_step",
+      receivedAt: "2026-11-19T12:01:00.000Z",
+      sentAt: "2026-11-19T12:01:00.000Z",
+      appVersion: "0.4.5",
+      platform: "darwin",
+      stepName: "classes_iu",
+      stepStatus: "completed",
+      target: "canvas",
+      school: "iu",
+      sessionId,
+    },
+  ];
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/session") return route.fulfill({ json: { email: "owner@example.test", role: "owner" } });
+    if (url.pathname === "/api/overview") {
+      return route.fulfill({
+        json: {
+          totals: { usage: 420, diagnostics: 180, reports: 4, traces: 12 },
+          days: [
+            { day: "2026-11-17", count: 140 },
+            { day: "2026-11-18", count: 210 },
+            { day: "2026-11-19", count: 266 },
+          ],
+          dailyActive: [
+            { day: "2026-11-17", cohorts: 32, sessions: 45, turns: 50 },
+            { day: "2026-11-18", cohorts: 44, sessions: 62, turns: 64 },
+            { day: "2026-11-19", cohorts: 58, sessions: 81, turns: 66 },
+          ],
+          events: [{ event: "turn_completed", count: 180 }, { event: "onboarding_step", count: 110 }],
+          outcomes: [{ outcome: "completed", count: 168 }, { outcome: "failed", count: 12 }],
+          engagement: { activeCohorts: 94, activeSessions: 188, iuCohorts: 61, totalTurns: 190, completedTurns: 168, fallbackTurns: 9, failedTurns: 12, errorEvents: 5 },
+          onboardingFunnel: [
+            { step: "welcome", viewed: 100, completed: 92, skipped: 0, iuCompleted: 0 },
+            { step: "classes_iu", viewed: 66, completed: 58, skipped: 5, iuCompleted: 58 },
+          ],
+          providers: [
+            { provider: "reallms", turns: 115, completed: 102, failed: 8, fallbacks: 3, avgDurationMs: 740 },
+            { provider: "codex-cli", turns: 75, completed: 66, failed: 4, fallbacks: 6, avgDurationMs: 1450 },
+          ],
+          models: [{ provider: "reallms", model: "glm-5.3-flash", turns: 85, failed: 5, avgDurationMs: 680 }],
+          errors: [{ errorCode: "rateLimit", source: "reallms", count: 8 }],
+          views: [{ view: "chat", count: 190 }, { view: "study", count: 95 }],
+          actions: [{ action: "quiz_generated", count: 44 }, { action: "iu_credentials_saved", count: 38 }],
+          integrations: [{ kind: "lms_auto_sync", target: "canvas", outcome: "needs_duo", count: 14, avgDurationMs: 520 }],
+          versions: [{ appVersion: "0.4.5", count: 590, cohorts: 89 }],
+          platforms: [{ platform: "darwin", count: 510, cohorts: 79 }],
+          schools: [{ school: "iu", count: 410, cohorts: 61 }, { school: "other", count: 206, cohorts: 33 }],
+          site: {
+            pageViews: 480,
+            uniqueSessions: 410,
+            downloadClicks: 112,
+            iuPageViews: 260,
+            iuDownloadClicks: 78,
+            byPath: [{ path: "/iu", views: 260, clicks: 78, sessions: 230 }, { path: "/", views: 220, clicks: 34, sessions: 180 }],
+            byTarget: [{ target: "iu-hero-mac-arm64", platform: "mac", count: 54 }],
+            referrers: [{ host: "reddit.com", count: 84 }],
+          },
+        },
+      });
+    }
+    if (url.pathname === "/api/events") {
+      const errFilter = url.searchParams.get("errorCode");
+      const sidFilter = url.searchParams.get("sessionId");
+      const filtered = events.filter((e) => (!errFilter || e.errorCode === errFilter) && (!sidFilter || e.sessionId === sidFilter));
+      return route.fulfill({ json: { items: filtered, nextCursor: null } });
+    }
+    if (url.pathname === `/api/events/${events[0]!.id}`) {
+      return route.fulfill({
+        json: {
+          envelope: { id: events[0]!.id },
+          payload: {
+            category: "diagnostics",
+            event: "turn_completed",
+            sessionId,
+            data: { backend: "phaethon", provider: "reallms", model: "glm-5.3-flash", outcome: "failed", errorCode: "rateLimit", durationMs: 920, steps: 0, school: "iu" },
+          },
+          receivedAt: events[0]!.receivedAt,
+          verification: "self-signed",
+        },
+      });
+    }
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto("/");
+  await expect(page.getByText("61 IU students", { exact: true })).toBeVisible();
+  await expect(page.getByText("Onboarding & IU conversion funnel", { exact: true })).toBeVisible();
+  await expect(page.getByText("glm-5.3-flash", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Needs Duo", { exact: true })).toBeVisible();
+  await expect(page.getByText("reddit.com", { exact: true })).toBeVisible();
+  await shot(page, testInfo, "overview-rich.png", { animations: "disabled" });
+
+  // Scroll overview content to inspect lower cards (providers, models, errors, integrations, site, distributions).
+  await page.locator("#console-content").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await shot(page, testInfo, "overview-rich-bottom.png", { animations: "disabled" });
+
+  // Clicking an error drills into filtered Events, then clearing restores full list, then opening detail filters by session.
+  await page.getByRole("button", { name: "rateLimit", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Error: rateLimit ×", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Reply attempt finished", exact: true }).click();
+  const detail = page.getByRole("region", { name: "Event detail" });
+  await expect(detail).toContainText("glm-5.3-flash");
+  await expect(detail).toContainText("920 ms");
+  await shot(page, testInfo, "event-detail-rich.png", { fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "View session", exact: true }).click();
+  await expect(page.getByRole("button", { name: `Session: ${sessionId.slice(0, 8)} ×`, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Onboarding step", exact: true })).toBeVisible();
+
+  // Navigating back to Overview and opening a recent event while an Events filter existed keeps Event detail visible.
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await expect(page.getByText("61 IU students", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Reply attempt finished", exact: true }).first().click();
+  await expect(page.getByRole("region", { name: "Event detail" })).toBeVisible();
+
+  // Mobile dark responsive check (zero horizontal overflow).
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.getByText("61 IU students", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await shot(page, testInfo, "overview-rich-mobile-dark.png", { fullPage: true, animations: "disabled" });
 });

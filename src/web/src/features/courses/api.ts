@@ -21,14 +21,33 @@ export type LmsSyncSettings = {
 };
 
 export const lmsSchools = (kind: LmsKind, query: string) => invoke<LmsSchool[]>("lms_schools", { kind, query });
-/** Opens the sign-in window natively; rejects "cancelled" when it is closed. */
-export const lmsConnect = (kind: LmsKind, address: string, schoolName?: string, useSavedCredentials?: boolean) =>
-  invoke<LmsConnection>("lms_connect", {
+/** What a sign-in says while it runs: the hidden window was shown, for the person to finish in. */
+export type LmsConnectEvent = { state: "needsYou"; reason: "password" | "duo" | "stalled" | "timeout" };
+
+/**
+ * Signs in to a course site in a window of the core's own, kept out of sight
+ * while it signs in by itself (the saved IU login included) and shown only when
+ * the school waits for the person (`onShown`). Rejects "cancelled" when the
+ * window is closed or `lmsConnectCancel` stops it.
+ */
+export function lmsConnect(
+  kind: LmsKind,
+  address: string,
+  schoolName?: string,
+  useSavedCredentials?: boolean,
+  onShown?: (e: LmsConnectEvent) => void,
+): Promise<LmsConnection> {
+  const onEvent = new Channel<LmsConnectEvent>((e) => onShown?.(e));
+  return invoke<LmsConnection>("lms_connect", {
     kind,
     address,
     ...(schoolName ? { schoolName } : {}),
     ...(useSavedCredentials !== undefined ? { useSavedCredentials } : {}),
-  });
+    onEvent,
+  }).finally(() => onEvent.close());
+}
+/** Stops the course-site sign-in under way and closes its window, shown or not. */
+export const lmsConnectCancel = () => invoke<null>("lms_connect_cancel");
 export const lmsSyncSettingsGet = () => invoke<LmsSyncSettings>("lms_sync_settings_get");
 export const lmsSyncSettingsSet = (patch: Partial<LmsSyncSettings>) => invoke<LmsSyncSettings>("lms_sync_settings_set", patch);
 export const lmsAutoSyncNow = () => invoke<{ summary: string }>("lms_auto_sync_now");

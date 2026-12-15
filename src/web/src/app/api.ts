@@ -1,4 +1,16 @@
-import type { TelemetryChoices, TelemetryView } from "#shared/telemetry.ts";
+import type {
+  TelemetryChoices,
+  TelemetryErrorCode,
+  TelemetryErrorSource,
+  TelemetryIntegrationKind,
+  TelemetryIntegrationOutcome,
+  TelemetryIntegrationTarget,
+  TelemetryOnboardingStatus,
+  TelemetryOnboardingStep,
+  TelemetryProvider,
+  TelemetrySchool,
+  TelemetryView,
+} from "#shared/telemetry.ts";
 import { invoke } from "@/lib/core";
 
 /** Wire types and calls the shell uses (old Tauri command names and shapes). */
@@ -92,9 +104,24 @@ export type TelemetrySettings = TelemetryChoices & { configured: boolean; collec
 export const api = {
   telemetry: () => invoke<TelemetrySettings>("telemetry_get"),
   saveTelemetry: (choices: TelemetryChoices) => invoke<TelemetrySettings>("telemetry_set", { choices }),
-  /** Views and file opens; the core counts every other action itself. */
-  telemetryUsage: (event: "view_opened" | "action_completed", data: { view?: TelemetryView; action?: "file_opened" }) =>
-    invoke<boolean>("telemetry_usage", { event, data }),
+  /** Usage events from the renderer (views, file opens, space switches, onboarding steps). */
+  telemetryUsage: (
+    event: "view_opened" | "action_completed" | "onboarding_step" | "integration_event",
+    data: {
+      view?: TelemetryView;
+      action?: "file_opened" | "space_switched";
+      step?: TelemetryOnboardingStep;
+      status?: TelemetryOnboardingStatus;
+      school?: TelemetrySchool;
+      method?: TelemetryIntegrationTarget;
+      kind?: TelemetryIntegrationKind;
+      target?: TelemetryIntegrationTarget;
+      outcome?: TelemetryIntegrationOutcome;
+      provider?: TelemetryProvider;
+    },
+  ) => invoke<boolean>("telemetry_usage", { event, data }),
+  telemetryDiagnostic: (data: { source: Extract<TelemetryErrorSource, "renderer">; code: TelemetryErrorCode; fatal?: boolean }) =>
+    invoke<boolean>("telemetry_diagnostic", { event: "app_error", data }),
   previewTelemetryReport: (text: string) => invoke<string>("telemetry_report_preview", { text }),
   sendTelemetryReport: (text: string) => invoke<null>("telemetry_report_send", { text }),
   coreInfo: () => invoke<CoreInfo>("core_info"),

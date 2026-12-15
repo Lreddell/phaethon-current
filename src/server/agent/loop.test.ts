@@ -35,7 +35,7 @@ beforeEach(() => {
   keychainSet(providerAccount("anthropic"), "sk-ant-test-key-0000");
   updateSettings({ provider: null, model: null, backend: "phaethon", providerModels: {}, providerUrls: {} });
   save("school", T, []);
-  updateSpaceMeta("school", { tutorMode: undefined, model: undefined });
+  updateSpaceMeta("school", { tutorMode: null, model: null });
 });
 afterEach(async () => {
   for (const s of servers) await s.close();
@@ -96,7 +96,7 @@ describe("a turn over HTTP", () => {
 
     const first = srv.seen[0].json;
     expect(first.system.map((b: { text: string }) => b.text).join("\n")).toContain("Keep it short.");
-    expect(first.tools.map((t: { name: string }) => t.name)).toEqual(["list_files", "read_file", "read_page", "search_files", "write_file", "request_access", "app_guide", "study_attempt", "send_to_user", "recall", "person", "remember", "update_memory", "update_person", "note_profile", "schedule_task"]);
+    expect(first.tools.map((t: { name: string }) => t.name)).toEqual(["list_files", "read_file", "read_page", "search_files", "write_file", "request_access", "app_guide", "study_attempt", "send_to_user", "recall", "person", "web_search", "web_fetch", "remember", "update_memory", "update_person", "note_profile", "schedule_task"]);
     expect(first.output_config).toEqual({ effort: "medium" });
     const second = srv.seen[1].json.messages;
     expect(second[1].content[1].input.path).toBe("plans/week.md");
@@ -361,6 +361,24 @@ describe("lessons", () => {
     const msgs = srv.seen[0].json.messages;
     expect(msgs[2]).toEqual({ role: "user", content: [{ type: "tool_result", tool_use_id: "q9", content: "The user didn’t answer this question and sent a new message instead." }] });
     expect(msgs[3].content[0].text).toBe("actually, something else");
+  });
+
+  it("clears socratic mode when switching back to normal and breaks mid-thread inertia", async () => {
+    await call("space_tutor_mode_set", { space: "school", mode: "socratic" });
+    const srv = await anthropic([
+      anthropicReply([{ type: "text", text: "What have you tried?" }]),
+      anthropicReply([{ type: "text", text: "Here is the complete solution." }]),
+    ]);
+    await send({ prompt: "give me the answers" });
+    expect(srv.seen[0].json.system[1].text).toContain("# Tutor mode: Socratic");
+
+    await call("space_tutor_mode_set", { space: "school", mode: "normal" });
+    expect(await call("space_tutor_modes_list")).toEqual({});
+
+    await send({ prompt: "just give me the answer" });
+    const nextSystem = srv.seen[1].json.system[1].text;
+    expect(nextSystem).not.toContain("# Tutor mode");
+    expect(nextSystem).toContain("Teaching mode is Normal");
   });
 });
 

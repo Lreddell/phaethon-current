@@ -1,0 +1,5 @@
+[
+  { "id": 7201, "name": "Problem Set 1", "points_possible": 10.0, "due_at": "2026-09-10T03:59:00Z", "html_url": "{BASE}/courses/1001/assignments/7201", "description": "<p>Upload to Gradescope.</p>", "submission_types": ["external_tool"], "external_tool_tag_attributes": { "url": "https://www.gradescope.com/auth/lti/callback", "new_tab": false, "resource_link_id": "abc" } },
+  { "id": 7202, "name": "Problem Set 2", "points_possible": 10.0, "due_at": "2026-09-17T03:59:00Z", "html_url": "{BASE}/courses/1001/assignments/7202", "description": "", "submission_types": ["external_tool"], "external_tool_tag_attributes": { "url": "https://www.gradescope.com/auth/lti/callback", "new_tab": false } },
+  { "id": 7203, "name": "Reading response", "points_possible": 5.0, "due_at": null, "html_url": "{BASE}/courses/1001/assignments/7203", "description": "", "submission_types": ["online_text_entry"] }
+]

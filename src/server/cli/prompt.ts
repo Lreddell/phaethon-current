@@ -1,5 +1,6 @@
 import path from "node:path";
 import { appGuideCliSection, REASONING_PROMPT, RICH_OUTPUT_PROMPT, tutorModeSection } from "../agent/prompt-sections.ts";
+import { NORMAL_MODE_CONTINUATION } from "../agent/tutor.ts";
 import type { Block, Message } from "../core/thread.ts";
 import { studyPromptForCli } from "../study/prompt.ts";
 import { toUi } from "../threads/store.ts";
@@ -8,6 +9,7 @@ import { profilesForPrompt } from "../memory/profile.ts";
 import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
+import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
 
 /** Said to a fresh session before a conversation it never saw. */
 export const HISTORY_INTRO =
@@ -110,8 +112,18 @@ export function attachmentNote(attachments: Block[], spaceDir: string, external:
  * workspace block for an outside project folder and the full-access note in
  * front.
  */
-export function systemText(o: { space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext }): string {
-  const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, appGuideCliSection()];
+const CLI_WEB_NOTE =
+  "# Web lookup\n\nWhen external network access is restricted or you need live public information (campus policies, parking, hours, documentation), use Phaethon's read-only `web_search` and `web_fetch` tools, follow relevant links across pages when needed, and cite the exact URLs you read.";
+
+export function systemText(o: { space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean }): string {
+  const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_WEB_NOTE, appGuideCliSection()];
+  // Live course updates: Phaethon's `course_updates` tool, where this space sees a course's announcements or due dates.
+  try {
+    const live = courseUpdatesPromptSection(o.space);
+    if (live) parts.push(live);
+  } catch {
+    // the course folders still answer
+  }
   // Who the user is, and only the memories this message touches (the CLI has no memory tools; the daily review keeps memory current).
   for (const f of [() => profilesForPrompt(o.space), () => memoryPromptSection(o.space, o.turn, { cli: true }), () => (mailEnabledFor(o.space) ? undefined : emailBlockPrompt(o.space))]) {
     try {
@@ -125,6 +137,7 @@ export function systemText(o: { space: string; spaceDir: string; workingDir: str
   if (study) parts.push(study);
   const tutor = tutorModeSection(o.space);
   if (tutor) parts.push(tutor);
+  else if (o.hasHistory) parts.push(NORMAL_MODE_CONTINUATION);
   let mode = parts.join("\n\n");
   if (o.workingDir !== o.spaceDir) {
     mode = `# Workspace\n\nProject working folder: ${JSON.stringify(o.workingDir)}\nPhaethon space context: ${JSON.stringify(o.spaceDir)}\nRelative project paths resolve under the project working folder. Saved message attachments and app-generated study, notes and practice belong to the Phaethon space context; use its absolute path to read or reference them. Keep Phaethon's conversation and internal metadata in that managed context, not in the project.\n\n${mode}`;

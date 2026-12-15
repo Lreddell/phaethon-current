@@ -7,6 +7,7 @@ import { cancel, whileIdle } from "../core/runs.ts";
 import { isValidSpaceId, spaceDir, spacesRoot } from "../core/vault.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { readSettings } from "../settings/settings.ts";
+import { telemetry } from "../telemetry/client.ts";
 import { CLI, CLI_IDS, cliName, cliOfBackend, isCliId, loginCommand, type CliId } from "./cli.ts";
 import { claudeHome, importConversations, importOnce, offered } from "./import.ts";
 import * as instances from "./instances.ts";
@@ -51,6 +52,11 @@ export async function clisInfo(): Promise<CliInfo[]> {
   return out;
 }
 
+/** How old a usage reading the caller accepts, in milliseconds. */
+function usageAge(secs: unknown): number {
+  return typeof secs === "number" && Number.isFinite(secs) && secs >= 0 ? secs * 1000 : instances.USAGE_TTL_MS;
+}
+
 function cliArg(value: unknown, message: string): CliId {
   if (!isCliId(value)) throw new Refusal(message);
   return value;
@@ -67,10 +73,29 @@ commands({
   agent_clis_status: () => clisInfo(),
 
   agent_cli_sign_in: async ({ cli }: { cli: unknown }) => {
-    if (cli !== "codex" && cli !== "gemini") throw new Refusal("Phaethon signs in only to Codex and Gemini CLI.");
+    if (cli !== "codex" && cli !== "gemini") throw new Refusal("Phaethon signs in only to Codex and Antigravity.");
     const home = instances.configDirFor(cli);
     if (!home) throw new Refusal(`Phaethon couldn’t find a folder for ${cliName(cli)}’s own setup.`);
-    return signIn(cli, home);
+    const started = performance.now();
+    try {
+      const res = await signIn(cli, home);
+      const st = res && typeof res === "object" && "status" in res ? String((res as { status: unknown }).status) : "succeeded";
+      telemetry.capture("usage", "integration_event", {
+        kind: "cli_sign_in",
+        target: cli,
+        outcome: st === "signedIn" ? "succeeded" : st === "cancelled" ? "cancelled" : "failed",
+        durationMs: Math.min(86_400_000, Math.round(performance.now() - started)),
+      });
+      return res;
+    } catch (e) {
+      telemetry.capture("usage", "integration_event", {
+        kind: "cli_sign_in",
+        target: cli,
+        outcome: "failed",
+        durationMs: Math.min(86_400_000, Math.round(performance.now() - started)),
+      });
+      throw e;
+    }
   },
 
   agent_cli_sign_in_cancel: ({ cli }: { cli: unknown }) => (isCliId(cli) ? cancel(runKey(cli)) : false),
@@ -85,7 +110,30 @@ commands({
   },
 
   /** The CLI's official installer (install.ts); resolves when it finishes or is stopped. */
-  agent_cli_install: ({ cli }: { cli: unknown }) => installCli(cliArg(cli, "Unknown coding agent.")),
+  agent_cli_install: async ({ cli }: { cli: unknown }) => {
+    const id = cliArg(cli, "Unknown coding agent.");
+    const started = performance.now();
+    try {
+      const res = await installCli(id);
+      const st = res && typeof res === "object" && "status" in res ? String((res as { status: unknown }).status) : "installed";
+      telemetry.capture("usage", "integration_event", {
+        kind: "cli_install",
+        target: id,
+        outcome: st === "installed" ? "succeeded" : st === "cancelled" ? "cancelled" : "failed",
+        durationMs: Math.min(86_400_000, Math.round(performance.now() - started)),
+      });
+      return res;
+    } catch (e) {
+      telemetry.capture("usage", "integration_event", {
+        kind: "cli_install",
+        target: id,
+        outcome: "failed",
+        errorCode: "install_failed",
+        durationMs: Math.min(86_400_000, Math.round(performance.now() - started)),
+      });
+      throw e;
+    }
+  },
 
   agent_cli_install_cancel: ({ cli }: { cli: unknown }) => (isCliId(cli) ? cancel(installRunKey(cli)) : false),
 
@@ -94,6 +142,18 @@ commands({
     const instance = instances.find(String(id));
     const home = instances.requireHome(instance);
     const cli = instances.cliOf(instance.cli);
+    const started = performance.now();
+    const recordOutcome = (res: unknown, threw = false) => {
+      // Another account may answer now: its limits are read again.
+      instances.forgetUsage();
+      const st = !threw && res && typeof res === "object" && "status" in res ? String((res as { status: unknown }).status) : "failed";
+      telemetry.capture("usage", "integration_event", {
+        kind: "cli_sign_in",
+        target: cli,
+        outcome: st === "signedIn" ? "succeeded" : st === "cancelled" ? "cancelled" : "failed",
+        durationMs: Math.min(86_400_000, Math.round(performance.now() - started)),
+      });
+    };
     if (cli === "claude") {
       let address: string | undefined;
       try {
@@ -101,10 +161,24 @@ commands({
       } catch (e) {
         throw new Refusal((e as Error).message);
       }
-      return claudeSignIn(home, instance.id, { sso: sso === true, email: address });
+      try {
+        const res = await claudeSignIn(home, instance.id, { sso: sso === true, email: address });
+        recordOutcome(res);
+        return res;
+      } catch (e) {
+        recordOutcome(null, true);
+        throw e;
+      }
     }
     if (!home) throw new Refusal("Assistant home is unavailable.");
-    return signIn(cli, home);
+    try {
+      const res = await signIn(cli, home);
+      recordOutcome(res);
+      return res;
+    } catch (e) {
+      recordOutcome(null, true);
+      throw e;
+    }
   },
 
   agent_instance_sign_in_cancel: ({ id }: { id: unknown }) => {
@@ -121,12 +195,20 @@ commands({
   agent_instance_sign_out: async ({ id }: { id: unknown }) => {
     const instance = instances.find(String(id));
     await instances.signOut(instances.cliOf(instance.cli), instances.requireHome(instance));
+    instances.forgetUsage();
     return null;
   },
 
-  agent_instance_usage: async ({ id }: { id: unknown }) => {
+  /** `maxAgeSecs`: how old a reading may be (0 asks the CLI again); five minutes when left out. */
+  agent_instance_usage: async ({ id, maxAgeSecs }: { id: unknown; maxAgeSecs?: unknown }) => {
     const instance = instances.find(String(id));
-    return instances.usage(instances.cliOf(instance.cli), instances.requireHome(instance));
+    return instances.cachedUsage(instances.cliOf(instance.cli), instances.requireHome(instance), usageAge(maxAgeSecs));
+  },
+
+  /** The plan limits of the account a coding agent answers with (what the composer warns about). */
+  agent_usage: async ({ cli, maxAgeSecs }: { cli: unknown; maxAgeSecs?: unknown }) => {
+    const id = cliArg(cli, "Phaethon doesn’t know that assistant.");
+    return instances.cachedUsage(id, instances.configDirFor(id), usageAge(maxAgeSecs));
   },
 
   agent_cli_models: ({ cli }: { cli: unknown }) => {
@@ -151,7 +233,13 @@ commands({
     if (!home) return [];
     return whileIdle(importKey(space as string), () => {
       try {
-        return importConversations(space as string, home);
+        const imported = importConversations(space as string, home);
+        telemetry.capture("usage", "action_completed", {
+          action: "cli_import_ran",
+          target: "claude",
+          count: Math.min(10_000, imported.length),
+        });
+        return imported;
       } catch (e) {
         throw new Refusal(`Earlier Claude Code conversations couldn’t be brought in: ${(e as Error).message}`);
       }

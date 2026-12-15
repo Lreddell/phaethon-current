@@ -85,7 +85,17 @@ test("IU REALLMS uses IU browser sign-in, shows expiry when signed in, and lists
     res.setHeader("content-type", "application/json");
     if (!ok) return res.writeHead(401).end(JSON.stringify({ detail: "Your session has expired or the token is invalid. Please sign in again." }));
     if (req.url === "/api/v1/auths/") return res.end(JSON.stringify({ id: "u", token: good }));
-    if (req.url === "/api/v1/models") return res.end(JSON.stringify({ data: [{ id: "gemma-4-31B-it", name: "Gemma4 31B IT", info: {}, tags: [] }, { id: "glm-5.3-flash", name: "GLM 5.3 Flash" }] }));
+    if (req.url === "/api/v1/models")
+      return res.end(
+        JSON.stringify({
+          data: [
+            { id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
+            { id: "gemma-4-31B-it", name: "Gemma4 31B IT", info: {}, tags: [] },
+            { id: "qwen3.8-27b", name: "Qwen3.8 27b" },
+            { id: "gpt-oss-120b", name: "GPT OSS 120B" },
+          ],
+        }),
+      );
     res.writeHead(404).end("{}");
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -96,7 +106,10 @@ test("IU REALLMS uses IU browser sign-in, shows expiry when signed in, and lists
     await openSettings(page);
     const nav = page.getByRole("navigation", { name: "Settings" });
     await nav.getByRole("button", { name: /^AI & Models/ }).click();
-    const row = page.getByTestId("models-cloud").getByRole("button", { name: /^IU REALLMS/ });
+    // Non-IU users don't see IU REALLMS in the main cloud list; it's tucked under School & campus AI.
+    await expect(page.getByTestId("models-cloud").getByRole("button", { name: /^IU REALLMS/ })).toHaveCount(0);
+    await page.getByRole("button", { name: /School & campus AI/ }).click();
+    const row = page.getByTestId("models-campus").getByRole("button", { name: /^IU REALLMS/ });
     await expect(row).toContainText("IU sign-in");
     await row.click();
 
@@ -111,7 +124,7 @@ test("IU REALLMS uses IU browser sign-in, shows expiry when signed in, and lists
     await signInButton.click();
     await expect(page.getByRole("alert").filter({ hasText: "That needs the Phaethon desktop app." })).toBeVisible();
 
-    // Seed a valid token via api_key_set to verify the signed-in UI, expiry pill, and model list.
+    // Seed a valid token via api_key_set to verify IU promotion, expiry pill, and semantically ranked model list.
     await page.evaluate(async (key) => {
       const tok = sessionStorage.getItem("phaethon.token") ?? "";
       const ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(tok)}`);
@@ -128,18 +141,22 @@ test("IU REALLMS uses IU browser sign-in, shows expiry when signed in, and lists
       });
     }, good);
 
-    // Reload the page to fetch fresh settings reflecting the signed-in state.
+    // Reload the page: IU REALLMS is now promoted directly to the Indiana University section.
     await page.reload();
     await openSettings(page);
     await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^AI & Models/ }).click();
-    await page.getByTestId("models-cloud").getByRole("button", { name: /^IU REALLMS/ }).click();
+    await page.getByTestId("models-campus").getByRole("button", { name: /^IU REALLMS/ }).click();
 
     await expect(page.getByText("Signed in", { exact: true })).toBeVisible();
     await expect(page.getByText("Expires in 3 days")).toBeVisible();
     await expect(page.getByRole("button", { name: "Sign in again" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
     await page.getByRole("button", { name: "Choose a model", exact: true }).click();
-    await expect(page.getByRole("listbox", { name: "IU REALLMS models" }).getByRole("option", { name: /Gemma4 31B IT/ })).toBeVisible();
+    const options = page.getByRole("listbox", { name: "IU REALLMS models" }).getByRole("option");
+    await expect(options.first()).toContainText("GLM 5.3 Flash");
+    await expect(options.nth(1)).toContainText("Qwen 3.8 27B");
+    await expect(options.nth(2)).toContainText("Gemma 4 31B");
+    await expect(options.nth(3)).toContainText("GPT-OSS 120B");
     await page.screenshot({ path: test.info().outputPath("reallms.png") });
   } finally {
     server.close();

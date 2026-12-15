@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import type { HostCookie, HostEventBody, HostOp } from "#shared/host.ts";
+import type { HostCookie, HostEventBody, HostOp, SignInPage } from "#shared/host.ts";
 import { tempHome } from "../../../tests/harness.ts";
 import { clearIuCredentials, saveIuCredentials } from "../core/iu-credentials.ts";
 import { resetMemoryKeychain } from "../core/secrets.ts";
@@ -32,6 +32,8 @@ class FakeHost implements Host {
   open = new Set<number>();
   next = 1;
   autofillResult: { filled: boolean; submitted: boolean } = { filled: true, submitted: true };
+  /** What the window's page asks for, as `windowInspect` reports it. */
+  page: SignInPage | null = null;
   call<T>(op: HostOp): Promise<T> {
     this.ops.push(op);
     switch (op.op) {
@@ -46,6 +48,8 @@ class FakeHost implements Host {
       case "windowAutofill":
         if (!this.open.has(op.window)) return Promise.reject(new Error("That sign-in window is closed."));
         return Promise.resolve({ ...this.autofillResult } as T);
+      case "windowInspect":
+        return Promise.resolve((this.page ? { ...this.page } : null) as T);
       case "windowClose":
         if (this.open.delete(op.window)) this.emit({ kind: "windowClosed", window: op.window });
         return Promise.resolve(null as T);
@@ -280,5 +284,85 @@ describe("sign-in (ported from login.rs)", () => {
     await expect(done).rejects.toThrow(NEEDS_INTERACTION);
     expect(h.ops.some((o) => o.op === "windowClose" && o.window === id)).toBe(true);
     expect(isSignInWindowBusy()).toBe(false);
+  });
+  describe("a hidden window shows itself only when the school waits for the person", () => {
+    const FORM: SignInPage = { password: true, username: true, duo: false, frames: [] };
+    const BLANK: SignInPage = { password: false, username: false, duo: false, frames: [] };
+    const IU = "https://idp.login.iu.edu/idp/profile/SAML2/Redirect/SSO?execution=e1s1";
+    const shows = (h: FakeHost) => h.ops.filter((o) => o.op === "windowShow").length;
+
+    it("a saved IU login is filled in and sent out of sight, and the school gets longer than a still page to answer", async () => {
+      saveIuCredentials({ username: "jstudent", password: "secret-password", autoFill: true });
+      const site = Site.forTest("canvas", "http://127.0.0.1:9");
+      const h = new FakeHost();
+      setHost(h);
+      // checks every 15 ms; a login form gets 40 ms, a still page 150 ms, a sent login 900 ms
+      setLoginTimingForTests(15, 60_000, 60, 40, 150, 900);
+      const reasons: string[] = [];
+      const done = signIn(site, "Sign in to Indiana University", "p", { show: false, reveal: () => true, onReveal: (r) => reasons.push(r) });
+      const id = await windowOpened(h);
+      expect(h.ops[0]).toMatchObject({ op: "windowOpen", show: false });
+
+      h.page = FORM;
+      h.emit({ kind: "windowNavigated", window: id, url: IU });
+      await sleep(60);
+      expect(h.ops.filter((o) => o.op === "windowAutofill")).toHaveLength(1);
+      // The school takes its time over the sent login: longer than a still page, and nothing is shown.
+      h.page = BLANK;
+      await sleep(400);
+      expect(shows(h)).toBe(0);
+
+      h.jar = [h.cookie("_normandy_session", "iu-sess", "127.0.0.1"), h.cookie("_csrf_token", "tok", "127.0.0.1")];
+      h.emit({ kind: "windowNavigated", window: id, url: "http://127.0.0.1:9/" });
+      expect((await done).csrf).toBe("tok");
+      expect(shows(h)).toBe(0);
+      expect(reasons).toEqual([]);
+    });
+
+    it("a saved IU login the school turns down shows the window, for the person to type the password", async () => {
+      saveIuCredentials({ username: "jstudent", password: "old-password", autoFill: true });
+      const site = Site.forTest("canvas", "http://127.0.0.1:9");
+      const h = new FakeHost();
+      setHost(h);
+      setLoginTimingForTests(15, 60_000, 60, 40, 150, 900);
+      const reasons: string[] = [];
+      const done = signIn(site, "Sign in to Indiana University", "p", { show: false, reveal: () => true, onReveal: (r) => reasons.push(r) });
+      const id = await windowOpened(h);
+
+      h.page = FORM;
+      h.emit({ kind: "windowNavigated", window: id, url: IU });
+      await sleep(60);
+      expect(h.ops.filter((o) => o.op === "windowAutofill")).toHaveLength(1);
+      // The login form comes back: the saved password was wrong.
+      h.emit({ kind: "windowNavigated", window: id, url: IU.replace("e1s1", "e1s2") });
+      await sleep(80);
+      expect(shows(h)).toBe(0);
+      await expect.poll(() => shows(h), { timeout: 2_000 }).toBe(1);
+      expect(reasons).toEqual(["password"]);
+      // Filled in once only: the person types it now.
+      expect(h.ops.filter((o) => o.op === "windowAutofill")).toHaveLength(1);
+
+      h.jar = [h.cookie("_normandy_session", "iu-sess", "127.0.0.1"), h.cookie("_csrf_token", "tok", "127.0.0.1")];
+      h.emit({ kind: "windowNavigated", window: id, url: "http://127.0.0.1:9/" });
+      expect((await done).csrf).toBe("tok");
+    });
+
+    it("with no saved login, the school's login form is shown to the person straight away", async () => {
+      const site = Site.forTest("canvas", "http://127.0.0.1:9");
+      const h = new FakeHost();
+      setHost(h);
+      setLoginTimingForTests(15, 60_000, 60, 40, 600, 900);
+      const reasons: string[] = [];
+      const done = signIn(site, "Sign in to Indiana University", "p", { show: false, reveal: () => true, onReveal: (r) => reasons.push(r) });
+      const id = await windowOpened(h);
+
+      h.page = FORM;
+      h.emit({ kind: "windowNavigated", window: id, url: IU });
+      await expect.poll(() => shows(h), { timeout: 400 }).toBe(1);
+      expect(reasons).toEqual(["password"]);
+      expect(h.ops.some((o) => o.op === "windowAutofill")).toBe(false);
+      h.emit({ kind: "windowClosed", window: id });
+      await expect(done).rejects.toThrow("cancelled");
+    });
   });
 });

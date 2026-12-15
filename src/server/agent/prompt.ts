@@ -8,9 +8,10 @@ import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
 import { courseIndexForPrompt } from "../lms/access.ts";
+import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
 import { scopePromptSection, studyPromptSection, STUDY_CHAT_PROMPT } from "../study/prompt.ts";
 import { appGuidePromptSection } from "./app-guide.ts";
-import { tutorSection, type TutorMode } from "./tutor.ts";
+import { NORMAL_MODE_CONTINUATION, tutorSection, type TutorMode } from "./tutor.ts";
 import identity from "./prompts/00-identity.md";
 import accuracy from "./prompts/10-accuracy.md";
 import method from "./prompts/20-method.md";
@@ -95,7 +96,7 @@ const safe = (f: () => string | null | undefined) => {
 };
 
 /** Everything about this space, in a fixed order. `turn` (the user's latest message) picks which memories come along. */
-export function volatilePrompt(space: string, mode: TutorMode, turn?: TurnContext): string {
+export function volatilePrompt(space: string, mode: TutorMode, turn?: TurnContext, hasHistory = false): string {
   return join([
     `This space is called "${space}".`,
     otherSpacesSection(space),
@@ -106,14 +107,15 @@ export function volatilePrompt(space: string, mode: TutorMode, turn?: TurnContex
     // With a mail account the draft_email tool does this; without one, the block still gives an email card (and a way to set mail up).
     safe(() => (mailEnabledFor(space) ? undefined : emailBlockPrompt(space))),
     safe(() => courseIndexForPrompt(space)),
+    safe(() => courseUpdatesPromptSection(space)),
     safe(() => scopePromptSection(space)),
     safe(() => studyPromptSection(space)),
-    tutorSection(mode),
+    tutorSection(mode) ?? (hasHistory ? NORMAL_MODE_CONTINUATION : undefined),
   ]);
 }
 
-export function systemPrompt(space: string, opts: { claude: boolean; mode: TutorMode; turn?: TurnContext }): { stable: string; volatile: string } {
-  return { stable: stablePrompt(opts.claude), volatile: volatilePrompt(space, opts.mode, opts.turn) };
+export function systemPrompt(space: string, opts: { claude: boolean; mode: TutorMode; turn?: TurnContext; hasHistory?: boolean }): { stable: string; volatile: string } {
+  return { stable: stablePrompt(opts.claude), volatile: volatilePrompt(space, opts.mode, opts.turn, opts.hasHistory) };
 }
 
 /** For CLI backends' `--append-system-prompt`: what the chat renders, plus anything else they need. */

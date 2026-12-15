@@ -1,15 +1,15 @@
+import { isIuServiceHost } from "../core/iu-credentials.ts";
 import { applyImportEvent, endText, finishRun, newRun, type Run } from "#shared/course-import.ts";
 import { notifyLater, publishCanvasSync } from "../background/background.ts";
-import { isSignInWindowBusy, partitionFor } from "../core/sign-in-window.ts";
-import { vaultName, vaultRoot } from "../core/vault.ts";
+import { vaultRoot } from "../core/vault.ts";
 import { host } from "../host.ts";
-import { log } from "../log.ts";
 import { messageOf, Refusal } from "../rpc/registry.ts";
 import { readSettings, updateSettings } from "../settings/settings.ts";
-import { signIn } from "./login.ts";
-import { connections, finishSignIn, importCourses, markSignedIn, SIGNED_OUT, type ImportEvent } from "./service.ts";
+import { telemetry } from "../telemetry/client.ts";
+import { renewSession } from "./renewal.ts";
+import { connections, importCourses, markSignedIn, setSiteResolverForTests, SIGNED_OUT, type ImportEvent } from "./service.ts";
+import type { Site } from "./types.ts";
 import { getConn, load } from "./store.ts";
-import { Site } from "./types.ts";
 
 /**
  * Automatic background syncing for imported Canvas courses, with silent
@@ -32,13 +32,9 @@ export const DEFAULT_LMS_SYNC_SETTINGS: Readonly<LmsSyncSettings> = Object.freez
 
 export const CANVAS_SYNC_JOB_ID = "canvas-sync";
 
-const SILENT_TIMEOUT_MS = 22_000;
-
-let siteResolver: (address: string) => Site = (address) => Site.create("canvas", address);
-
 /** Tests: allow an http local test server in place of an https Canvas site. */
 export function setAutoSyncSiteResolverForTests(fn: ((address: string) => Site) | null): void {
-  siteResolver = fn ?? ((address) => Site.create("canvas", address));
+  setSiteResolverForTests(fn ? (c) => fn(c.address) : null);
 }
 
 export function isSyncIntervalHours(value: unknown): value is SyncIntervalHours {
@@ -106,6 +102,9 @@ export function runCanvasAutoSync(options: { signal?: AbortSignal; notify?: bool
 async function syncCanvas(key: number, signal: AbortSignal, notify: boolean): Promise<string> {
   const canvasConnections = connections().filter((c) => c.kind === "canvas" && c.courses.length > 0);
   if (!canvasConnections.length) return "No imported Canvas courses to sync.";
+  const started = performance.now();
+  let needsDuoSignIn = false;
+  const hasIu = canvasConnections.some((c) => { try { return isIuServiceHost(new URL(c.address).hostname); } catch { return false; } });
   const saved = load(vaultRoot());
   const sites = canvasConnections.map((connection) => ({
     connection,
@@ -157,9 +156,14 @@ async function syncCanvas(key: number, signal: AbortSignal, notify: boolean): Pr
         }, true, { background: true, signal });
       };
       await importRemaining();
-      if (signedOut && !signal.aborted && await renewCanvasSession(connection, signal)) await importRemaining();
+      if (signedOut && !signal.aborted && host().available) {
+        const outcome = await renewSession(connection.id, { signal });
+        if (outcome === "renewed" && !signal.aborted) await importRemaining();
+        if (outcome === "needsInteraction") needsDuoSignIn = true;
+      }
       if (signal.aborted) break;
       if (signedOut) {
+        if (hasIu) needsDuoSignIn = true;
         markSignedIn(connection.id, false);
         needsSignInSites++;
         site = applyImportEvent(site, { type: "error", message: SIGNED_OUT }).run;
@@ -181,45 +185,52 @@ async function syncCanvas(key: number, signal: AbortSignal, notify: boolean): Pr
     publishCanvasSync(run);
   }
 
-  if (signal.aborted) return endText(run);
   if (needsSignInSites > 0 && notify) {
     notifyLater({
       kind: "job",
       title: "Canvas needs sign-in",
-      body: "Approve Duo or sign in again so Canvas can keep syncing.",
+      body: needsDuoSignIn ? "Approve Duo or sign in again so Canvas can keep syncing." : "Sign in again so Canvas can keep syncing.",
       target: { kind: "settings", section: "courses" },
     });
   }
 
   const totalUpdatedCourses = run.courses.filter((row) => row.result).length;
+  const durationMs = Math.min(86_400_000, Math.round(performance.now() - started));
+  const integrationOutcome = signal.aborted
+    ? "cancelled"
+    : needsDuoSignIn
+      ? "needs_duo"
+      : needsSignInSites > 0
+        ? "needs_signin"
+        : run.status === "failed"
+          ? "failed"
+          : "succeeded";
+  telemetry.capture("usage", "integration_event", {
+    kind: "lms_auto_sync",
+    target: "canvas",
+    outcome: integrationOutcome,
+    count: Math.min(10_000, totalUpdatedCourses),
+    durationMs,
+    school: hasIu ? "iu" : "other",
+  });
+  telemetry.capture("diagnostics", "perf_metric", {
+    metric: "lms_sync",
+    durationMs,
+    count: Math.min(10_000, totalUpdatedCourses),
+    outcome: integrationOutcome === "succeeded" ? "succeeded" : integrationOutcome === "cancelled" ? "cancelled" : "failed",
+  });
+
+  const signInPhrase = needsDuoSignIn ? "Canvas needs Duo sign-in." : "Canvas needs sign-in.";
+  if (signal.aborted) return endText(run);
   if (needsSignInSites === 0 && run.status === "failed") return "Canvas sync finished with errors.";
   if (totalUpdatedCourses > 0 && needsSignInSites === 0) {
     return `Updated ${totalUpdatedCourses} course${totalUpdatedCourses === 1 ? "" : "s"} across ${syncedSites} Canvas site${syncedSites === 1 ? "" : "s"}.`;
   }
   if (totalUpdatedCourses > 0 && needsSignInSites > 0) {
-    return `Updated ${totalUpdatedCourses} course${totalUpdatedCourses === 1 ? "" : "s"}; Canvas needs Duo sign-in.`;
+    return `Updated ${totalUpdatedCourses} course${totalUpdatedCourses === 1 ? "" : "s"}; ${signInPhrase}`;
   }
   if (needsSignInSites > 0) {
-    return "Canvas needs Duo sign-in.";
+    return signInPhrase;
   }
   return "Canvas courses are up to date.";
-}
-
-async function renewCanvasSession(connection: { address: string; schoolName?: string }, signal: AbortSignal): Promise<boolean> {
-  if (!host().available || isSignInWindowBusy()) return false;
-  try {
-    const site = siteResolver(connection.address);
-    const credential = await signIn(
-      site,
-      `Refresh ${connection.schoolName || "Canvas"}`,
-      partitionFor(vaultName()),
-      { show: false, timeoutMs: SILENT_TIMEOUT_MS, signal, useSavedIuCredentials: true },
-    );
-    if (signal.aborted) return false;
-    await finishSignIn(site, credential, connection.schoolName ?? null);
-    return !signal.aborted;
-  } catch (error) {
-    log.debug("[lms-auto-sync] silent re-auth did not complete", { reason: messageOf(error) });
-    return false;
-  }
 }

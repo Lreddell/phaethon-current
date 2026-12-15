@@ -39,6 +39,10 @@ export function tutorMode(space: string): TutorMode {
   }
 }
 
+/** Explicit override when switching back to Normal mid-conversation so earlier tutoring turns do not anchor the model. */
+export const NORMAL_MODE_CONTINUATION =
+  "Teaching mode is Normal: answer requests directly and completely without withholding answers or applying Socratic, quiz, or tutoring restrictions, even if earlier messages in this conversation did.";
+
 /** The prompt section for a mode; undefined for normal. */
 export function tutorSection(mode: TutorMode): string | undefined {
   if (mode === "normal") return undefined;
@@ -56,7 +60,7 @@ commands({
     spaceDir(id);
     if (typeof mode !== "string" || !(mode in TUTOR_TITLES)) throw new Refusal("That isn’t a tutor mode Phaethon knows.");
     try {
-      updateSpaceMeta(id, { tutorMode: mode === "normal" ? undefined : mode });
+      updateSpaceMeta(id, { tutorMode: mode === "normal" ? null : mode });
     } catch (e) {
       if (e instanceof Refusal) throw e;
       throw new Refusal(`The tutor mode couldn’t be saved: ${messageOf(e)}`);

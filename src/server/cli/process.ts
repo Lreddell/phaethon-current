@@ -79,10 +79,21 @@ export function findBinary(cli: CliId): string | null {
     const home = homeDir();
     return findOnPath("claude", process.platform === "win32" ? commonBinDirs() : home ? [path.join(home, ".local", "bin")] : []);
   }
+  if (cli === "gemini") return findAntigravity();
   return findOnPath(cli, commonBinDirs());
 }
 
-/** PATH for a Codex or Gemini child: the usual one, then the CLI's own folder and the installers' folders, so a JavaScript CLI finds `node`. */
+/**
+ * Google's Antigravity CLI: `agy`, where its official installer puts it
+ * (~/.local/bin, or %LOCALAPPDATA%\agy\bin on Windows), or on PATH.
+ */
+function findAntigravity(): string | null {
+  const extra = commonBinDirs();
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) extra.push(path.join(process.env.LOCALAPPDATA, "agy", "bin"));
+  return findOnPath("agy", extra) ?? findOnPath("antigravity", extra);
+}
+
+/** PATH for a Codex or Antigravity child: the usual one, then the CLI's own folder and the installers' folders, so a JavaScript CLI finds `node`. */
 export function childPath(bin: string): string {
   const dirs = pathDirs();
   for (const d of [path.dirname(bin), ...commonBinDirs()]) if (!dirs.includes(d)) dirs.push(d);
@@ -180,48 +191,59 @@ export function spawnInGroup(bin: string, args: string[], opts: SpawnOptions): P
     }
   }
 
+  let exit: Exit | undefined;
+  let watchPipe: (Readable & { unref?: () => void }) | null = null;
+  const exited = new Promise<Exit>((done) => {
+    child.once("exit", (code, signal) => {
+      exit = { code, signal };
+      const pid = child.pid;
+      // Whatever the CLI started dies with it (and the watcher with them).
+      if (pid) {
+        if (unix) killGroup(pid, "SIGKILL");
+        opts.run?.groups.delete(pid);
+      }
+      closeJob();
+      watchPipe?.destroy();
+      done(exit);
+    });
+  });
+
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let stderrEnded = false;
+  const stderrDone = new Promise<void>((done) => {
+    child.stderr!.on("data", (d: Buffer) => {
+      if (size < STDERR_CAP) {
+        const take = d.subarray(0, STDERR_CAP - size);
+        chunks.push(take);
+        size += take.length;
+      }
+    });
+    child.stderr!.once("close", () => {
+      stderrEnded = true;
+      done();
+    });
+    child.stderr!.on("error", () => {});
+  });
+  child.stdout!.on("error", () => {});
+  child.stdin?.on("error", () => {});
+
   return new Promise<GroupChild>((resolve, reject) => {
-    child.once("error", (e) => reject(e));
+    child.once("error", (e) => {
+      closeJob();
+      reject(e);
+    });
     child.once("spawn", () => {
       const pid = child.pid!;
-      opts.run?.groups.add(pid);
-      const watchPipe = unix ? (child.stdio[3] as (Readable & { unref?: () => void }) | null) : null;
-      // The watcher pipe must not keep the core running by itself.
-      watchPipe?.unref?.();
-      watchPipe?.on("error", () => {});
-
-      let exit: Exit | undefined;
-      const exited = new Promise<Exit>((done) => {
-        child.once("exit", (code, signal) => {
-          exit = { code, signal };
-          // Whatever the CLI started dies with it (and the watcher with them).
-          if (unix) killGroup(pid, "SIGKILL");
-          closeJob();
-          opts.run?.groups.delete(pid);
-          watchPipe?.destroy();
-          done(exit);
-        });
-      });
-
-      const chunks: Buffer[] = [];
-      let size = 0;
-      let stderrEnded = false;
-      const stderrDone = new Promise<void>((done) => {
-        child.stderr!.on("data", (d: Buffer) => {
-          if (size < STDERR_CAP) {
-            const take = d.subarray(0, STDERR_CAP - size);
-            chunks.push(take);
-            size += take.length;
-          }
-        });
-        child.stderr!.once("close", () => {
-          stderrEnded = true;
-          done();
-        });
-        child.stderr!.on("error", () => {});
-      });
-      child.stdout!.on("error", () => {});
-      child.stdin?.on("error", () => {});
+      if (!exit) opts.run?.groups.add(pid);
+      watchPipe = unix ? (child.stdio[3] as (Readable & { unref?: () => void }) | null) : null;
+      if (exit) {
+        watchPipe?.destroy();
+      } else {
+        // The watcher pipe must not keep the core running by itself.
+        watchPipe?.unref?.();
+        watchPipe?.on("error", () => {});
+      }
       // Write errors mean the CLI already exited; its exit status says why.
       if (opts.input !== undefined) child.stdin?.end(opts.input);
 

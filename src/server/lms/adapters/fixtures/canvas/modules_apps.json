@@ -1,0 +1,10 @@
+[
+  {
+    "id": 1, "name": "Week 1", "position": 1, "items_count": 3,
+    "items": [
+      { "id": 901, "title": "Chapter 1 homework (Connect)", "type": "ExternalTool", "content_id": 81, "html_url": "{BASE}/courses/1001/modules/items/901", "external_url": "https://connect.mheducation.com/connect/lti?resource=abc123", "new_tab": true },
+      { "id": 902, "title": "Course wiki", "type": "ExternalUrl", "html_url": "{BASE}/courses/1001/modules/items/902", "external_url": "https://wiki.example.org/course" },
+      { "id": 903, "title": "Reading", "type": "SubHeader" }
+    ]
+  }
+]

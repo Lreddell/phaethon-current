@@ -881,39 +881,44 @@ export function cite(e: Evidence): string {
 }
 
 /** The scope maps of the courses this space sees, for the agent's prompt; null without courses. */
+/** One mapped course as the prompt and course_scope give it: topics in order, and what each exam covers. */
+export function mapSection(visible: Visible, seen: Seen, kept: [ScopeMap, boolean]): string {
+  const [map, fresh] = kept;
+  let s = `## ${map.name}${fresh ? "" : " (the course has changed since this was mapped)"}\n\nTopics, in the order taught:`;
+  for (const t of map.topics.filter((t) => !t.reference)) s += `\n- ${t.title}${sectionsSuffix(t)}`;
+  const reference = map.topics.filter((t) => t.reference).map((t) => `${t.title}${sectionsSuffix(t)}`);
+  if (reference.length) s += `\n\nIn the readings but never assigned, so reference only (not taught, never tested): ${reference.join("; ")}.`;
+  if (seen.state.material) {
+    const m = summarise(seen.state.material);
+    if (m.handwritingPages + m.unreadablePages + m.pictures > 0) s += `\n\nIts files: ${m.lines.join(" ")}`;
+  }
+  const said = stated(visible, seen);
+  for (const e of map.exams) {
+    const x = said.find((x) => examKey(x.exam) === examKey(e.title));
+    if (x) s += `\n\n${e.title}: the student says it covers: ${x.text} (from the student).`;
+    else if (e.known) {
+      s += `\n\n${scopeWords(e)}${e.date !== undefined ? ` (on ${e.date})` : ""}. Evidence: ${e.evidence.map(cite).join(" ")}`;
+      const out = map.topics.filter((t) => !e.includes.includes(t.id) && !t.reference).map((t) => t.title);
+      if (out.length) s += `\nNot on ${e.title}: ${out.join("; ")}.`;
+    } else s += `\n\n${e.title}: what it covers wasn't found in the materials. Don't guess; ask the student or point them to the announcements.`;
+  }
+  for (const x of said.filter((x) => !map.exams.some((e) => examKey(e.title) === examKey(x.exam)))) {
+    s += `\n\n${x.exam}: the student says it covers: ${x.text} (from the student).`;
+  }
+  return s;
+}
+
 export function promptSection(visible: Visible): string | null {
   const parts: string[] = [];
   for (const seen of visible.courses) {
     const kept = cached(visible, seen, null);
     if (!kept) {
       parts.push(
-        `## ${seen.state.name}\n\nNot mapped yet: Phaethon hasn't checked what this course's exams cover. Don't guess an exam's coverage; say where you looked (announcements, syllabus) and cite it.`,
+        `## ${seen.state.name}\n\nNot mapped yet: Phaethon hasn't checked what this course's exams cover. Before you plan study for one of its exams, say what an exam covers or teach for it, call course_scope with this course: it maps the course from its own files and lists every topic each exam covers and the files that teach it. Without it, don't guess an exam's coverage; say where you looked (announcements, syllabus) and cite it.`,
       );
       continue;
     }
-    const [map, fresh] = kept;
-    let s = `## ${map.name}${fresh ? "" : " (the course has changed since this was mapped)"}\n\nTopics, in the order taught:`;
-    for (const t of map.topics.filter((t) => !t.reference)) s += `\n- ${t.title}${sectionsSuffix(t)}`;
-    const reference = map.topics.filter((t) => t.reference).map((t) => `${t.title}${sectionsSuffix(t)}`);
-    if (reference.length) s += `\n\nIn the readings but never assigned, so reference only (not taught, never tested): ${reference.join("; ")}.`;
-    if (seen.state.material) {
-      const m = summarise(seen.state.material);
-      if (m.handwritingPages + m.unreadablePages + m.pictures > 0) s += `\n\nIts files: ${m.lines.join(" ")}`;
-    }
-    const said = stated(visible, seen);
-    for (const e of map.exams) {
-      const x = said.find((x) => examKey(x.exam) === examKey(e.title));
-      if (x) s += `\n\n${e.title}: the student says it covers: ${x.text} (from the student).`;
-      else if (e.known) {
-        s += `\n\n${scopeWords(e)}${e.date !== undefined ? ` (on ${e.date})` : ""}. Evidence: ${e.evidence.map(cite).join(" ")}`;
-        const out = map.topics.filter((t) => !e.includes.includes(t.id) && !t.reference).map((t) => t.title);
-        if (out.length) s += `\nNot on ${e.title}: ${out.join("; ")}.`;
-      } else s += `\n\n${e.title}: what it covers wasn't found in the materials. Don't guess; ask the student or point them to the announcements.`;
-    }
-    for (const x of said.filter((x) => !map.exams.some((e) => examKey(e.title) === examKey(x.exam)))) {
-      s += `\n\n${x.exam}: the student says it covers: ${x.text} (from the student).`;
-    }
-    parts.push(s);
+    parts.push(mapSection(visible, seen, kept));
   }
   if (!parts.length) return null;
   return (
@@ -921,7 +926,7 @@ export function promptSection(visible: Visible): string | null {
     "Stay inside these when you advise the user what to study or explain course material: never teach, quiz or recommend a topic, term or notation the course hasn't covered, and never stretch an exam past its scope. " +
     'Cite the course\'s own words for every claim about what a course covers or teaches, as [source: courses/<folder>/<file> "words copied exactly from that file"] (the file\'s path as it is under courses/, for a PDF the PDF\'s own name). ' +
     "Phaethon checks each citation against the file and shows the user whether it was found, so copy the words exactly and never cite what you haven't read. " +
-    "A quick check question while you explain is fine; a new practice set, practice test or flashcards is offered with a phaethon-study block instead of written in chat. Reviewing existing quizzes in chat is allowed, including reproducing their original questions and answer choices and explaining completed attempts. For new material, use the block with \"exam\" set when they are for an exam.\n\n" +
+    "A quick check question while you explain is fine when a tutor mode is on or the user asks for one; a new practice set, practice test or flashcards is offered with a phaethon-study block instead of written in chat, and a printable practice test (a PDF) is a file you make from the course's material within the exam's scope. Reviewing existing quizzes in chat is allowed, including reproducing their original questions and answer choices and explaining completed attempts. For new material, use the block with \"exam\" set when they are for an exam.\n\n" +
     parts.join("\n\n")
   );
 }

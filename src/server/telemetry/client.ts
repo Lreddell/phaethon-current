@@ -5,6 +5,7 @@ import { CHANNEL } from "#shared/channel.ts";
 import { appDataDir } from "../env.ts";
 import { redactText } from "./redact.ts";
 import {
+  isTelemetryUuid,
   MAX_REPORT_CHARS,
   parseTelemetryPayload,
   TELEMETRY_CATEGORIES,
@@ -29,6 +30,7 @@ export const OFF: TelemetryChoices = { usage: false, diagnostics: false, reports
 
 const MAX_QUEUED = 64;
 const MAX_QUEUED_BYTES = 512 * 1024;
+const COHORT_TTL_MS = 30 * 86_400_000;
 /** Read when each event is made: the core learns the app's version from the shell's hello, after this module loads. */
 function appVersion(): string {
   const v = process.env.PHAETHON_VERSION ?? "";
@@ -111,6 +113,12 @@ type Options = {
 };
 
 export class TelemetryClient {
+  private readonly sessionId = randomUUID();
+  private readonly startedAt = Date.now();
+  private readonly viewsVisited = new Set<string>();
+  private chatsSent = 0;
+  private actionsCount = 0;
+  private cohortCache?: { id: string; rotatesAt: number };
   private choices: Consent | null = null;
   /** Bumped each time a category is turned off; see `grant`. */
   private revocations: Record<TelemetryCategory, number> = { usage: 0, diagnostics: 0, reports: 0, traces: 0 };
@@ -126,6 +134,45 @@ export class TelemetryClient {
     return this.options.file?.() ?? path.join(appDataDir(), "telemetry-consent.json");
   }
 
+  private cohortFile(): string {
+    return path.join(path.dirname(this.file()), "telemetry-cohort.json");
+  }
+
+  private clearCohort(): void {
+    this.cohortCache = undefined;
+    try {
+      fs.rmSync(this.cohortFile(), { force: true });
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+
+  private readOrCreateCohortId(): string | undefined {
+    const now = Date.now();
+    if (this.cohortCache && this.cohortCache.rotatesAt > now) {
+      return this.cohortCache.id;
+    }
+    const file = this.cohortFile();
+    try {
+      const saved = JSON.parse(fs.readFileSync(file, "utf8")) as { v?: unknown; id?: unknown; rotatesAt?: unknown };
+      if (saved.v === 1 && isTelemetryUuid(saved.id) && typeof saved.rotatesAt === "number" && saved.rotatesAt > now) {
+        this.cohortCache = { id: saved.id, rotatesAt: saved.rotatesAt };
+        return saved.id;
+      }
+    } catch {
+      // Missing or invalid cohort file rotates cleanly below.
+    }
+    const next = { id: randomUUID(), rotatesAt: now + COHORT_TTL_MS };
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(file, JSON.stringify({ v: 1, ...next }), { mode: 0o600 });
+      this.cohortCache = next;
+      return next.id;
+    } catch {
+      return undefined;
+    }
+  }
+
   private endpoint(): string | null {
     return (this.options.endpoint ?? collectorEndpoint)();
   }
@@ -133,6 +180,15 @@ export class TelemetryClient {
   consent(): Consent {
     this.choices ??= this.load();
     return { ...this.choices };
+  }
+
+  sessionStats(): { durationMs: number; viewsVisited: number; chatsSent: number; actionsCount: number } {
+    return {
+      durationMs: Math.min(86_400_000, Math.max(0, Date.now() - this.startedAt)),
+      viewsVisited: Math.min(1_000, this.viewsVisited.size),
+      chatsSent: Math.min(10_000, this.chatsSent),
+      actionsCount: Math.min(100_000, this.actionsCount),
+    };
   }
 
   /** Missing, unreadable or malformed choices count as not yet made. */
@@ -152,6 +208,7 @@ export class TelemetryClient {
     const choices = parseChoices(value);
     if (!choices) throw new Error("Choose on or off for each privacy setting.");
     for (const c of TELEMETRY_CATEGORIES) if (!choices[c]) this.revoke(c);
+    if (!choices.usage) this.clearCohort();
     const file = this.file();
     const tmp = `${file}.${randomUUID()}.tmp`;
     try {
@@ -162,6 +219,7 @@ export class TelemetryClient {
       fs.rmSync(tmp, { force: true });
       // Nothing is sent until a save succeeds.
       for (const c of TELEMETRY_CATEGORIES) this.revoke(c);
+      this.clearCohort();
       this.choices = { ...OFF, configured: false };
       throw new Error("Couldn’t save your privacy choices. Collection is paused.");
     }
@@ -196,7 +254,20 @@ export class TelemetryClient {
     if (grant !== undefined && grant !== this.revocations[category]) return false;
     let payload: TelemetryPayload;
     try {
-      const candidate = { category, event, appVersion: appVersion(), platform: PLATFORM, data: redactData(category, data) };
+      const candidate: Record<string, unknown> = {
+        category,
+        event,
+        appVersion: appVersion(),
+        platform: PLATFORM,
+        data: redactData(category, data),
+      };
+      if (category === "usage" || category === "diagnostics") {
+        candidate.sessionId = this.sessionId;
+        if (this.consent().usage) {
+          const cohortId = this.readOrCreateCohortId();
+          if (cohortId) candidate.cohortId = cohortId;
+        }
+      }
       payload = parseTelemetryPayload(candidate);
     } catch {
       return false;
@@ -204,6 +275,13 @@ export class TelemetryClient {
     const bytes = Buffer.byteLength(JSON.stringify(payload));
     const queuedBytes = this.queue.reduce((sum, item) => sum + item.bytes, 0);
     if (this.queue.length >= MAX_QUEUED || queuedBytes + bytes > MAX_QUEUED_BYTES) return false;
+    if (payload.category === "usage") {
+      if (payload.event === "view_opened") this.viewsVisited.add(payload.data.view);
+      else if (payload.event === "action_completed") {
+        this.actionsCount++;
+        if (payload.data.action === "chat_sent") this.chatsSent++;
+      }
+    }
     this.queue.push({ payload, bytes, tries: 0, readyAt: 0 });
     this.schedule(0);
     return true;
@@ -265,6 +343,25 @@ export class TelemetryClient {
       this.queue = this.queue.filter((i) => i !== item);
     }
     if (this.queue.length) this.schedule(0);
+  }
+
+  /** Gives in-flight/queued events a short window to finish sending during graceful shutdown. */
+  async flush(timeoutMs = 1500): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!this.closed && Date.now() < deadline && (this.queue.length > 0 || this.sending)) {
+      if (!this.sending) {
+        if (this.queue.some((i) => i.readyAt <= Date.now())) {
+          clearTimeout(this.timer);
+          this.timer = undefined;
+          await this.sendNext();
+          continue;
+        }
+        // If all queued items are backed off past the flush deadline, stop spinning early.
+        if (this.queue.length > 0 && this.queue.every((i) => i.readyAt > deadline)) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    this.close();
   }
 
   close() {
