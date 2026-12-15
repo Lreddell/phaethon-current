@@ -12,6 +12,7 @@ export function zipPreview(bytes: Buffer): string {
   let at = bytes.readUInt32LE(end + 16);
   if (total === 0xffff || at + bytes.readUInt32LE(end + 12) !== end) return "";
   const names: string[] = [];
+  const seen = new Set<string>();
   const excerpts: string[] = [];
   let budget = 32 * 1024;
   for (let i = 0; i < Math.min(total, 100); i++) {
@@ -23,7 +24,11 @@ export function zipPreview(bytes: Buffer): string {
     const name = size <= 240 ? bytes.toString("utf8", at + 46, at + 46 + size) : "";
     at = next;
     if (!name || encrypted || /[\\:\x00-\x1f]/.test(name) || name.split("/").some((p) => !p || p.startsWith(".") || p === "__MACOSX")) continue;
+    if (seen.has(name) || name.includes("\ufffd") || /[\u202a-\u202e\u2066-\u2069]/.test(name)) continue;
+    seen.add(name);
     names.push(JSON.stringify(name));
+    // Do not spend model context on common local configuration and key files.
+    if (/(?:^|\/)(?:credentials?|secrets?|id_rsa|service[-_]?account|private[-_]?key)(?:[._-]|$)/i.test(name)) continue;
     if (excerpts.length >= 8 || budget <= 0 || !/\.(md|txt|csv|tsv|json|js|ts|tsx|py|c|cpp|java|rs|sql|html|css)$/i.test(name)) continue;
     const content = zipEntry(bytes, name, Math.min(budget, 16 * 1024));
     if (!content?.length || content.includes(0)) continue;
