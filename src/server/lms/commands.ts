@@ -1,3 +1,4 @@
+import { canvasSynced } from "./sync-notification.ts";
 import { isIuServiceHost } from "../core/iu-credentials.ts";
 import { spaceDir, vaultName } from "../core/vault.ts";
 import { canTrash } from "../files/manage.ts";
@@ -167,7 +168,7 @@ commands({
     return next;
   },
 
-  lms_auto_sync_now: async () => ({ summary: await runCanvasAutoSync({ notify: false }) }),
+  lms_auto_sync_now: async () => ({ summary: await runCanvasAutoSync() }),
 
   lms_connections: () => connections(),
 
@@ -212,6 +213,7 @@ commands({
     const schoolTag = schoolOfAddress(matched?.address);
     try {
       await withSessionRenewal(connection, () => importCourses(connection, ids, spaces, send, a.update === true), { interactive: true });
+      if (matched?.kind === "canvas" && !sawCancel && !sawError) canvasSynced(importedCourses, new Set(ids).size);
     } finally {
       const durationMs = Math.min(86_400_000, Math.round(performance.now() - started));
       const outcome = sawCancel ? "cancelled" : sawError && importedCourses === 0 ? "failed" : "succeeded";
