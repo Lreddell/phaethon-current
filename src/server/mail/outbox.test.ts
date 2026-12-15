@@ -7,6 +7,7 @@ import { ensureVault, spaceDir } from "../core/vault.ts";
 import { newPerson, readPerson } from "../people/people.ts";
 import { setConnectors, updateMailSettings, resolveAccount } from "./access.ts";
 import { FakeMail } from "./fake.ts";
+import { bindWorkspace, clearWorkspace } from "../workspace/workspace.ts";
 import { checkAttachments, createDraft, disarmAll, discardDraft, MAX_ATTACHMENT_BYTES, openDraft, readDraft, recoverOutbox, sendDraft, stopSend, updateDraft } from "./outbox.ts";
 import { decodeRef, encodeRef, guessProvider, pickMailbox } from "./types.ts";
 
@@ -188,7 +189,7 @@ describe("attachments", () => {
     put("files/a.txt", "a");
     fs.mkdirSync(path.join(spaceDir("school"), "files"), { recursive: true });
     fs.writeFileSync(path.join(spaceDir("school"), "files", "grades.txt"), "A");
-    expect(() => checkAttachments("work", ["/etc/hosts"])).toThrow(/must be a path inside this space/);
+    expect(() => checkAttachments("work", ["/etc/hosts"])).toThrow(/is outside this space, so it can’t be attached/);
     expect(() => checkAttachments("work", ["../school/files/grades.txt"])).toThrow(/must be a path inside this space/);
     expect(() => checkAttachments("work", [".phaethon/outbox"])).toThrow(/Phaethon's own state/);
     expect(() => checkAttachments("work", ["files/missing.pdf"])).toThrow(/does not exist/);
@@ -199,6 +200,32 @@ describe("attachments", () => {
     }
     // A refused attachment makes no draft.
     expect(() => createDraft("work", { ...fields, attachments: ["/etc/hosts"] }, { intent: "send" })).toThrow();
+  });
+
+  it("takes a file's full path, as coding agents give it, and copies one from the space's project folder in", () => {
+    put("files/report.pdf", "%PDF report");
+    const full = path.join(fs.realpathSync(spaceDir("work")), "files", "report.pdf");
+    expect(checkAttachments("work", [full])).toEqual([{ path: "files/report.pdf", name: "report.pdf", size: 11 }]);
+
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-project-"));
+    fs.mkdirSync(path.join(project, "out"));
+    fs.writeFileSync(path.join(project, "out", "slides.pdf"), "%PDF slides");
+    fs.writeFileSync(path.join(project, "README.md"), "# readme");
+    expect(() => checkAttachments("work", [path.join(project, "out", "slides.pdf")])).toThrow(/is outside this space/);
+    bindWorkspace("work", project);
+    try {
+      const got = checkAttachments("work", [path.join(project, "out", "slides.pdf"), "README.md"]);
+      expect(got.map((a) => a.name)).toEqual(["slides.pdf", "README.md"]);
+      for (const a of got) {
+        expect(a.path).toMatch(/^attachments\/\d{4}-\d{2}-\d{2}\//);
+        expect(fs.existsSync(path.join(spaceDir("work"), a.path))).toBe(true);
+      }
+      // Only that folder: the rest of the computer stays out.
+      expect(() => checkAttachments("work", ["/etc/hosts"])).toThrow(/is outside this space/);
+    } finally {
+      clearWorkspace("work", spaceDir("work"));
+      fs.rmSync(project, { recursive: true, force: true });
+    }
   });
 
   it("keeps to ten files and 20 MB together", () => {

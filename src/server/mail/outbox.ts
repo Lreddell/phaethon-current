@@ -7,7 +7,12 @@ import { Refusal, messageOf } from "../rpc/registry.ts";
 import { log } from "../log.ts";
 import { notifyLater } from "../background/background.ts";
 import { findByEmail, logInteraction, newPerson } from "../people/people.ts";
+import os from "node:os";
 import { resolveLocal } from "../agent/tools/files.ts";
+import { copyFilesIn } from "../attachments/attachments.ts";
+import { realpath } from "../core/fsx.ts";
+import { isFullAccess } from "../fullaccess/fullaccess.ts";
+import { workingDirFor } from "../workspace/workspace.ts";
 import { accountsFor, appOf, connector, readMailSettings, resolveAccount, senderFor } from "./access.ts";
 import { addressOf, decodeRef, isAddress, nameOf, type MailProvider, type Outgoing } from "./types.ts";
 
@@ -152,25 +157,70 @@ export function attachmentFile(space: string, rel: string): string {
   return resolveLocal({ space, root: spaceDir(space), once: [] }, rel, true).real;
 }
 
+/** `p` inside `root` (both real paths), as a path relative to it with "/" between parts; null when it isn't. */
+function inside(root: string, p: string): string | null {
+  const rel = path.relative(root, p);
+  return rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel.split(path.sep).join("/") : null;
+}
+
 /**
- * Files to attach, by their place in the space: each must be a file there,
- * at most ten of them and 20 MB together for an email (texts pass their own
- * limit). Repeats are dropped.
+ * Where a file to attach is. In the space: by its place there ("files/x.pdf")
+ * or by its full path, as coding agents give it. Outside it: only in the
+ * folder the space's coding agent works in (Settings › Spaces), or anywhere
+ * for a space with full access; those are copied into the space's
+ * attachments/ folder when the draft is saved.
+ */
+function placeOf(space: string, raw: string): { rel: string } | { outside: string } {
+  const given = raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(2)) : raw;
+  const root = realpath(spaceDir(space));
+  let project: string | null = null;
+  try {
+    project = workingDirFor(space);
+  } catch {
+    // A project folder that can't be used: only the space's own files.
+  }
+  if (!path.isAbsolute(given)) {
+    if (project && !fs.existsSync(path.join(root, given)) && fs.existsSync(path.join(project, given))) return placeOf(space, path.join(project, given));
+    return { rel: given };
+  }
+  let real: string;
+  try {
+    real = realpath(given);
+  } catch {
+    throw new Refusal(`"${raw}" doesn’t exist`);
+  }
+  const rel = inside(root, real);
+  if (rel) return { rel };
+  if ((project && inside(realpath(project), real)) || isFullAccess(space)) return { outside: real };
+  throw new Refusal(`"${raw}" is outside this space, so it can’t be attached. Save a copy in the space first (write it there, or ask the user to add it with the paperclip on the card)`);
+}
+
+/**
+ * Files to attach: each must be a file in the space (or one a coding agent may
+ * reach, copied in; see `placeOf`), at most ten of them and 20 MB together for
+ * an email (texts pass their own limit). Repeats are dropped.
  */
 export function checkAttachments(space: string, paths: readonly string[] | undefined, limits: { noun: string; maxBytes: number; tooBig: string } = { noun: "email", maxBytes: MAX_ATTACHMENT_BYTES, tooBig: "more than most mail services accept. Attach fewer, or share a link instead" }): DraftAttachment[] {
   const wanted = [...new Set((paths ?? []).map((p) => String(p).trim().replace(/^\.\//, "")).filter(Boolean))];
   if (wanted.length > MAX_ATTACHMENTS) throw new Refusal(`Attach at most ${MAX_ATTACHMENTS} files to one ${limits.noun}.`);
-  const out: DraftAttachment[] = [];
+  const found: ({ rel: string; real: string } | { outside: string; real: string })[] = [];
   let total = 0;
-  for (const rel of wanted) {
-    const real = attachmentFile(space, rel);
+  for (const want of wanted) {
+    const place = placeOf(space, want);
+    const real = "rel" in place ? attachmentFile(space, place.rel) : place.outside;
     const st = fs.statSync(real);
-    if (!st.isFile()) throw new Refusal(`"${rel}" is a folder; attach the files in it instead`);
+    if (!st.isFile()) throw new Refusal(`"${want}" is a folder; attach the files in it instead`);
     total += st.size;
     if (total > limits.maxBytes) throw new Refusal(`Those files are over ${limits.maxBytes / 1024 / 1024} MB together, ${limits.tooBig}`);
-    out.push({ path: rel, name: path.basename(real), size: st.size });
+    if (!found.some((f) => f.real === real)) found.push({ ...place, real });
   }
-  return out;
+  const copied = copyFilesIn(spaceDir(space), found.flatMap((f) => ("outside" in f ? [f.outside] : [])));
+  let next = 0;
+  return found.map((f) => {
+    const rel = "rel" in f ? f.rel : copied[next++]!;
+    const real = "rel" in f ? f.real : attachmentFile(space, rel);
+    return { path: rel, name: path.basename(real), size: fs.statSync(real).size };
+  });
 }
 
 // ---- Timers -------------------------------------------------------------------
