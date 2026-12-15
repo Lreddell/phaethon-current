@@ -1,3 +1,4 @@
+import { canvasSynced } from "./sync-notification.ts";
 import { notifyLater } from "../background/background.ts";
 import { isIuServiceHost } from "../core/iu-credentials.ts";
 import { host } from "../host.ts";
@@ -177,6 +178,10 @@ export async function runCanvasAutoSync(options: { signal?: AbortSignal; notify?
       body: needsDuoSignIn ? "Approve Duo or sign in again so Canvas can keep syncing." : "Sign in again so Canvas can keep syncing.",
       target: { kind: "settings", section: "courses" },
     });
+  }
+
+  if (!options.signal?.aborted && options.notify !== false && !needsSignInSites && !errorCount) {
+    canvasSynced(totalUpdatedCourses, canvasConnections.reduce((n, c) => n + c.courses.length, 0));
   }
 
   const durationMs = Math.min(86_400_000, Math.round(performance.now() - started));

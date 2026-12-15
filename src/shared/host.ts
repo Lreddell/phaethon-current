@@ -71,7 +71,7 @@ export type HostOp =
 /** Where a notification or a menu item takes you in the app. */
 export type AppTarget = { kind: "thread"; space: string; thread: string } | { kind: "settings"; section: string } | { kind: "space"; space: string; view?: string };
 
-export type NotificationKind = "reply" | "schedule" | "mail" | "reminder" | "digest" | "job";
+export type NotificationKind = "reply" | "schedule" | "mail" | "reminder" | "digest" | "job" | "canvas";
 
 export type AppNotification = {
   id: string;
