@@ -112,6 +112,17 @@ test("Settings › Messages: off until turned on, then each conversation shows w
   await expect(page.getByText("Agents can only write drafts.")).toBeVisible();
 });
 
+test("where Messages can't be read, Settings leaves Messages out instead of showing it as unavailable", async ({ page }) => {
+  test.skip(process.platform === "darwin", "a Mac has the Messages app");
+  core = await startCore();
+  await core.open(page);
+  await openSettings(page, "Mail & connectors");
+  const nav = page.getByRole("navigation", { name: "Settings" }).first();
+  await expect(nav.getByRole("button", { name: /^People( |$)/ })).toBeVisible();
+  await expect(nav.getByRole("button", { name: /^Messages( |$)/ })).toHaveCount(0);
+  await expect(page.getByText("Messages can only be read on a Mac.")).toHaveCount(0);
+});
+
 test("a text the agent was asked to send counts down; Stop stops it and Send sends it, logged on the person's card", async ({ page }) => {
   core = await startCore({
     setup: (home) => setupMessages(home, { enabled: true, access: { [DANA_CHAT]: ["school"], [GROUP]: ["school"] }, allowSend: true, sendDelaySeconds: 60 }),

@@ -16,7 +16,8 @@ import { LESSON_TOOLS, toolDefs, toolNamed } from "./tools/definitions.ts";
 import { activityTarget, label, parseCall } from "./tools/calls.ts";
 import { excerpt, parseQuery, search } from "./tools/search.ts";
 import { lineCount } from "./tools/files.ts";
-import { ACTIONS } from "./app-guide.ts";
+import { ACTIONS, offeredActions, PLACES } from "./app-guide.ts";
+import { messagesHere } from "../messages/here.ts";
 import type { Provider } from "../providers/types.ts";
 
 const env = tempHome();
@@ -180,7 +181,15 @@ describe("system prompt", () => {
     expect(a.stable).toContain("Length follows the material");
     expect(a.stable).not.toContain("keep replies short");
     expect(a.stable).toContain("# How your replies are shown");
-    for (const [id] of ACTIONS) expect(a.stable).toContain(`- ${id}: `);
+    for (const [id] of offeredActions()) expect(a.stable).toContain(`- ${id}: `);
+    // Settings › Messages and text drafts exist only where Messages can be read: a Mac.
+    const mac = messagesHere();
+    expect(mac).toBe(process.platform === "darwin" || Boolean(process.env.PHAETHON_MESSAGES_DB));
+    expect(ACTIONS.some(([id]) => id === "settings-messages")).toBe(true);
+    expect(a.stable.includes("- settings-messages: ")).toBe(mac);
+    expect(PLACES.includes("Messages (Mac only)")).toBe(mac);
+    expect(PLACES.includes("- Text drafts ")).toBe(mac);
+    expect(PLACES).toContain("- Email drafts ");
     expect(a.volatile.startsWith('This space is called "school".')).toBe(true);
     expect(a.volatile).toContain("The user's other spaces are: lab, work.");
     expect(a.volatile).toContain("This space has no standing access to other spaces.");

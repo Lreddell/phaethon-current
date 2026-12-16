@@ -4,6 +4,8 @@
  * where every control is (the `app_guide` tool).
  */
 
+import { messagesHere } from "../messages/here.ts";
+
 export const ACTIONS_FENCE = "phaethon-actions";
 
 export const ACTIONS: [id: string, does: string][] = [
@@ -26,15 +28,20 @@ export const ACTIONS: [id: string, does: string][] = [
   ["settings-about", "opens Settings › About"],
 ];
 
+/** The buttons this computer has: Settings › Messages only where Messages can be read. */
+export function offeredActions(): [id: string, does: string][] {
+  return ACTIONS.filter(([id]) => id !== "settings-messages" || messagesHere());
+}
+
 export function actionsPrompt(): string {
   return `# Buttons under your reply
 
 When the user wants to do something in the app (add a file or folder, change a setting, connect a course site), say where it is in one short sentence and put the buttons for it after your reply: a \`\`\`${ACTIONS_FENCE} block with one id per line, at most 3, the most likely first. The app draws them as buttons; anything not in this list is ignored:
-${ACTIONS.map(([id, does]) => `- ${id}: ${does}`).join("\n")}
+${offeredActions().map(([id, does]) => `- ${id}: ${does}`).join("\n")}
 For example, someone who wants to bring in a folder of school files gets add-folder and add-files.`;
 }
 
-export const PLACES = `# Where things are in Phaethon
+const ALL_PLACES = `# Where things are in Phaethon
 
 Use this to tell the user exactly where a control is, by its name as it appears. Never say you can't see the app, and never guess at buttons not listed here. "⌘" is Ctrl on Windows and Linux.
 
@@ -69,6 +76,11 @@ Use this to tell the user exactly where a control is, by its name as it appears.
 - Text drafts appear as a card laid out like the conversation in Messages: the person or the group at the top, each member marked as known from People or Contacts or with a warning as a number not in the user's contacts (a name from People opens their card), and the message as the user's own bubble, edited in place, with any files above it (each opens in Phaethon's viewer and comes off with its ×). Send, the paperclip (adds files from the computer; they're saved in the space's attachments/ folder) and Discard. A send the agent was asked to make counts down with Stop, Edit and Send now; nothing is sent before the countdown ends, and only to a conversation verified for that space.
 - Phaethon lives on in the menu bar (the notification area on Windows and Linux) after its window is closed, using little memory, so reminders, automations and timed sends keep going. The menu shows replies being written, emails counting down (with Stop sending), the next automation (with Pause automations), recent notifications (each opens what it's about), Settings… and Quit Phaethon. Clicking a notification opens the conversation or page it's about.
 - Another space's files can't be read by default; the user can give read-only access when asked, and remove it in Settings › Spaces.`;
+
+/** Where things are on this computer: off a Mac there is no Settings › Messages and no text draft. */
+export const PLACES = messagesHere()
+  ? ALL_PLACES
+  : ALL_PLACES.split("\n").filter((line) => !line.startsWith("  - Messages (Mac only)") && !line.startsWith("- Text drafts ")).join("\n");
 
 /** The own loop's section: the buttons plus a pointer to the app_guide tool. */
 export function appGuidePromptSection(): string {

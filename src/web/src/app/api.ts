@@ -72,7 +72,8 @@ export type SearchConversation = {
 
 export type SearchResults = { conversations: SearchConversation[]; truncated: boolean };
 
-export type CoreInfo = { version: string; platform: string; desktop: boolean };
+/** `messages`: whether the core's computer can read Messages (a Mac). Older cores leave it out. */
+export type CoreInfo = { version: string; platform: string; desktop: boolean; messages?: boolean };
 
 /** The parts of `settings_get` the shell reads; the assistant settings own the rest. */
 export type SettingsView = {

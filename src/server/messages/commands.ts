@@ -9,6 +9,7 @@ import { findByHandle, newPerson } from "../people/people.ts";
 import { forgetContacts } from "./contacts.ts";
 import { listChats, MessagesAccessError } from "./db.ts";
 import { messagesStatus, readMessagesSettings, toConversation, updateMessagesSettings, whoIs, type MessagesSettings } from "./access.ts";
+import { messagesHere } from "./here.ts";
 import { removeAttachments, saveFiles } from "../attachments/attachments.ts";
 import { MANUAL_DELAY_SECONDS, TEXT_LIMITS, discardText, disarmAllTexts, readText, recoverTexts, sendTextDraft, stopText, updateText } from "./outbox.ts";
 import { overLimit } from "../mail/outbox.ts";
@@ -49,7 +50,7 @@ commands({
         error = e instanceof MessagesAccessError ? e.message : `The conversations couldn’t be read: ${(e as Error).message}`;
       }
     }
-    return { settings, status, conversations, delays: SEND_DELAYS, ...(error ? { error } : {}), mac: process.platform === "darwin" || Boolean(process.env.PHAETHON_MESSAGES_DB) };
+    return { settings, status, conversations, delays: SEND_DELAYS, ...(error ? { error } : {}), mac: messagesHere() };
   },
 
   messages_settings_set: ({ patch }: { patch: Partial<Pick<MessagesSettings, "enabled" | "allowSend" | "sendDelaySeconds">> }) => {
