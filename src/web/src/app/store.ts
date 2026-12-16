@@ -15,7 +15,13 @@ import { mergeRefresh } from "./sidebar/paging";
  */
 
 export type View = "chat" | "files" | "study" | "grades" | "plan" | "courses";
-export type SettingsSection = "privacy" | "general" | "notifications" | "models" | "providers" | "agents" | "mcp" | "spaces" | "courses" | "memory" | "people" | "mail" | "messages" | "automations" | "appearance" | "about";
+
+export type SettingsSection =
+  | "privacy" | "general" | "notifications"
+  | "models" | "providers" | "agents" | "mcp"
+  | "spaces" | "courses" | "memory" | "people"
+  | "mail" | "messages"
+  | "automations" | "appearance" | "about";
 /** Where in a section Settings opens: a model brand and mode, or one person's card in People. */
 export type SettingsTarget = { brand?: string; mode?: "subscription" | "api"; person?: string };
 
