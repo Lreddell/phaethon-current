@@ -24,6 +24,21 @@ function existing(dir: string, folder: string) {
   return fs.readdirSync(dir, { withFileTypes: true }).find((e) => e.isDirectory() && e.name.endsWith(tag(folder)))?.name;
 }
 
+// Read just the header, including for older recordings without a duration.
+// A file moved or locked during a scan must not hide the rest of the library.
+function header(file: string): Pick<Transcript, "seconds" | "incomplete"> {
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const bytes = Buffer.alloc(1024);
+      const head = bytes.toString("utf8", 0, fs.readSync(fd, bytes, 0, bytes.length, 0));
+      const lines = head.split(/\r?\n/, 6);
+      const duration = lines[2]?.match(/ · Duration (\d{1,9}) s$/);
+      return { seconds: duration ? Number(duration[1]) : undefined, incomplete: lines[4] === "> Incomplete recording" };
+    } finally { fs.closeSync(fd); }
+  } catch { return {}; }
+}
+
 export function transcriptList(space: string): Transcript[] {
   const root = spaceDir(space);
   const dir = directory(root, ROOT);
@@ -31,7 +46,7 @@ export function transcriptList(space: string): Transcript[] {
   function scan(parent: string, prefix: string, folder: string) {
     for (const e of fs.readdirSync(parent, { withFileTypes: true })) {
       const m = /^(\d{4}-\d\d-\d\d) (\d\d)-(\d\d)-(\d\d) (.+)\.md$/.exec(e.name);
-      if (e.isFile() && m) all.push({ path: prefix + "/" + e.name, day: m[1], time: m[2]+":"+m[3]+":"+m[4], title: m[5], folder });
+      if (e.isFile() && m) all.push({ path: prefix + "/" + e.name, day: m[1], time: m[2]+":"+m[3]+":"+m[4], title: m[5], folder, ...header(path.join(parent, e.name)) });
     }
   }
   for (const [id, name] of Object.entries(folderRoots(space))) {
@@ -61,7 +76,7 @@ export function meetingWriter(info: RecordingInfo) {
   const now = new Date();
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join("-");
   const sub = notebook ? workingFolder(space, notebook) : "";
-  return (text: unknown, notes: unknown, finished: boolean) => {
+  return (text: unknown, notes: unknown, finished: boolean, seconds?: number) => {
     if (typeof text !== "string" || typeof notes !== "string" || text.length + notes.length > 2_000_000)
       throw new Refusal("This transcript is too long. Copy the text before closing.");
     if (spaceDir(space) !== root) throw new Refusal("The recording’s space changed.");
@@ -69,7 +84,8 @@ export function meetingWriter(info: RecordingInfo) {
     const parent = dir && directory(dir, ROOT, !saved);
     if (!parent) throw new Refusal("The transcript folder moved.");
     const file = saved?.file ?? path.join(parent, freeName(parent, `${day} ${time} ${name}.md`, false));
-    const body = [`# ${name}`, [day, time.replaceAll("-", ":"), notebook?.name].filter(Boolean).join(" · "),
+    const duration = typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds >= 0 ? `Duration ${seconds} s` : undefined;
+    const body = [`# ${name}`, [day, time.replaceAll("-", ":"), notebook?.name, duration].filter(Boolean).join(" · "),
       finished ? "> Recording complete" : "> Incomplete recording", notes.trim() && "## Notes\n\n" + notes.trim(),
       "## Transcript\n\n" + (text.trim() || "No speech recognized."),
       finished && "---\n\nEnd of transcript. Recording complete."].filter(Boolean).join("\n\n") + "\n";

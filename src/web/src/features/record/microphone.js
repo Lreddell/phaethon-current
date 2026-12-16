@@ -12,7 +12,7 @@ class LectureMicrophone extends AudioWorkletProcessor {
       this.paused = data !== "resume";
       if (data === "stop") {
         this.flush();
-        this.port.postMessage({ done: true });
+        this.port.postMessage({ done: true, seconds: this.elapsed / sampleRate });
       }
     };
   }
