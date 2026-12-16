@@ -1,3 +1,4 @@
+import { useFiling } from "@/features/record/folders";
 import { create } from "zustand";
 import type { AccessAnswer, AgentEvent, LessonAnswer } from "#shared/agent.ts";
 import { chatKey, DRAFT, openOf, useNav, useOpenThread } from "@/app/store";
@@ -290,7 +291,7 @@ export const useChats = create<Chats>((set, get) => {
         // The new chat becomes a conversation now that it has something in it.
         let id: string;
         try {
-          id = await chat.threadCreate(space);
+          id = await chat.threadCreate(space, useFiling.getState().drafts[space]);
         } catch (e) {
           const apply = onEvent(key);
           apply({ kind: "error", code: "storage", message: errorText(e) });

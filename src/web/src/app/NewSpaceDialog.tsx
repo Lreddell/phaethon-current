@@ -69,22 +69,7 @@ export function NewSpaceDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </div>
             <FieldError>{error}</FieldError>
           </div>
-          <div className="space-y-1.5">
-            <Label>Colour</Label>
-            <div className="flex gap-1.5">
-              {HUES.map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  aria-label={`Hue ${h}`}
-                  aria-pressed={h === hue}
-                  onClick={() => setHue(h)}
-                  className={cn("size-5 rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", h === hue && "ring-2 ring-foreground/60")}
-                  style={{ background: `oklch(0.62 0.14 ${h})` }}
-                />
-              ))}
-            </div>
-          </div>
+          <HuePicker hue={hue} setHue={setHue} />
           <ToggleRow
             className="rounded-card border px-4"
             icon={<Icon icon={icons.courses} />}
@@ -104,5 +89,26 @@ export function NewSpaceDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+export function HuePicker({ hue, setHue }: { hue: number; setHue: (hue: number) => void }) {
+  return (
+    <div className="space-y-1.5">
+      <Label>Colour</Label>
+      <div className="flex gap-1.5">
+        {HUES.map((h) => (
+          <button
+            key={h}
+            type="button"
+            aria-label={`Hue ${h}`}
+            aria-pressed={h === hue}
+            onClick={() => setHue(h)}
+            className={cn("size-5 rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", h === hue && "ring-2 ring-foreground/60")}
+            style={{ background: `oklch(0.62 0.14 ${h})` }}
+          />
+        ))}
+      </div>
+    </div>
   );
 }

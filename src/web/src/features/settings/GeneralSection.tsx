@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
 import { LETTER_ORDER, pointsOf } from "@/features/grades/lib/gpa";
+import { SpeechSetup } from "@/features/speech/SpeechSetup";
 import { usePrefs } from "./prefs";
 import { CopyButton, Loader, Row, SettingsGroup, SwitchRow, useLoad } from "./ui";
 
@@ -23,7 +24,7 @@ function Keys({ keys }: { keys: string[] }) {
 }
 
 function shortcuts(): { label: string; keys: string[] }[] {
-  const lastView = viewKeys(5).keys;
+  const lastView = viewKeys(6).keys;
   const firstView = viewKeys(0).keys;
   return [
     { label: "New chat", keys: keysFor("newChat").keys },
@@ -31,7 +32,7 @@ function shortcuts(): { label: string; keys: string[] }[] {
     { label: "Show or hide the sidebar", keys: keysFor("sidebar").keys },
     { label: "Open or close settings", keys: keysFor("settings").keys },
     { label: "Go to space 1–9", keys: [...spaceKeys(0).keys.slice(0, -1), "1–9"] },
-    { label: "Switch view (Chat, Files, Study, Grades, Plan, Courses)", keys: [...firstView.slice(0, -1), `${firstView.at(-1)}–${lastView.at(-1)}`] },
+    { label: "Switch view (Chat, Files, Study, Grades, Plan, Courses, Record)", keys: [...firstView.slice(0, -1), `${firstView.at(-1)}–${lastView.at(-1)}`] },
     { label: "Move between sidebar, page, and message box", keys: ["F6"] },
     { label: "Close settings, dialogs, and menus", keys: ["Esc"] },
   ];
@@ -70,6 +71,7 @@ export function GeneralSection() {
           </div>
         ))}
       </SettingsGroup>
+      <SpeechSetup />
     </>
   );
 }

@@ -6,6 +6,7 @@ import { studyPromptForCli } from "../study/prompt.ts";
 import { toUi } from "../threads/store.ts";
 import { FULL_ACCESS_NOTE } from "./cli.ts";
 import { profilesForPrompt } from "../memory/profile.ts";
+import { transcriptContext } from "../notebooks/transcripts.ts";
 import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
@@ -115,7 +116,7 @@ export function attachmentNote(attachments: Block[], spaceDir: string, external:
 const CLI_WEB_NOTE =
   "# Web lookup\n\nWhen external network access is restricted or you need live public information (campus policies, parking, hours, documentation), use Phaethon's read-only `web_search` and `web_fetch` tools, follow relevant links across pages when needed, and cite the exact URLs you read.";
 
-export function systemText(o: { space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean }): string {
+export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean }): string {
   const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_WEB_NOTE, appGuideCliSection()];
   // Live course updates: Phaethon's `course_updates` tool, where this space sees a course's announcements or due dates.
   try {
@@ -125,7 +126,7 @@ export function systemText(o: { space: string; spaceDir: string; workingDir: str
     // the course folders still answer
   }
   // Who the user is, and only the memories this message touches (the CLI has no memory tools; the daily review keeps memory current).
-  for (const f of [() => profilesForPrompt(o.space), () => memoryPromptSection(o.space, o.turn, { cli: true }), () => (mailEnabledFor(o.space) ? undefined : emailBlockPrompt(o.space))]) {
+  for (const f of [() => transcriptContext(o.space, o.thread), () => profilesForPrompt(o.space), () => memoryPromptSection(o.space, o.turn, { cli: true }), () => (mailEnabledFor(o.space) ? undefined : emailBlockPrompt(o.space))]) {
     try {
       const t = f();
       if (t) parts.push(t);

@@ -3,7 +3,7 @@ import { icons } from "@/components/icons";
 import type { View } from "./store";
 
 /**
- * A space's views, in order (⌥⌘1–6). Chat and Files are in every space; study
+ * A space's views, in order (⌥⌘1–7). Chat, Files and Record are in every space; study
  * tools appear only in spaces that have them. `keepAlive` views stay mounted (hidden) after their first visit,
  * so switching back keeps their scroll, drafts and loaded data; a view with
  * global key handlers (Study's review session) must not be kept alive.
@@ -15,4 +15,5 @@ export const VIEWS: { id: View; label: string; icon: IconData; edu: boolean; kee
   { id: "grades", label: "Grades", icon: icons.grades, edu: true, keepAlive: true },
   { id: "plan", label: "Plan", icon: icons.plan, edu: true, keepAlive: true },
   { id: "courses", label: "Courses", icon: icons.courses, edu: true, keepAlive: false },
+  { id: "record", label: "Record", icon: icons.mic, edu: false, keepAlive: true },
 ];
