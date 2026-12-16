@@ -25,6 +25,7 @@ const SECTION: Partial<Record<ChatActionId, SettingsSection>> = {
   "settings-memory": "memory",
   "settings-people": "people",
   "settings-mail": "mail",
+  "settings-calendar": "calendar",
   "settings-messages": "messages",
   "settings-automations": "automations",
   "settings-about": "about",
@@ -39,6 +40,7 @@ function icon(id: ChatActionId) {
   if (id === "settings-memory") return <Icon icon={icons.memory} />;
   if (id === "settings-people") return <Icon icon={icons.people} />;
   if (id === "settings-mail") return <Icon icon={icons.mail} />;
+  if (id === "settings-calendar") return <Icon icon={icons.event} />;
   if (id === "settings-messages") return <Icon icon={icons.message} />;
   if (id === "settings-automations") return <Icon icon={icons.automation} />;
   return <Icon icon={icons.settings} />;

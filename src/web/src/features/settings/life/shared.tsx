@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { AccessPicker, type PickerItem } from "@/features/courses/components/AccessPicker";
+import { relativeTime } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 /**
@@ -283,6 +284,11 @@ export function dayTime(ms: number, now = Date.now()): string {
     minute: "2-digit",
     ...(sameYear ? {} : { year: "numeric" }),
   });
+}
+
+/** When something happened: "5 min ago" within a day, then a day and time ("Yesterday 3:11 PM", "Dec 14, 3:11 PM"). */
+export function pastTime(ms: number, now = Date.now()): string {
+  return now - ms < DAY ? relativeTime(ms, now) : dayTime(ms, now);
 }
 
 /** "Nov 22", with the year when it isn't this one. */

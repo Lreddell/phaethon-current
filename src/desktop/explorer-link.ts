@@ -43,7 +43,8 @@ export class ExplorerLink {
         try { link = shell.readShortcutLink(file); }
         catch { corrupt = true; }
       }
-      const owned = !corrupt && link?.args === EXPLORER_FLAG && link.description === EXPLORER_SHORTCUT_DESCRIPTION &&
+      // The flag and exe identify it; earlier builds wrote a different description.
+      const owned = !corrupt && link?.args === EXPLORER_FLAG &&
         path.basename(link.target).toLowerCase() === path.basename(process.execPath).toLowerCase();
       if (stat && !owned && !corrupt) return { state: "unavailable", reason: "A different shortcut already uses Phaethon’s name in the Send to folder." };
       if (action === "disable") {

@@ -10,11 +10,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { relativeTime } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import { endText, type Run } from "#shared/course-import.ts";
+import { endText } from "#shared/course-import.ts";
+import { scopeRun, selectCourseRun } from "../lib/runs";
 import { visibleCourses } from "../lib/selection";
 import { whenText } from "../lib/sites";
 import type { LmsConnection } from "../lib/types";
-import { selectCourseRun, useCourses } from "../store";
+import { useCourses } from "../store";
 import { ConnectDialog } from "./ConnectDialog";
 import { CourseProgress } from "./ImportRun";
 
@@ -66,18 +67,7 @@ export function useChatCourseUpdate(space: SpaceView) {
   const status = updated ? `Canvas updated ${time}` : "Canvas update time unknown";
   const timestamp = updated ? `Oldest course update · ${whenText(updated, now)}` : status;
   const busy = run?.status === "running";
-  const rows = run?.courses.filter((row) => courses.some((c) => c.key === row.id));
-  const failed = rows?.find((row) => row.failed);
-  const canvasRun: Run | null = run?.update && rows?.length
-    ? run.autoSync
-      ? {
-          ...run, courses: rows, notes: [], school: "",
-          status: busy || run.status === "cancelled" ? run.status : failed ? "failed" : "done",
-          error: failed?.failed,
-          signInConnection: run.signInConnection && rows.some((row) => row.failed && row.id.startsWith(run.signInConnection + "/")) ? run.signInConnection : undefined,
-        }
-      : run.space === space.id && rows.length === run.courses.length ? run : null
-    : null;
+  const canvasRun = scopeRun(run, space.id, new Set(courses.map((c) => c.key)));
   const running = canvasRun?.status === "running";
   const completed = canvasRun?.courses.filter((c) => c.result || c.failed).length ?? 0;
   const runStatus = canvasRun && (running ? `${completed} of ${canvasRun.courses.length} courses` : endText(canvasRun));

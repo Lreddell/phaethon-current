@@ -168,7 +168,11 @@ commands({
     return next;
   },
 
-  lms_auto_sync_now: async () => ({ summary: await runCanvasAutoSync({ notify: false }) }),
+  // `started` says whether a pass ran, so the UI needn't read the summary's words.
+  lms_auto_sync_now: async () => {
+    const started = connections().some((c) => c.kind === "canvas" && c.courses.length > 0);
+    return { summary: await runCanvasAutoSync({ notify: false }), started };
+  },
   lms_auto_sync_cancel: (a: { key: unknown }) => cancelCanvasSync(a.key),
 
   lms_connections: () => connections(),

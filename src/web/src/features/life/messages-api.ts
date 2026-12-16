@@ -35,7 +35,6 @@ export type MessagesView = {
   conversations: Conversation[];
   delays: number[];
   error?: string;
-  mac: boolean;
 };
 
 export const messagesSettings = () => invoke<MessagesView>("messages_settings_get");

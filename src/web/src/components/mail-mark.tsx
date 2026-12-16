@@ -49,7 +49,8 @@ export function AppMark({ app, className }: { app: MailApp | "shortcuts"; classN
   );
 }
 
+/** The service an email went through, by the name people know it by. */
 export function appLabel(app: MailApp): string {
   return app === "apple-mail" ? "Apple Mail" : app === "outlook" || app === "outlook-win" ? "Outlook" :
-    app === "graph" ? "Microsoft Graph" : app === "google-mail" ? "Gmail" : app === "imap-smtp" ? "IMAP and SMTP" : "Test mail";
+    app === "graph" ? "Outlook" : app === "google-mail" ? "Gmail" : app === "imap-smtp" ? "your mail server" : "Test mail";
 }

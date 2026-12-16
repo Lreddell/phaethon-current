@@ -274,12 +274,7 @@ export function parseJson<T>(text: string): T {
   }
 }
 
-/**
- * GET a link out of the course (a publisher's PDF, an open textbook) without
- * any credential. https and http only, and only to the public internet: every
- * hop's host is resolved, every address checked, and the connection made to a
- * checked address (so a second DNS answer can't point it somewhere local).
- */
+// Pins the connection to the host's checked public address.
 async function publicLookup(url: URL): Promise<net.LookupFunction | undefined> {
   if (testing.loopback && isLoopbackHost(url)) return undefined;
   const pinned = await publicAddress(url);
@@ -290,6 +285,12 @@ async function publicLookup(url: URL): Promise<net.LookupFunction | undefined> {
   }) as unknown as net.LookupFunction;
 }
 
+/**
+ * GET a link out of the course (a publisher's PDF, an open textbook) without
+ * any credential. https and http only, and only to the public internet: every
+ * hop's host is resolved, every address checked, and the connection made to a
+ * checked address (so a second DNS answer can't point it somewhere local).
+ */
 export async function fetchExternal(url: URL, signal?: AbortSignal): Promise<HttpResponse> {
   let at = url;
   for (let hop = 0; hop < 6; hop++) {

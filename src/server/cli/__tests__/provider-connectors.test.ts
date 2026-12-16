@@ -60,7 +60,7 @@ describe("provider connectors", () => {
     } });
   });
 
-  it("only opens Codex apps in the Space and instance that allowed them", async () => {
+  it("only opens Codex apps in the space and instance that allowed them", async () => {
     const fs = await import("node:fs/promises");
     expect(providerConnectorAccess("school", "codex", "codex")).toEqual([]);
     setProviderConnectorAccess("school", "codex", "codex", "fixture-calendar", true);
@@ -76,6 +76,52 @@ describe("provider connectors", () => {
       });
     } finally {
       setProviderConnectorAccess("school", "codex", "codex", "fixture-calendar", false);
+    }
+  });
+
+  it("offers Claude connectors only in the space that allowed them", async () => {
+    const fs = await import("node:fs/promises");
+    const toolsOf = async (space: string) => {
+      const result = await send(request("claude", space, "listtools"));
+      expect(result.filter((event) => event.kind === "error")).toEqual([]);
+      const n = await fs.readFile(path.join(logDir, "count"), "utf8");
+      return JSON.parse(await fs.readFile(path.join(logDir, `tools-${n}.json`), "utf8")) as string[];
+    };
+    expect(await toolsOf("school")).not.toContain("list_claude_connectors");
+    setProviderConnectorAccess("school", "claude", "claude", "fixture-canvas", true);
+    try {
+      expect(await toolsOf("school")).toEqual(expect.arrayContaining(["list_claude_connectors", "read_claude_connector"]));
+      expect(await toolsOf("work")).not.toContain("list_claude_connectors");
+    } finally {
+      setProviderConnectorAccess("school", "claude", "claude", "fixture-canvas", false);
+    }
+  });
+
+  it("keeps grants in a readable file, moves the first format over, and won't overwrite a damaged file", async () => {
+    const fs = await import("node:fs");
+    const { appFiles, vaultRoot } = await import("../../core/vault.ts");
+    const { persistedPath } = await import("../../fullaccess/fullaccess.ts");
+    const file = appFiles.providerConnectors();
+    const vault = persistedPath(fs.realpathSync.native(vaultRoot()));
+    fs.writeFileSync(file, JSON.stringify({ [JSON.stringify([vault, "school", "codex", "codex"])]: ["calendar"], [JSON.stringify(["/elsewhere", "school", "claude", "claude"])]: ["drive"] }));
+    try {
+      expect(providerConnectorAccess("school", "codex", "codex")).toEqual(["calendar"]);
+      expect(providerConnectorAccess("work", "codex", "codex")).toEqual([]);
+      setProviderConnectorAccess("work", "claude", "claude", "fixture-canvas", true);
+      const text = fs.readFileSync(file, "utf8");
+      expect(text.endsWith("}\n")).toBe(true);
+      expect(JSON.parse(text)).toEqual({
+        [vault]: { school: { "codex:codex": ["calendar"] }, work: { "claude:claude": ["fixture-canvas"] } },
+        "/elsewhere": { school: { "claude:claude": ["drive"] } },
+      });
+      expect(providerConnectorAccess("school", "codex", "codex")).toEqual(["calendar"]);
+
+      fs.writeFileSync(file, "{ not json");
+      expect(providerConnectorAccess("school", "codex", "codex")).toEqual([]);
+      expect(() => setProviderConnectorAccess("school", "codex", "codex", "calendar", true)).toThrow("won’t change it");
+      expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+    } finally {
+      fs.rmSync(file, { force: true });
     }
   });
 

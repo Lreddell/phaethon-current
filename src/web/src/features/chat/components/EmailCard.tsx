@@ -35,6 +35,7 @@ import {
   type Draft,
   type DraftPatch,
   type MailAccount,
+  type MailApp,
   type PersonListed,
 } from "@/features/life/api";
 
@@ -214,7 +215,8 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
   const pause = () => run("pause", () => updateDraft(space, draftId, {}), "Couldn’t pause the send");
 
   const total = d.sendAt !== undefined ? Math.max(1, d.sendAt - d.updated) : 1;
-  const gmail = d.account.startsWith("google-mail:");
+  const app = d.account.split(":")[0] as MailApp;
+  const gmail = app === "google-mail";
   const cloud = gmail || d.account.startsWith("graph:");
   const acceptanceProvider = gmail ? "Gmail" : "Microsoft";
   const status =
@@ -237,6 +239,8 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
                   : "Draft";
   const account = accounts.find((a) => a.key === d.account);
   const fromAddress = /<([^>]+)>/.exec(d.sender)?.[1] ?? d.sender;
+  // An account that can't send offers its other way out (mailbox drafts, the mail app) as the main button instead of a dead Send.
+  const canSend = account?.canSend !== false && (!cloud || account?.canSend === true);
 
   if (d.status === "discarded") {
     return (
@@ -263,9 +267,9 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
               <Spinner size="sm" className="text-muted-foreground" />
             ) : (
               // The account's own mark is on the right, beside its address; here, only what state it's in.
-              <Icon icon={d.status === "sent" ? icons.done : d.status === "failed" ? icons.failed : icons.mail} className={cn("size-4 shrink-0", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground")} />
+              <Icon icon={d.status === "sent" ? icons.done : d.status === "failed" ? icons.failed : d.status === "uncertain" ? icons.warning : icons.mail} className={cn("size-4 shrink-0", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : d.status === "uncertain" ? "text-warning-foreground" : "text-muted-foreground")} />
             )}
-            <span className={cn("shrink-0 font-medium text-sm", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : d.status === "scheduled" ? "text-primary" : "text-foreground")} data-slot="draft-status">
+            <span className={cn("shrink-0 font-medium text-sm", d.status === "sent" ? "text-success-foreground" : d.status === "failed" ? "text-destructive-foreground" : d.status === "uncertain" ? "text-warning-foreground" : d.status === "scheduled" ? "text-primary" : "text-foreground")} data-slot="draft-status">
               {d.status === "scheduled" ? <LiveFigures text={status} /> : status}
             </span>
             {spaceName ? (
@@ -293,7 +297,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
               </MenuPopup>
             </Menu>
           ) : (
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs" title={`${d.accountName} via ${appLabel(d.account.split(":")[0] as Parameters<typeof appLabel>[0])}`}>
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs" title={`${d.accountName} via ${appLabel(app)}`}>
               <MailMark provider={d.provider} className="size-4" />
               <span className="truncate">{fromAddress}</span>
             </span>
@@ -402,7 +406,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
           </div>
         ) : null}
         {(d.note && (d.status === "draft" || d.status === "sent")) || ((d.status === "failed" || d.status === "uncertain") && d.error) ? (
-          <p className={cn("border-t px-4 py-2 text-xs", d.error ? "text-destructive-foreground" : "text-muted-foreground")}>{d.error ?? d.note}</p>
+          <p className={cn("border-t px-4 py-2 text-xs", d.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground")}>{d.error ?? d.note}</p>
         ) : null}
 
         <ActionBar>
@@ -422,16 +426,18 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
             </>
           ) : editable ? (
             <>
-              <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy || account?.canSend === false || (cloud && account?.canSend !== true)} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a.toLowerCase())?.name ?? a).join(", ")}` : "Send (add a recipient first)"}>
-                <Icon icon={icons.mailSend} />
-                {d.status === "failed" ? "Try again" : "Send"}
-              </Button>
+              {canSend ? (
+                <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a.toLowerCase())?.name ?? a).join(", ")}` : "Send (add a recipient first)"}>
+                  <Icon icon={icons.mailSend} />
+                  {d.status === "failed" ? "Try again" : "Send"}
+                </Button>
+              ) : null}
               {account?.canOpen !== false && (!cloud || account?.canOpen === true) ? (
-                <Button size="sm" variant="ghost" pending={busy === "open"} onClick={() => void run("open", async () => (await flush(), openDraft(space, draftId)), "Couldn’t hand the draft to the provider")}>
+                <Button size="sm" variant={canSend ? "ghost" : "default"} pending={busy === "open"} onClick={() => void run("open", async () => (await flush(), openDraft(space, draftId)), "Couldn’t hand the draft to the provider")}>
                   {cloud ? "Save to mailbox drafts" : "Open in Mail"}
                 </Button>
               ) : null}
-              {account?.canSend === false && <Button size="sm" variant="link" onClick={() => openSettings("mail")}>Enable sending in Settings</Button>}
+              {account?.canSend === false && <Button size="sm" variant="link" onClick={() => openSettings("mail", { brand: app })}>Allow sending in Settings</Button>}
               {custom === null ? (
                 <Menu>
                   <MenuTrigger render={<Button size="sm" variant="ghost-muted" pending={busy === "review" || busy === "tone"} />}>
@@ -476,9 +482,13 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
               </span>
             </>
           ) : d.status === "sent" ? (
-            <span className="text-muted-foreground text-xs">
-              {d.acceptedByProvider ? `${acceptanceProvider} accepted the request. Check the mailbox’s Sent folder for the message.` : `Sent from ${fromAddress} via ${appLabel(d.account.split(":")[0] as Parameters<typeof appLabel>[0])}`}
-            </span>
+            <span className="text-muted-foreground text-xs">Sent from {fromAddress} via {appLabel(app)}</span>
+          ) : d.status === "uncertain" ? (
+            // Nothing can be sent again from here; a copy is what composing it again needs once Sent has been checked.
+            <Button size="sm" variant="ghost" onClick={() => void copyText(`Subject: ${d.subject}\n\n${d.body}`, "Email copied")}>
+              <Icon icon={icons.copy} />
+              Copy email
+            </Button>
           ) : d.status === "sending" ? (
             <span className="text-muted-foreground text-xs">Sending…</span>
           ) : null}

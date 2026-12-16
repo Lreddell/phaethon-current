@@ -1,4 +1,4 @@
-import { useFiling } from "@/features/record/folders";
+import { useFiling } from "@/features/folders/folders";
 import { create } from "zustand";
 import type { AccessAnswer, AgentEvent, LessonAnswer } from "#shared/agent.ts";
 import { chatKey, DRAFT, openOf, useNav, useOpenThread } from "@/app/store";

@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { mailCredentialService, mailCredentialSlot } from "../shared/mail-credential.ts";
 
 type Method = "IMAP" | "SMTP";
 const windows = String.raw`
@@ -65,10 +64,11 @@ function mailPromptProgram(): string | undefined {
 export function mailPromptAvailable(): boolean { return Boolean(mailPromptProgram()); }
 
 let pending = false;
-export async function askMailCredential(user: string, server: string, method: Method, ticket: string, owner?: Buffer): Promise<boolean> {
+/** Asks for an app password in the system's own prompt. Resolves with it, or null when the person cancels; the core keeps it. */
+export async function askMailCredential(user: string, server: string, method: Method, owner?: Buffer): Promise<string | null> {
   const program = mailPromptProgram();
   if (!program || pending || typeof user !== "string" || user.length > 200 || !/^[^\s\x00-\x1f]+$/.test(user) ||
-    !/^[a-z0-9.-]{1,150}$/.test(server) || (method !== "IMAP" && method !== "SMTP") || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ticket))
+    !/^[a-z0-9.-]{1,150}$/.test(server) || (method !== "IMAP" && method !== "SMTP"))
     throw new Error("The secure mail credential prompt is unavailable.");
   pending = true;
   try {
@@ -89,18 +89,8 @@ export async function askMailCredential(user: string, server: string, method: Me
         child.stdin?.end(JSON.stringify({ user, server, method, owner: hwnd.toString() }));
       } else child.stdin?.end();
     });
-    if (!secret) return false;
+    if (!secret) return null;
     if (secret.length > 256 || /[\x00-\x1f\x7f]/.test(secret)) throw new Error("Use a provider-issued app password with up to 256 printable characters.");
-    try {
-      const { Entry } = await import("@napi-rs/keyring");
-      const slot = new Entry(mailCredentialService, mailCredentialSlot);
-      slot.setPassword(JSON.stringify({ ticket, secret }));
-      // The core consumes the entry immediately. Expire it if that process exited during the prompt.
-      setTimeout(() => {
-        try { if (JSON.parse(slot.getPassword() ?? "null")?.ticket === ticket) slot.deletePassword(); }
-        catch { /* The next request clears any stale entry before opening a prompt. */ }
-      }, 120_000).unref();
-    } catch { throw new Error("The system keychain couldn’t receive this app password."); }
-    return true;
+    return secret;
   } finally { pending = false; }
 }

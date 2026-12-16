@@ -326,7 +326,7 @@ export const drive: Driver = async (gc, ctx, emit) => {
       } catch {
         if (signal.aborted) return await stop();
         threadParams.config = { "features.apps": false };
-        emit({ kind: "progress", text: "Codex couldn’t load the selected apps. Check Settings → Mail & connectors or update Codex." });
+        emit({ kind: "progress", text: "Codex couldn’t load the selected apps. Check Settings › Mail & connectors or update Codex." });
       }
     }
     if (ctx.fullAccess) threadParams.sandbox = "danger-full-access";

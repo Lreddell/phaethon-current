@@ -7,20 +7,19 @@ import { ContextMenu, ContextMenuItem, ContextMenuPopup, ContextMenuSeparator, C
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { RowHighlight } from "@/components/ui/row-highlight";
 import { useChatDrag } from "./use-chat-drag";
-import { useFolders, folderKey, showDialog, useFiling, foldersKey } from "@/features/record/folders";
-import { FolderRow } from "@/features/record/FolderControls";
+import { expand, expandOnly, folderKey, foldersKey, foldFolders, openPanel, useFiling } from "@/features/folders/folders";
 import { useCourses } from "@/features/courses/store";
 import { invalidate } from "@/lib/query";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
-import { SidebarMenuAction, SidebarMenuButton, SidebarContent, SidebarMenuSkeleton } from "@/components/ui/sidebar";
+import { SidebarMenuButton, SidebarContent, SidebarMenuSkeleton } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { SpaceView } from "../api";
 import { DRAFT, THREAD_PAGE, useNav, type ThreadList, type ThreadRow } from "../store";
 import type { ThreadFilter } from "./filter";
-import { foldTitle, LABEL, layoutSpaces, revealOffset, ROW, STICKY, STICKY_SINGLE, threadKey, type Item, type Layout, type SpaceInput } from "./layout";
+import { foldTitle, LABEL, layoutSpaces, revealOffset, ROW, STICKY, STICKY_SINGLE, threadKey, type FolderBlock, type Item, type Layout, type SpaceInput } from "./layout";
 import { ListContext, type ListContextValue } from "./list-context";
-import { LoaderRow, RowSlot, ThreadMenuItems, type LoaderMode } from "./rows";
+import { FolderMenuItems, FolderRow, LoaderRow, NESTED_INDENT, RowSlot, ThreadMenuItems, useSpaceFolders, type LoaderMode } from "./rows";
 import { SpaceHeader, SpaceMenuItems } from "./space-header";
 
 /**
@@ -113,6 +112,7 @@ function ItemMenu({ itemKey, layout, spaces, context }: { itemKey: string; layou
   const Item = context ? ContextMenuItem : MenuItem;
   const Separator = context ? ContextMenuSeparator : MenuSeparator;
   if (it?.kind === "row") return <ThreadMenuItems itemKey={itemKey} space={it.space} thread={it.thread!} Item={Item} Separator={Separator} />;
+  if (it?.kind === "folder") return <FolderMenuItems space={it.space} folder={it.folder!} Item={Item} Separator={Separator} />;
   const space = it?.kind === "space" ? spaces.find((s) => s.id === it.space) : undefined;
   return space ? <SpaceMenuItems space={space} Item={Item} /> : null;
 }
@@ -148,9 +148,12 @@ export function SpacesList({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const singleSpaceId = single && spaces.length === 1 ? spaces[0]!.id : null;
-  const drag = useChatDrag(scrollRef, singleSpaceId);
+  const drop = useChatDrag(scrollRef, singleSpaceId);
   const expanded = useFiling((s) => s.expanded);
-  const folderList = useFolders(singleSpaceId).data;
+  const foldedFolders = useFiling((s) => s.folded);
+  const used = useFiling((s) => s.used);
+  const draftIn = useFiling((s) => (singleSpaceId ? s.drafts[singleSpaceId] || undefined : undefined));
+  const spaceFolders = useSpaceFolders(singleSpaceId);
   const access = useCourses((s) => s.access.data);
   useEffect(() => {
     if (singleSpaceId && access) invalidate(foldersKey(singleSpaceId));
@@ -169,6 +172,31 @@ export function SpacesList({
   const loadThreads = useNav((s) => s.loadThreads);
   const loadMoreThreads = useNav((s) => s.loadMoreThreads);
   const today = useToday();
+
+  // ---- Folders: what the space has on show decides which folder is current (listed first, kept open).
+  const openHere = singleSpaceId ? open[singleSpaceId] : undefined;
+  /** The folder of the last draft, for its conversation while the core's folder list catches up after the first message. */
+  const lastDraftIn = useRef<string | undefined>(undefined);
+  if (openHere === DRAFT) lastDraftIn.current = draftIn;
+  const openRow = openHere && openHere !== DRAFT ? singleThread?.data?.find((t) => t.id === openHere) : undefined;
+  const currentFolder =
+    openHere === DRAFT ? draftIn : openHere ? (spaceFolders.chats?.[openHere] ?? (openRow?.optimistic ? lastDraftIn.current : undefined)) : undefined;
+  // Moving to something else folds the folders not in use and opens the current one; a folder opened by hand stays open until then.
+  const lastAt = useRef<string | undefined>(undefined);
+  const openedFor = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!singleSpaceId || !openHere) return;
+    const at = openHere === DRAFT ? `draft:${draftIn ?? ""}` : openHere;
+    const moved = lastAt.current !== undefined && lastAt.current !== at;
+    lastAt.current = at;
+    if (moved) {
+      expandOnly(singleSpaceId, currentFolder);
+      openedFor.current = currentFolder ? at : undefined;
+    } else if (currentFolder && openedFor.current !== at) {
+      expand(singleSpaceId, currentFolder);
+      openedFor.current = at;
+    }
+  }, [singleSpaceId, openHere, draftIn, currentFolder]);
   const filtering = !!query;
   /** What sticks at the top of the list and covers the rows under it. */
   const sticky = single ? STICKY_SINGLE : STICKY;
@@ -193,17 +221,30 @@ export function SpacesList({
       if (!filtering) {
         // Only the loaded pages are listed; the core's total counts the rest (rows the UI added itself aren't in it yet).
         const added = data.reduce((n, t) => n + (t.optimistic ? 1 : 0), 0);
-        const folders = single ? (folderList?.items ?? []).filter((f) => !f.course || sp.educationEnabled) : undefined;
-        const groups = new Map(folders?.map((f) => [f.id, { folder: f, open: !!expanded[folderKey(sp.id, f.id)], rows: [] as ThreadRow[] }]));
-        const rows = data.filter((t) => !groups.has(folderList?.chats[t.id] ?? ""));
-        if (folders && folderList) {
-          for (const t of unique([...data, ...folderList.rows])) {
-            const id = folderList.chats[t.id];
-            if (id && groups.get(id)?.open) groups.get(id)!.rows.push(t);
-          }
+        // One space on its own lists its folders first; their conversations are listed under them, not by date.
+        const chats = spaceFolders.chats;
+        const filed = new Map(single && chats ? spaceFolders.items.map((f) => [f.id, [] as ThreadRow[]]) : []);
+        const rows = data.filter((t) => !filed.has(chats?.[t.id] ?? ""));
+        let folders: FolderBlock | undefined;
+        if (filed.size && chats) {
+          const counts = new Map<string, number>();
+          for (const id of Object.values(chats)) counts.set(id, (counts.get(id) ?? 0) + 1);
+          for (const t of unique([...data, ...(spaceFolders.rows ?? NO_ROWS)])) filed.get(chats[t.id] ?? "")?.push(t);
+          folders = {
+            items: spaceFolders.items.map((f) => ({
+              folder: f,
+              open: !!expanded[folderKey(sp.id, f.id)],
+              rows: filed.get(f.id)!,
+              count: counts.get(f.id) ?? 0,
+              used: used[folderKey(sp.id, f.id)] ?? 0,
+            })),
+            current: currentFolder,
+            openThread: openHere !== DRAFT ? openHere : undefined,
+            folded: !!foldedFolders[sp.id],
+          };
         }
         out.push({
-          folders: folders ? [...groups.values()] : undefined,
+          folders,
           id: sp.id,
           collapsed: !single && !!collapsed[sp.id],
           status: list?.data ? "ready" : list?.error ? "error" : "loading",
@@ -243,7 +284,7 @@ export function SpacesList({
       });
     }
     return out;
-  }, [spaces, threads, collapsed, filtering, query, filter.results, single, folderList, expanded]);
+  }, [spaces, threads, collapsed, filtering, query, filter.results, single, spaceFolders, expanded, used, foldedFolders, currentFolder, openHere]);
   useEffect(() => {
     shownRef.current = new Set(inputs.map((i) => i.id));
   }, [inputs]);
@@ -436,13 +477,26 @@ export function SpacesList({
     const el = scrollRef.current;
     if (!k || !el || !chatSpace) return;
     let i = layout.index.get(k);
-    // Folded away, the space's own row stands in for it.
+    // Folded away, the space's own row stands in for it; a folder stands in for its conversations it doesn't list.
     if (i === undefined && collapsed[chatSpace] && !filtering) i = layout.index.get(`space:${chatSpace}`);
+    if (i === undefined && currentFolder) i = layout.index.get(`folder:${currentFolder}`);
     if (i === undefined) return;
     pending.current = null;
     const off = revealOffset(items[i]!, el.scrollTop, el.clientHeight, "nearest", sticky);
     if (off !== null) el.scrollTop = off;
-  }, [target, layout, items, chatSpace, collapsed, filtering, sticky]);
+  }, [target, layout, items, chatSpace, collapsed, filtering, sticky, currentFolder]);
+
+  // ---- A folder just made scrolls into view once it is listed.
+  const reveal = useFiling((s) => s.reveal);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!reveal || !singleSpaceId || !el || !reveal.startsWith(singleSpaceId + "/")) return;
+    const i = layout.index.get(`folder:${reveal.slice(singleSpaceId.length + 1)}`);
+    if (i === undefined) return;
+    useFiling.setState({ reveal: null });
+    const off = revealOffset(items[i]!, el.scrollTop, el.clientHeight, "nearest", sticky);
+    if (off !== null) el.scrollTop = off;
+  }, [reveal, singleSpaceId, layout, items, sticky]);
 
   // ---- A new filter starts at the top; clearing it goes back to the open conversation.
   const lastQuery = useRef(query);
@@ -477,9 +531,15 @@ export function SpacesList({
     if (el) el.focus({ preventScroll: true });
     setFocusTo(null);
   }, [focusTo]);
-  /** Space rows, folders, folder new-chat rows, conversations, and a "Show older" row. */
+  /** Space rows, the Folders label, folders and their "All" rows, conversations, and a "Show older" row. */
   const focusable = (it: Item | undefined) =>
-    it?.kind === "space" || it?.kind === "folder" || it?.kind === "newChat" || it?.kind === "row" || (it?.kind === "loader" && loaderMode(it.section) === "more");
+    it?.kind === "space" ||
+    (it?.kind === "label" && it.key.endsWith(":folders")) ||
+    it?.kind === "folder" ||
+    it?.kind === "allChats" ||
+    it?.kind === "allFolders" ||
+    it?.kind === "row" ||
+    (it?.kind === "loader" && loaderMode(it.section) === "more");
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     if ((e.target as HTMLElement).tagName === "INPUT") return;
@@ -502,7 +562,7 @@ export function SpacesList({
       return items.some((x) => x.kind === "row");
     },
     focusFirst(rowsOnly) {
-      const i = items.findIndex((it) => (rowsOnly ? it.kind === "row" : it.kind === "row" || it.kind === "space" || it.kind === "folder" || it.kind === "newChat"));
+      const i = items.findIndex((it) => (rowsOnly ? it.kind === "row" : it.kind !== "label" && it.kind !== "loader" && focusable(it)));
       if (i !== -1) focusItem(i);
     },
     openFirst() {
@@ -652,8 +712,12 @@ export function SpacesList({
   }
   const chatOn = (space: string) => activeSpace === space && !settingsOpen && view === "chat";
   // The open conversation's row, for the one selected fill that glides between rows (it sits in the scrolling content, so scrolling never moves it).
-  const selectedAt = target ? layout.index.get(target) : undefined;
-  const selected = selectedAt !== undefined && items[selectedAt]?.kind === "row" ? items[selectedAt]! : null;
+  // Its folder stands in for a conversation the folder doesn't list, and is the row selected while the folder's own page is open.
+  const folderOn = !!singleSpaceId && chatOn(singleSpaceId) && !!currentFolder;
+  const selectedKey = target && layout.index.has(target) ? target : folderOn ? `folder:${currentFolder}` : null;
+  const selectedAt = selectedKey ? layout.index.get(selectedKey) : undefined;
+  const selected = selectedAt !== undefined && (items[selectedAt]?.kind === "row" || items[selectedAt]?.kind === "folder") ? items[selectedAt]! : null;
+  const selectedNested = selected?.kind === "row" && !!selected.folder;
   // The rows rendered now, as ghosts-to-be should they be deleted before the next render.
   const rowsNow = new Map<string, Ghost>();
 
@@ -661,24 +725,22 @@ export function SpacesList({
   return (
     <ListContext value={ctx}>
       <TruncateTips suppressed={menuFor !== null || contextFor !== null} hideRef={hideTip} anchorOf={tipAnchor}>
+      {/* The gap under the rows above sits outside the scroller, so a stuck label sits exactly where it rests. */}
+      <div className={cn("flex min-h-0 flex-1 flex-col", single && "mt-3")}>
       <SidebarContent
         scrollRef={scrollRef}
         fade="end"
-        className={cn("px-2 pb-3", single && "mt-3")}
+        className="px-2 pb-3"
         onKeyDown={onKeyDown}
-        onFocus={(e) => setFocused((e.target as HTMLElement).closest<HTMLElement>("[data-item-key]")?.dataset.itemKey ?? null)}
+        onFocus={(e) => {
+          setFocused((e.target as HTMLElement).closest<HTMLElement>("[data-item-key]")?.dataset.itemKey ?? null);
+          // The row just focused (a click on a folder that then opens) is what holds still, not the one focused before.
+          captureAnchor();
+        }}
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(null);
         }}
       >
-        {drag.canUnfile && (
-          <div className="sticky top-0 z-30 mb-1.5 bg-sidebar pt-0.5 pb-1">
-            <div data-chat-folder="" data-chat-unfile="" className={cn("flex h-7 items-center justify-center rounded-md border bg-sidebar text-xs transition-colors motion-safe:animate-in motion-safe:fade-in",
-              drag.target === "" ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground")}>
-              Move to chat history
-            </div>
-          </div>
-        )}
         {filtering && !items.length ? <p className="flex h-7 items-center pl-8 text-subtle-foreground text-xs">No chats match “{query}”</p> : null}
         <ContextMenu open={contextFor !== null} onOpenChange={(o) => setContextFor(o ? contextTarget.current : null)}>
           <ContextMenuTrigger
@@ -697,12 +759,14 @@ export function SpacesList({
               }
               const key = t.closest<HTMLElement>("[data-item-key]")?.dataset.itemKey ?? null;
               const i = key ? layout.index.get(key) : undefined;
-              contextTarget.current = i !== undefined && (items[i]!.kind === "row" || items[i]!.kind === "space") ? key : null;
+              contextTarget.current = i !== undefined && (items[i]!.kind === "row" || items[i]!.kind === "space" || items[i]!.kind === "folder") ? key : null;
             }}
           >
             <RowHighlight
-              id={selected ? target : null}
-              box={selected ? { top: selected.start, height: ROW - 1 } : null}
+              id={selected ? selected.key : null}
+              // A folder's conversations are indented under it, and so is their fill.
+              box={selected ? { top: selected.start, height: ROW - 1, left: selectedNested ? NESTED_INDENT : undefined } : null}
+              className={selectedNested ? "right-0" : undefined}
               instant={instant || entering}
               slide
               data-enter=""
@@ -744,34 +808,84 @@ export function SpacesList({
                                   <div
                                     aria-hidden={b.key !== "folders"}
                                     data-slot="sidebar-group-sticky"
+                                    data-item-key={b.key === "folders" ? label.key : undefined}
                                     data-enter=""
                                     data-next={nextAt ?? ""}
                                     style={{ "--i": enterStep(b.start) } as CSSProperties}
-                                    className={cn("sticky z-10 flex h-7 items-center pl-8 type-label", single ? "top-0" : "top-7")}
+                                    // Labels start at the list's edge, where the rows' icons do; a folder's conversations are indented under it.
+                                    className={cn("sticky z-10 flex h-7 items-center type-label", b.key === "folders" ? "" : "pl-2", single ? "top-0" : "top-7")}
                                   >
                                     {/* Opaque only while stuck over rows: in place, the gliding selected fill passes under the label's text. */}
                                     <span data-slot="sidebar-group-sticky-fill" className="absolute inset-0 -z-10 bg-sidebar" />
-                                    <span data-slot="sidebar-group-sticky-text">{b.label}</span>
-                                    {b.key === "folders" && <SidebarMenuAction className="pointer-events-auto mr-1 ml-auto" aria-label="New chat folder" title="New chat folder"
-                                      onClick={() => showDialog({ type: "edit", space: sec.space })}><Icon icon={icons.add} /></SidebarMenuAction>}
+                                    {b.key === "folders" ? (
+                                      // The Folders label folds the whole block away and back, like a space's row.
+                                      <button
+                                        type="button"
+                                        data-nav-row=""
+                                        aria-expanded={!input.folders?.folded}
+                                        onClick={() => foldFolders(sec.space, !input.folders?.folded)}
+                                        className="pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 outline-none transition-colors hover:bg-accent hover:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                                      >
+                                        <span data-slot="sidebar-group-sticky-text" className="flex items-center gap-1">
+                                          {b.label}
+                                          <Icon icon={icons.chevronRight} className={cn("size-3 transition-transform duration-150 ease-out-soft", !input.folders?.folded && "rotate-90")} />
+                                        </span>
+                                      </button>
+                                    ) : (
+                                      <span data-slot="sidebar-group-sticky-text">{b.label}</span>
+                                    )}
                                     {/* Stuck over rows, a short masked edge hides the cut-off text under it. */}
                                     <span data-slot="sidebar-group-sticky-edge" className="pointer-events-none absolute inset-x-0 top-full h-3 bg-sidebar mask-b-from-40%" />
                                   </div>
                                 ) : null}
-                                <ul aria-label={b.label} className="pointer-events-auto absolute inset-x-0 top-0" style={{ height: b.end - b.start }}>
+                                <ul
+                                  aria-label={b.label}
+                                  // An unfiled group takes a conversation dragged out of its folder; the one under the pointer lights up.
+                                  data-chat-folder={singleSpaceId && b.key !== "folders" && label ? "" : undefined}
+                                  data-drop-zone={`group:${b.key}`}
+                                  className={cn("pointer-events-auto absolute inset-x-0 top-0 rounded-md transition-colors motion-reduce:transition-none", drop?.zone === `group:${b.key}` && "bg-accent")}
+                                  style={{ height: b.end - b.start }}
+                                >
                                     {blocks.get(bi)!.map((it) => {
                                       const y = it.start - b.start;
-                                      if (it.kind === "newChat") return (
-                                        <li key={it.key} data-item-key={it.key} data-chat-folder={it.folder!.id} className="absolute inset-x-0 top-0 pl-5" style={{ transform: `translateY(${y}px)` }}>
-                                          <SidebarMenuButton data-nav-row="" tone="muted" onClick={() => void useNav.getState().newChat(it.space, it.folder!.id)}>
-                                            <Icon icon={icons.newChat} /><span>New chat</span>
+                                      if (it.kind === "folder") {
+                                        const folderPage = chatOn(it.space) && open[it.space] === DRAFT && currentFolder === it.folder!.id;
+                                        return (
+                                          <li
+                                            key={it.key}
+                                            data-slide=""
+                                            data-enter=""
+                                            data-item-key={it.key}
+                                            data-chat-folder={it.folder!.id}
+                                            data-drop-zone={it.key}
+                                            className={cn("absolute inset-x-0 top-0 h-7 rounded-md transition-colors motion-reduce:transition-none", drop?.zone === it.key && "bg-accent")}
+                                            style={{ transform: `translateY(${y}px)`, "--i": enterStep(it.start) } as CSSProperties}
+                                          >
+                                            <FolderRow
+                                              itemKey={it.key}
+                                              space={it.space}
+                                              folder={it.folder!}
+                                              open={!!expanded[folderKey(it.space, it.folder!.id)]}
+                                              active={selected?.key === it.key}
+                                              page={folderPage}
+                                              menuOpen={menuFor === it.key}
+                                            />
+                                          </li>
+                                        );
+                                      }
+                                      if (it.kind === "allChats" || it.kind === "allFolders") return (
+                                        <li
+                                          key={it.key}
+                                          data-slide=""
+                                          data-enter=""
+                                          data-item-key={it.key}
+                                          data-chat-folder={it.kind === "allChats" ? it.folder!.id : undefined}
+                                          className={cn("absolute inset-x-0 top-0 h-7", it.kind === "allChats" && "pl-5")}
+                                          style={{ transform: `translateY(${y}px)`, "--i": enterStep(it.start) } as CSSProperties}
+                                        >
+                                          <SidebarMenuButton data-nav-row="" tone="muted" className="pl-8" onClick={() => openPanel(it.space, it.folder?.id)}>
+                                            <span className="min-w-0 flex-1 truncate type-meta">{it.kind === "allChats" ? `All ${it.count} conversations` : `All folders (${it.count})`}</span>
                                           </SidebarMenuButton>
-                                        </li>
-                                      );
-                                      if (it.kind === "folder") return (
-                                        <li key={it.key} data-item-key={it.key} data-chat-folder={it.folder!.id} className={cn("absolute inset-x-0 top-0 rounded-md transition-colors motion-reduce:transition-none",
-                                          drag.target === it.folder!.id && "bg-accent text-foreground ring-1 ring-inset ring-primary/50")} style={{ transform: `translateY(${y}px)` }}>
-                                          <FolderRow space={it.space} folder={it.folder!} />
                                         </li>
                                       );
                                       if (it.kind === "row") {
@@ -840,6 +954,7 @@ export function SpacesList({
           )}
         </Menu>
       </SidebarContent>
+      </div>
       </TruncateTips>
     </ListContext>
   );

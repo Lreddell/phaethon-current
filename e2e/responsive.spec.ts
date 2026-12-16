@@ -102,7 +102,7 @@ test("no page puts a control past the window's edge, from the smallest window up
   core = await startCore();
   await core.open(page);
   await studySpace(page);
-  const views = ["Chat", "Files", "Study", "Grades", "Plan", "Courses"];
+  const views = ["Chat", "Files", "Record", "Study", "Grades", "Plan", "Courses"];
   for (const [width, height] of [
     [380, 480],
     [560, 600],

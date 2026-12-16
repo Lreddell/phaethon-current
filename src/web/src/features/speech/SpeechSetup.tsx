@@ -1,11 +1,9 @@
 import { useState } from "react";
-import { SPEECH_LANGUAGES, type SpeechStatus } from "#shared/speech";
+import { SPEECH_LANGUAGES, SPEECH_MODEL_CHOICES, type SpeechStatus } from "#shared/speech";
 import { cleanMessage, FieldError } from "@/components/errors";
-import { Icon } from "@/components/icon";
-import { icons } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { invoke } from "@/lib/core";
-import { platform } from "@/lib/platform";
+import { formatBytes } from "@/features/chat/lib/attachments";
+import { Channel, invoke } from "@/lib/core";
 import { useQuery } from "@/lib/query";
 import { ConfirmDialog, EmptyRow, Row, SettingsGroup, Status } from "@/features/settings/ui";
 import { SmallSelect } from "@/features/settings/life/shared";
@@ -14,6 +12,7 @@ import { SPEECH_STATUS, speechStatus } from "./api";
 export function SpeechSetup() {
   const state = useQuery(SPEECH_STATUS, speechStatus);
   const [pending, setPending] = useState(false);
+  const [downloaded, setDownloaded] = useState<number | null>(null);
   const [remove, setRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const change = async (cmd: string, args?: Record<string, unknown>) => {
@@ -23,25 +22,41 @@ export function SpeechSetup() {
     catch (reason) { setError(cleanMessage(reason)); }
     finally { setPending(false); }
   };
+  const download = async () => {
+    setDownloaded(0);
+    const progress = new Channel<number>((bytes) => setDownloaded(bytes));
+    try { await change("speech_download", { onProgress: progress }); }
+    finally {
+      progress.close();
+      setDownloaded(null);
+    }
+  };
   const view = state.data;
-  const os = platform();
-  const hint = os === "darwin" ? "You can also use your Mac Dictation shortcut in the message box."
-    : os === "win32" ? "You can also press Win+H in the message box to use Windows voice typing." : undefined;
+  const choice = view ? SPEECH_MODEL_CHOICES.find(([id]) => id === view.choice)?.[1] : undefined;
   return (
     <>
-      <SettingsGroup label="Voice input" note={hint}>
+      <SettingsGroup label="Voice input">
         {view?.desktop ? (
           <>
-            <Row label={<span className="flex items-center gap-3"><Icon icon={icons.mic} className="size-4 text-muted-foreground" />On-device dictation</span>}
-              description={view.ready ? "Record from the message box. Audio stays on this device." : view.canPrepare
-                ? "Downloads a small speech model the first time you record. Audio stays on this device." : view.reason}>
+            <Row label="On-device dictation"
+              description={view.ready ? undefined : view.canPrepare ? `Downloads ${formatBytes(view.modelBytes)} the first time you record.` : view.reason}>
               <Status tone={view.ready ? "ready" : "neutral"}>{view.ready ? "Ready" : view.canPrepare ? "Prepares on first use" : "Unavailable"}</Status>
             </Row>
+            {view.canPrepare ? <Row label="Speech model">
+              <SmallSelect value={view.choice} label="Speech model" className="w-52" disabled={pending}
+                options={SPEECH_MODEL_CHOICES.map(([value, label]) => ({ value, label: `${label} · ${formatBytes(view.choiceBytes[value])}` }))}
+                onChange={(model) => void change("speech_set_model", { model })} />
+            </Row> : null}
+            {view.canPrepare && view.fallback ? <Row label={view.fallback.older ? "A better model is available" : `${choice} isn’t downloaded yet`}>
+              {downloaded !== null
+                ? <Status tone="busy">{`Downloading · ${formatBytes(downloaded)} of ${formatBytes(view.modelBytes)}`}</Status>
+                : <Button size="xs" variant="ghost" disabled={pending} onClick={() => void download()}>{`Download (${formatBytes(view.modelBytes)})`}</Button>}
+            </Row> : null}
             {view.canPrepare ? <Row label="Spoken language">
               <SmallSelect value={view.language} label="Spoken language" className="w-52" options={SPEECH_LANGUAGES.map(([value, label]) => ({ value, label }))} disabled={pending}
                 onChange={(language) => void change("speech_set_language", { language })} />
             </Row> : null}
-            {view.modelInstalled ? <Row label="Speech download" description="Phaethon will fetch it again if you record.">
+            {view.downloaded ? <Row label="Speech download">
               <Button size="xs" variant="ghost" disabled={pending} onClick={() => setRemove(true)}>Remove download</Button>
             </Row> : null}
           </>

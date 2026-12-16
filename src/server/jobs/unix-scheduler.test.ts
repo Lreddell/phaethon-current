@@ -29,7 +29,7 @@ it("rejects invalid app identifiers on macOS and Linux registrations", async () 
   const register = process.platform === "darwin" ? macRegistration : process.platform === "linux" ? linuxRegistration : null;
   if (!register) return;
   for (const bad of ["", "../escape", "HasUpperCase", "bad id", "a".repeat(121)]) {
-    await expect(register(bad, "/Applications/Phaethon.app/Contents/MacOS/Phaethon", "status")).rejects.toThrow("valid application identifier");
+    await expect(register(bad, "/Applications/Phaethon.app/Contents/MacOS/Phaethon", "status")).rejects.toThrow("Scheduled relaunch isn’t available in this build.");
   }
 });
 

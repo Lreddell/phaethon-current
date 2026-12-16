@@ -138,6 +138,8 @@
   --warning-foreground: oklch(55% 0.14 55);
   --success: oklch(66% 0.17 150);
   --success-foreground: oklch(52% 0.14 152);
+  /* The one recording mark (a session in progress): destructive's hue, never used for errors. */
+  --recording: oklch(60.5% 0.215 25);
   --info: var(--primary);
   --info-foreground: oklch(54% 0.2 256);
 
@@ -235,6 +237,7 @@
   --warning-foreground: oklch(82% 0.15 80);
   --success: oklch(72% 0.17 152);
   --success-foreground: oklch(76% 0.16 152);
+  --recording: oklch(65% 0.21 24);
   --info-foreground: oklch(74% 0.15 250);
 
   --chart-1: oklch(78% 0.15 82);
@@ -349,6 +352,7 @@
   --color-warning-surface: color-mix(in oklab, var(--warning) 8%, transparent);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-recording: var(--recording);
   --color-info: var(--info);
   --color-info-foreground: var(--info-foreground);
   --color-sidebar-control-surface: var(--muted);

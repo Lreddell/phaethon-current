@@ -1,17 +1,18 @@
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { desktopFlowIds } from "../../shared/desktop-flow.ts";
 import type { DesktopFlow } from "../../shared/workflows.ts";
 import { prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
-import { appDataDir } from "../env.ts";
+import { appFiles } from "../core/vault.ts";
 import { host } from "../host.ts";
 import { log } from "../log.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
-import { authorizeIntegration } from "./policy.ts";
 import { trackWorkflow, workflowActive } from "./workflow-runs.ts";
 
-const file = () => path.join(appDataDir(), "desktop-flows.json");
+const file = () => appFiles.desktopFlows();
 const supported = () => process.platform === "win32" && host().available;
+function requireSupported(): void {
+  if (!supported()) throw new Refusal("Power Automate flows need the Phaethon desktop app on Windows.");
+}
 
 function flows(): DesktopFlow[] {
   const raw = readJson<{ version: number; flows: DesktopFlow[] }>(file(), { version: 1, flows: [] });
@@ -28,7 +29,7 @@ const available = () => (supported() ? host().call<boolean>({ op: "desktopFlowAv
 commands({
   desktop_flows_get: async () => ({ available: await available(), flows: supported() ? flows() : [] }),
   desktop_flow_register: ({ name, url }: { name: unknown; url: unknown }) => {
-    authorizeIntegration(supported());
+    requireSupported();
     if (typeof name !== "string" || !name.trim() || name.trim().length > 80 || /[\r\n]/.test(name)) throw new Refusal("Enter a name under 80 characters.");
     const refs = typeof url === "string" ? desktopFlowIds(url) : null;
     if (!refs) throw new Refusal("Paste the run URL with environment and flow IDs from Power Automate’s flow properties.");
@@ -40,7 +41,7 @@ commands({
     });
   },
   desktop_flow_launch: async ({ id }: { id: string }, ctx) => {
-    authorizeIntegration(supported());
+    requireSupported();
     const flow = flows().find((item) => item.id === id);
     if (!flow) throw new Refusal("Register this flow before opening it.");
     const result = await trackWorkflow({ ...flow, provider: "power-automate" }, ctx.signal, async (signal) => {
@@ -56,7 +57,7 @@ commands({
     return { status: result.run.status };
   },
   desktop_flow_remove: ({ id }: { id: string }) => {
-    authorizeIntegration(supported());
+    requireSupported();
     if (workflowActive(id)) throw new Refusal("Stop the running flow before removing it.");
     save((previous) => previous.filter((item) => item.id !== id));
   },

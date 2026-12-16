@@ -74,7 +74,7 @@ test("people: editing a card and adding someone", async ({ page }) => {
   expect(fs.existsSync(path.join(vault, "memory/people/alex-kim.json"))).toBe(true);
 });
 
-test("mail: which space uses an account, turning a mail app off and on, and allowed shortcuts", async ({ page }) => {
+test("mail: which space uses an account, turning a mail app off and on; shortcuts live in Automations", async ({ page }) => {
   const vault = await start(page, "mail");
   await page.getByLabel("Spaces that may use iCloud").click();
   await page.getByRole("option", { name: /Personal/ }).click();
@@ -84,7 +84,9 @@ test("mail: which space uses an account, turning a mail app off and on, and allo
   await expect(page.getByText("Turn on a mail app to see its accounts.")).toBeVisible();
   await page.getByRole("switch", { name: "Test mail" }).click();
   await expect(page.getByText("jeryn@gmail.com")).toBeVisible();
+  await expect(page.getByText("Log hours")).toHaveCount(0);
   // Test mode lists the fake shortcuts, never this computer's.
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Automations", exact: true }).click();
   await expect(page.getByText("Log hours")).toBeVisible();
   await expect(page.getByText("Text Mom")).toBeVisible();
 });

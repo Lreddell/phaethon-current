@@ -561,7 +561,7 @@ async function runOne(o: One): Promise<Outcome> {
     const linput = ldef ? healInput(use.input, ldef.input_schema) : use.input;
     emit({ kind: "tool", label: lifeLabel(name, linput).status });
     try {
-      const r = await runLifeTool(name, linput, { space: ctx.space, thread: t.thread, signal, unattended: t.unattended });
+      const r = await runLifeTool(name, linput, { space: ctx.space, thread: t.thread, signal, unattended: t.unattended, approve: o.approve });
       for (const rec of r.records) o.addRecord(rec);
       return ok(r.text);
     } catch (e) {

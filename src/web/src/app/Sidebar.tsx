@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { FolderDialogs } from "@/features/record/FolderControls";
-import { useRecording } from "@/features/record/session";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FolderDialogs } from "@/features/folders/FolderControls";
+import { closePanel, useFiling } from "@/features/folders/folders";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { cleanMessage, FieldError, RowError } from "@/components/errors";
@@ -20,12 +20,15 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { errorText } from "@/lib/core";
+import { cn } from "@/lib/utils";
 import type { SpaceView } from "./api";
 import { keysFor, viewKeys } from "./shortcuts";
 import { NewSpaceDialog } from "./NewSpaceDialog";
 import { UpdatePill } from "./UpdatePill";
 import { FilterField, useThreadFilter } from "./sidebar/filter";
 import { foldTitle } from "./sidebar/layout";
+import { FolderPanel } from "./sidebar/folder-panel";
+import { RecordingMark, useRecordingPhase } from "./sidebar/rows";
 import { SpacesList, type SpacesListHandle } from "./sidebar/SpacesList";
 import { SpaceSwitcher } from "./sidebar/space-switcher";
 import { DRAFT, useActiveSpace, useNav, type ThreadRow, type View } from "./store";
@@ -176,7 +179,7 @@ function ViewNav() {
   const view = useNav((s) => s.view);
   const settings = useNav((s) => s.settings !== null);
   const setView = useNav((s) => s.setView);
-  const live = useRecording((s) => s.dictation ? "idle" : s.phase);
+  const recording = useRecordingPhase();
   const retap = useNav((s) => s.retapView);
   if (!space) return null;
   return (
@@ -194,11 +197,10 @@ function ViewNav() {
                 onClick={() => (active ? retap(v.id as View) : setView(v.id as View))}
                 className="group/view"
               >
-                <Icon icon={v.icon} />
+                {/* A recording in progress takes the Record row's icon column, as a conversation's status does. */}
+                {v.id === "record" && recording !== "idle" ? <RecordingMark phase={recording} /> : <Icon icon={v.icon} />}
                 <span className="flex-1">{v.label}</span>
-                {v.id === "record" && live !== "idle"
-                  ? <span className="mr-1 size-2 rounded-full bg-destructive" aria-label="Recording session open" />
-                  : <Keys keys={viewKeys(i).keys} className="opacity-0 transition-opacity group-hover/view:opacity-100" />}
+                <Keys keys={viewKeys(i).keys} className="opacity-0 transition-opacity group-hover/view:opacity-100" />
               </SidebarMenuButton>
             </SidebarMenuItem>
           );
@@ -227,9 +229,19 @@ export function Sidebar() {
   const filterRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const onDelete = useCallback((space: string, thread: ThreadRow) => setDeleting({ space, thread }), []);
+  // The folder panel belongs to the space on show and to the sidebar being out.
+  const compact = useNav((s) => s.compact);
+  const out = useNav((s) => (s.compact ? s.peek : s.sidebarOpen));
+  const folderPanel = useFiling((s) => (s.panel && s.panel.space === active?.id ? s.panel.space : null));
+  useEffect(() => {
+    if (!out || !active) closePanel();
+  }, [out, active]);
   return (
     <Panel aria-label="Spaces and conversations" role="navigation">
       <SidebarRail />
+      {/* In a compact window the panel takes the floating sidebar's place; otherwise it slides out beside it. */}
+      {folderPanel ? <FolderPanel key={folderPanel} space={folderPanel} inline={compact} /> : null}
+      <div className={cn("flex min-h-0 flex-1 flex-col", folderPanel && compact && "hidden")}>
       <div ref={panelRef} className="flex shrink-0 flex-col gap-(--pane-row-gap) px-2 pt-(--pane-top)">
         {list.length ? (
           <SpaceSwitcher onNewSpace={() => setCreating(true)} onDown={() => filterRef.current?.focus()} />
@@ -285,6 +297,7 @@ export function Sidebar() {
           <Keys keys={keysFor("settings").keys} className="opacity-0 transition-opacity group-hover/settings:opacity-100" />
         </SidebarMenuButton>
       </SidebarFooter>
+      </div>
       <NewSpaceDialog open={creating} onOpenChange={setCreating} />
       <FolderDialogs />
       <ConfirmDeleteThread target={deleting} onClose={() => setDeleting(null)} onDeleted={filter.drop} refocus={() => listRef.current?.focusDeleted() ?? false} />

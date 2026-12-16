@@ -117,7 +117,7 @@ export const MODELS_COPY = {
 
   fallback: {
     label: "Switch to another model automatically",
-    description: "If a model fails, another connection may receive this conversation and its attachments. Phaethon shows which connection took over.",
+    description: "If a model fails, another model you’ve set up gets this conversation and its files.",
     failed: "Couldn’t update this setting",
   },
 

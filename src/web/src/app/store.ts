@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { errorText } from "@/lib/core";
 import { api, type SpaceView, type ThreadListed } from "./api";
 import { closeIn, closeOthersIn, type FileTabs, NO_TABS, openIn, parseTabs, personOfTab, personTab, showIn, type SpaceTabs, withSpace } from "@/features/viewer/tabs";
-import { draftFolder, foldersKey } from "@/features/record/folders";
+import { draftFolder, foldersKey } from "@/features/folders/folders";
 import { invalidate } from "@/lib/query";
 import { fileViewPath } from "@/features/viewer/api";
 import { mergeRefresh } from "./sidebar/paging";

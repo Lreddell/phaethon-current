@@ -11,17 +11,12 @@ import { chatFolder, folderRoots, lookup, workingFolder } from "./folders.ts";
 const ROOT = "Transcripts";
 const safe = (name: string) => Array.from(name.replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim()).slice(0, 46).join("").replace(/[. ]+$/, "");
 const pad = (n: number) => String(n).padStart(2, "0");
-const tag = (folder: string) => ` [${folder}]`; // legacy Transcripts/Name [id] folders
 
 function directory(root: string, name: string, create = false): string | undefined {
   const dir = path.join(root, name);
   if (create && !lstatOrNull(dir)) fs.mkdirSync(dir, { mode: 0o700 });
   if (lstatOrNull(dir)?.isDirectory()) return dir;
   if (create) throw new Refusal("Choose a regular Transcripts folder in this space.");
-}
-
-function existing(dir: string, folder: string) {
-  return fs.readdirSync(dir, { withFileTypes: true }).find((e) => e.isDirectory() && e.name.endsWith(tag(folder)))?.name;
 }
 
 // Read just the header, including for older recordings without a duration.
@@ -55,10 +50,6 @@ export function transcriptList(space: string): Transcript[] {
     if (folder) scan(folder, name + "/" + ROOT, id);
   }
   if (dir) scan(dir, ROOT, "");
-  for (const entry of dir ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
-    const id = /\[([fc]-[a-f0-9]{16})\]$/.exec(entry.name)?.[1];
-    if (dir && id && entry.isDirectory()) scan(path.join(dir, entry.name), ROOT + "/" + entry.name, id);
-  }
   return all.sort((a,b) => (b.day + b.time).localeCompare(a.day + a.time));
 }
 
@@ -114,10 +105,7 @@ export function transcriptContext(space: string, thread?: string): string | unde
     const transcripts = directory(working, ROOT);
     if (transcripts && !excludedFolder(ex, [name, ROOT], transcripts)) locations.push(name + "/" + ROOT);
   }
-  if (dir && !excludedFolder(ex, [ROOT], dir)) {
-    const sub = notebook && existing(dir, notebook.id);
-    locations.push(sub && !excludedFolder(ex, [ROOT, sub], path.join(dir, sub)) ? ROOT + "/" + sub : ROOT);
-  }
+  if (dir && !excludedFolder(ex, [ROOT], dir)) locations.push(ROOT);
   if (!notebook && Object.keys(roots).length) {
     const allowed = Object.values(roots).some((label) => {
       const path = directory(root, label);

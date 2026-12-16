@@ -3,6 +3,7 @@ import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { CopyButton } from "@/features/settings/ui";
 import { changeNotes, clock, useRecording } from "./session";
 
@@ -28,8 +29,8 @@ function LiveTranscript() {
         {text ? text.split(/\n\n(?=\*\*\d)/).map((part, i) => {
           const match = /^\*\*([\d:]+)\*\*  /.exec(part);
           return <div key={i} className="space-y-1">
-            {match && <p className="text-xs text-primary tabular-nums">{match[1]}</p>}
-            <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">{part.slice(match?.[0].length ?? 0)}</p>
+            {match && <p className="type-meta">{match[1]}</p>}
+            <p className="text-sm whitespace-pre-wrap wrap-anywhere">{part.slice(match?.[0].length ?? 0)}</p>
           </div>;
         }) : <p className="text-sm text-muted-foreground">Speech appears here in short sections.</p>}
       </div>
@@ -53,11 +54,11 @@ export function RecordingNotes({ live }: { live: boolean }) {
   }
 
   return (
-    <aside aria-label="Recording notes" className="flex min-h-0 min-w-0 shrink-0 flex-col gap-6 border-t bg-card/50 p-6 @3xl/page:w-[21rem] @3xl/page:border-t-0 @3xl/page:border-l">
-      <section className="flex min-h-0 flex-col gap-4 @3xl/page:max-h-[55%]">
+    <aside aria-label="Recording notes" className="flex min-h-0 min-w-0 shrink-0 flex-col gap-6 border-t bg-card/50 p-6 @3xl/page:w-80 @3xl/page:border-t-0 @3xl/page:border-l">
+      <section className="flex min-h-0 flex-col gap-4 @3xl/page:max-h-1/2">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <h2 className="type-heading">Notes</h2>
-          {live && <Button size="sm" variant="link" className="px-0 text-primary" disabled={remaining < 24} onClick={stamp}>
+          {live && <Button size="xs" variant="ghost" disabled={remaining < 24} onClick={stamp}>
             <Icon icon={icons.add} />Add timestamp
           </Button>}
         </div>
@@ -65,9 +66,9 @@ export function RecordingNotes({ live }: { live: boolean }) {
           {marks.map((mark) => (
             <div key={mark.id} className="group/note">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-primary tabular-nums">{clock(mark.at)}</span>
-                {live && <Button variant="ghost-muted" size="icon-xs" aria-label={`Remove timestamp ${clock(mark.at)}`}
-                  title="Keep the text without a timestamp" className="opacity-0 transition-opacity group-hover/note:opacity-100 focus-visible:opacity-100"
+                <span className="type-meta">{clock(mark.at)}</span>
+                {live && <Tooltip><TooltipTrigger render={<Button variant="ghost-muted" size="icon-xs" aria-label={`Remove timestamp ${clock(mark.at)}`}
+                  className="opacity-0 transition-opacity group-hover/note:opacity-100 focus-visible:opacity-100"
                   onClick={() => {
                     const rest = marks.filter((m) => m.id !== mark.id);
                     const otherLen = rest.filter((m) => m.body.trim()).map((m) => `**${clock(m.at)}**  ${m.body}`).join("\n\n").length;
@@ -75,11 +76,11 @@ export function RecordingNotes({ live }: { live: boolean }) {
                     const merged = [mark.body, draft].filter(Boolean).join("\n\n");
                     const budget = Math.max(0, 100_000 - otherLen - sep);
                     changeNotes(merged.slice(0, budget), rest);
-                  }}>
+                  }} />}>
                   <Icon icon={icons.close} />
-                </Button>}
+                </TooltipTrigger><TooltipPopup>Remove timestamp</TooltipPopup></Tooltip>}
               </div>
-              <Textarea unstyled rows={1} className="flex w-full rounded-sm [&_textarea]:resize-none focus-within:ring-1 focus-within:ring-ring [&_textarea]:px-0 [&_textarea]:py-0 [&_textarea]:text-sm [&_textarea]:leading-relaxed"
+              <Textarea unstyled rows={1} className="flex w-full rounded-sm [&_textarea]:resize-none focus-within:ring-1 focus-within:ring-ring [&_textarea]:px-0 [&_textarea]:py-0 [&_textarea]:text-sm"
                 value={mark.body} aria-label={`Note at ${clock(mark.at)}`} readOnly={!live} placeholder="Add a note…"
                 maxLength={Math.max(0, remaining + mark.body.length)} onChange={(e) => changeNotes(draft, marks.map((m) => m.id === mark.id ? { ...m, body: e.target.value } : m))} />
             </div>

@@ -39,12 +39,12 @@ export type HostOp =
   | { op: "desktopFlowLaunch"; environmentId: string; workflowId: string; runId: string }
   | { op: "backgroundLauncher"; action: SchedulerAction }
   | { op: "explorerLink"; action: "status" | "enable" | "disable" }
-  | { op: "confirmShortcut"; name: string; space: string; input: string }
   /** Opens a sign-in window with its own cookie partition. Resolves with a window id. */
   | { op: "windowOpen"; url: string; title: string; partition: string; width?: number; height?: number; show?: boolean }
   | { op: "knownAppIcon"; app: "outlook-win" }
   | { op: "mailCredentialAvailable" }
-  | { op: "mailCredential"; user: string; server: string; method: "IMAP" | "SMTP"; ticket: string }
+  /** Asks for a mail app password in the system's prompt. Resolves with it, or null when cancelled. */
+  | { op: "mailCredential"; user: string; server: string; method: "IMAP" | "SMTP" }
   /** Cookies the window's session holds for `url`, or every cookie it holds when `url` is left out. */
   | { op: "windowCookies"; window: number; url?: string }
   /** Reads a single `localStorage` key from the sign-in window, only when its current origin matches `origin`. */

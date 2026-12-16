@@ -53,7 +53,7 @@ function utc(time?: { dateTime?: string; timeZone?: string }): string {
 }
 
 function eventOf(raw: GraphEvent): CalendarEvent {
-  if (!raw.id) throw new IntegrationFailure("offline", "Microsoft returned an event without an identity.");
+  if (!raw.id) throw new IntegrationFailure("offline", "Microsoft sent back an event Phaethon couldn’t read. Refresh and try again.");
   const kind = graphKinds[raw.type ?? ""] ?? "single";
   const revision = raw["@odata.etag"];
   const busy = raw.showAs === "free" || raw.showAs === "workingElsewhere" ? "free" : raw.showAs === "tentative" ? "tentative" : raw.showAs === "oof" ? "away" : "busy";

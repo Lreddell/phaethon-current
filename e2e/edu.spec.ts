@@ -67,14 +67,16 @@ test("Canvas sync shows the course update result and sign-in action in Settings 
   await page.getByRole("switch", { name: "Sync Canvas automatically" }).click();
   await page.getByRole("button", { name: "Sync now" }).click();
 
-  const result = page.getByTestId("import-run").filter({ visible: true });
-  await expect(result.getByRole("status")).toHaveText("0 of 1 courses updated");
-  await expect(result.getByText(COURSE)).toBeVisible();
-  await expect(result.getByRole("button", { name: "Sign in again" })).toBeVisible();
+  // Settings shows the sync as a row of its list; the Courses page shows each course.
+  const row = page.getByTestId("sync-run");
+  await expect(row.getByRole("status")).toHaveText("0 of 1 courses updated");
+  await expect(row.getByRole("button", { name: "Sign in again" })).toBeVisible();
 
   await page.keyboard.press("Escape");
   await page.getByRole("list", { name: "Views" }).getByRole("button", { name: /^Courses/ }).click();
+  const result = page.getByTestId("import-run").filter({ visible: true });
   await expect(result.getByRole("status")).toHaveText("0 of 1 courses updated");
+  await expect(result.getByText(COURSE)).toBeVisible();
   await result.getByRole("button", { name: "Dismiss" }).click();
   await expect(result).toHaveCount(0);
 });

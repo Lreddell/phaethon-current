@@ -25,6 +25,7 @@ import { stepText } from "#shared/course-import.ts";
 import { connectionName, formatBytes, plural, whenText } from "../lib/sites";
 import type { CourseContent, CourseContentEntry, CourseInfo, LmsConnection } from "../lib/types";
 import { partsOf, useCourses } from "../store";
+import { BusyTip } from "./BusyTip";
 import { CourseSettingsDialog } from "./CourseSettingsDialog";
 
 const SECTIONS: { kind: CourseContentEntry["kind"][]; label: string; icon: IconData }[] = [
@@ -33,7 +34,7 @@ const SECTIONS: { kind: CourseContentEntry["kind"][]; label: string; icon: IconD
   { kind: ["assignment"], label: "Assignments", icon: icons.quiz },
 ];
 
-type SiteActions = { onImport: (c: LmsConnection) => void; onSignIn: (c: LmsConnection) => void; onDisconnect: (c: LmsConnection) => void; busy: boolean };
+type SiteActions = { onImport: (c: LmsConnection) => void; onSignIn: (c: LmsConnection) => void; onDisconnect: (c: LmsConnection) => void; busy: string | null };
 
 /**
  * One course (refs 7274, 02a1, dc42) as one page: a breadcrumb row with the
@@ -104,17 +105,21 @@ export function CourseDetail({
           </Truncate>
         </nav>
         {onUpdate ? (
-          <Button size="sm" variant="outline" disabled={busy} onClick={onUpdate} title="Update all imported courses">
-            {updating ? <Spinner size="sm" /> : <Icon icon={icons.reload} />}
-            <span className="@max-md/crumb:sr-only">{updating ? "Updating…" : "Update courses"}</span>
-          </Button>
+          <BusyTip why={busy}>
+            <Button size="sm" variant="outline" disabled={!!busy} onClick={onUpdate} title={busy ? undefined : "Update all imported courses"}>
+              {updating ? <Spinner size="sm" /> : <Icon icon={icons.reload} />}
+              <span className="@max-md/crumb:sr-only">{updating ? "Updating…" : "Update courses"}</span>
+            </Button>
+          </BusyTip>
         ) : null}
         {connection ? (
           connection.signedIn ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => onImport(connection)}>
-              <Icon icon={icons.download} />
-              Import
-            </Button>
+            <BusyTip why={busy}>
+              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => onImport(connection)}>
+                <Icon icon={icons.download} />
+                Import
+              </Button>
+            </BusyTip>
           ) : (
             <Button size="sm" onClick={() => onSignIn(connection)}>
               <Icon icon={icons.signIn} />
@@ -145,9 +150,10 @@ export function CourseDetail({
               </>
             ) : null}
             <MenuSeparator />
-            <MenuItem variant="destructive" disabled={busy} onClick={onDelete}>
+            <MenuItem variant="destructive" disabled={!!busy} onClick={onDelete}>
               <Icon icon={icons.delete} />
               Delete course…
+              {busy ? <span className="ms-auto ps-4 type-meta">{busy}</span> : null}
             </MenuItem>
           </MenuPopup>
         </Menu>

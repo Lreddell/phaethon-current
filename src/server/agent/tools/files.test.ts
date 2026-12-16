@@ -6,7 +6,9 @@ import { tempHome } from "../../../../tests/harness.ts";
 import { symlink } from "../../../../tests/fs.ts";
 import { ensureVault, spaceDir, vaultRoot } from "../../core/vault.ts";
 import { updateFilesSettings } from "../../files/settings.ts";
-import { describeWrite, listFiles, readFile, readPage, runWrite, searchFiles, type ToolCtx } from "./files.ts";
+import { set as setCourseAccess } from "../../lms/access.ts";
+import { save as saveCourses } from "../../lms/store.ts";
+import { describeWrite, findSpaceFiles, listFiles, readFile, readPage, runWrite, searchFiles, type ToolCtx } from "./files.ts";
 
 /**
  * Folders a space's Files settings exclude are closed to Phaethon's own
@@ -21,6 +23,7 @@ afterAll(() => env.cleanup());
 let school = "";
 let work = "";
 const ctx = (once: ToolCtx["once"] = []): ToolCtx => ({ space: "school", root: school, once });
+const found = async (c: ToolCtx, query: string, p = "") => (await findSpaceFiles(c, query, p)).items.map((i) => i.path);
 const REFUSED = /is inside "private\/", a folder this space's settings keep from Phaethon's agent \(Settings › Spaces › Files\)/;
 
 beforeEach(() => {
@@ -104,6 +107,13 @@ describe("excluded folders", () => {
     expect(() => searchFiles(ctx(), "banana", "private")).toThrow(REFUSED);
   });
 
+  it("are skipped by a search for file names", async () => {
+    expect(await found(ctx(), "week1")).toEqual(["notes/week1.md"]);
+    expect(await found(ctx(), "diary")).toEqual([]);
+    expect(await found(ctx(), "scan")).toEqual([]);
+    await expect(found(ctx(), "diary", "private")).rejects.toThrow(REFUSED);
+  });
+
   it("can't be written, before asking or after", () => {
     expect(() => describeWrite(ctx(), "private/new.md", "x")).toThrow(REFUSED);
     const plan = describeWrite(ctx(), "notes/new.md", "x");
@@ -116,6 +126,13 @@ describe("excluded folders", () => {
     symlink(path.join(school, "private"), path.join(school, "shortcut"), "dir");
     expect(() => readFile(ctx(), "shortcut/diary.md")).toThrow(REFUSED);
     expect(() => listFiles(ctx(), "shortcut")).toThrow(REFUSED);
+    expect(() => searchFiles(ctx(), "banana", "shortcut")).toThrow(REFUSED);
+  });
+
+  it("can't be found by name through a link inside the space", async () => {
+    symlink(path.join(school, "private"), path.join(school, "shortcut"), "dir");
+    expect(await found(ctx(), "diary")).toEqual([]);
+    await expect(found(ctx(), "diary", "shortcut")).rejects.toThrow(REFUSED);
   });
 
   it("are refused through a grant from another space, and left out of its listing", () => {
@@ -130,8 +147,56 @@ describe("excluded folders", () => {
     expect(searchFiles(ctx(once), "numbers", "@work/shared")).not.toContain("salary");
   });
 
+  it("are skipped by a name search through a grant from another space", async () => {
+    fs.mkdirSync(path.join(work, "shared/hr"), { recursive: true });
+    fs.writeFileSync(path.join(work, "shared/hr/salary.md"), "numbers");
+    fs.writeFileSync(path.join(work, "shared/plan.md"), "plan");
+    updateFilesSettings("work", { excluded: ["shared/hr"] });
+    const once = [{ from: "work", path: "shared" }];
+    expect(await found(ctx(once), "plan", "@work/shared")).toEqual(["@work/shared/plan.md"]);
+    expect(await found(ctx(once), "salary", "@work/shared")).toEqual([]);
+    await expect(found(ctx(once), "salary", "@work/shared/hr")).rejects.toThrow(/is inside "shared\/hr\/"/);
+    await expect(found(ctx(), "plan", "@work/shared")).rejects.toThrow();
+  });
+
   it("stop applying when the setting is cleared", () => {
     updateFilesSettings("school", { excluded: [] });
     expect(readFile(ctx(), "private/diary.md")).toBe("secret banana");
+  });
+});
+
+describe("a search for file names in courses", () => {
+  beforeEach(() => {
+    const calc = path.join(vaultRoot(), "courses/Calculus II");
+    fs.mkdirSync(path.join(calc, "files"), { recursive: true });
+    fs.writeFileSync(path.join(calc, "files/series.pdf.md"), "Ratio test.");
+    fs.writeFileSync(path.join(calc, "grades.md"), "91%");
+    fs.mkdirSync(path.join(vaultRoot(), "courses/Matrix Algebra"), { recursive: true });
+    fs.writeFileSync(path.join(vaultRoot(), "courses/Matrix Algebra/series.md"), "eigenvalues");
+    fs.mkdirSync(path.join(school, "courses"), { recursive: true });
+    fs.writeFileSync(path.join(school, "courses/series-own.md"), "a space folder named courses");
+    saveCourses(vaultRoot(), {
+      connections: [{
+        id: "canvas-x", kind: "canvas", address: "https://x", signedIn: false,
+        courses: {
+          "1": { name: "Calculus II", folder: "Calculus II", files: {}, links: {}, due: [] },
+          "2": { name: "Matrix Algebra", folder: "Matrix Algebra", files: {}, links: {}, due: [] },
+        },
+      }],
+    });
+    setCourseAccess("school", "canvas-x/1", ["files"]);
+  });
+
+  it("finds only the parts of the courses this space was given", async () => {
+    expect(await found(ctx(), "series")).toEqual(["courses/Calculus II/files/series.pdf.md"]);
+    expect(await found(ctx(), "grades")).toEqual([]);
+    expect(await found(ctx(), "grades", "courses/Calculus II")).toEqual([]);
+    await expect(found(ctx(), "series", "courses/Matrix Algebra")).rejects.toThrow();
+  });
+
+  it("finds nothing in courses for a space that wasn't given any", async () => {
+    const other: ToolCtx = { space: "work", root: work, once: [] };
+    expect(await found(other, "series")).toEqual([]);
+    expect(await found(other, "series", "courses")).toEqual([]);
   });
 });

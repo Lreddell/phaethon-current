@@ -8,8 +8,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/c
 import { invoke } from "@/lib/core";
 import { invalidate } from "@/lib/query";
 import { isMac } from "@/lib/platform";
-import { cleanMessage } from "@/components/errors";
-import { Loader, Row, SettingsGroup, SwitchRow, useLoad } from "./ui";
+import { RowError, cleanMessage } from "@/components/errors";
+import { Loader, Row, SettingsGroup, SwitchRow, useLoad, type Loaded } from "./ui";
 
 /**
  * Settings › Notifications: which notifications Phaethon shows, reminders'
@@ -20,6 +20,8 @@ import { Loader, Row, SettingsGroup, SwitchRow, useLoad } from "./ui";
 type Kind = import("#shared/host.ts").NotificationKind;
 type NotifySettings = { enabled: boolean; kinds: Record<Kind, boolean>; reminderMinutes: number; quiet: { from: string; to: string } | null };
 type BackgroundSettings = { keepRunning: boolean; openAtLogin: boolean; pausedUntil?: number };
+/** The background settings and the relaunch status load together; a relaunch status that can't be read stays a row of its own. */
+type Background = BackgroundSettings & { launcher: SchedulerStatus | { error: string } };
 
 const KINDS: { id: Kind; label: string; description?: string }[] = [
   { id: "reply", label: "Replies", description: "When a reply finishes while you’re in another app." },
@@ -35,40 +37,65 @@ const clock = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "nume
 
 const KEY = "notify:settings";
 const BG_KEY = "notify:background";
-const LAUNCHER_KEY = "notify:background-launcher";
 
-function BackgroundLauncherRow() {
-  const launcher = useLoad(() => invoke<SchedulerStatus>("background_launcher_status"), [], LAUNCHER_KEY);
-  const [pending, setPending] = useState(false);
-  const change = async (enabled: boolean) => {
-    setPending(true);
-    try { launcher.setData(await invoke<SchedulerStatus>("background_launcher_set", { enabled })); }
-    catch (error) { toast.error("Couldn’t change background launch", cleanMessage(error)); }
-    finally { setPending(false); }
+const loadBackground = async (): Promise<Background> => {
+  const [settings, launcher] = await Promise.all([
+    invoke<BackgroundSettings>("background_get"),
+    invoke<SchedulerStatus>("background_launcher_status").catch((e: unknown) => ({ error: cleanMessage(e) })),
+  ]);
+  return { ...settings, launcher };
+};
+
+/** Relaunch for scheduled tasks: the system reopens Phaethon after you quit, where the system supports it. */
+function BackgroundLauncherRow({ bg }: { bg: Loaded<Background> }) {
+  const [pending, setPending] = useState<"switch" | "fix" | "toggle" | null>(null);
+  const state = bg.data?.launcher;
+  const change = async (which: "switch" | "fix" | "toggle", enabled: boolean) => {
+    const before = bg.data;
+    if (!before?.launcher || "error" in before.launcher) return;
+    // The switch holds its new position while it saves.
+    if (which === "switch") bg.setData({ ...before, launcher: { ...before.launcher, enabled, state: enabled ? "active" : "off" } });
+    setPending(which);
+    try {
+      const launcher = await invoke<SchedulerStatus>("background_launcher_set", { enabled });
+      bg.setData({ ...(bg.data ?? before), launcher });
+    } catch (e) {
+      bg.setData({ ...(bg.data ?? before), launcher: before.launcher });
+      toast.error("Couldn’t save that change", cleanMessage(e));
+    } finally {
+      setPending(null);
+    }
   };
-  const state = launcher.data;
-  if (!state?.provider || state.state === "unsupported") return null;
-  if (state.state === "active" || state.state === "off") {
-    return <SwitchRow label="Relaunch for scheduled tasks"
-      description={`After you quit, the system checks every ${SCHEDULER_INTERVAL} minutes and reopens Phaethon quietly. It stays open even if no tasks are due.`}
-      checked={state.enabled} pending={pending} onCheckedChange={(enabled) => void change(enabled)} />;
+  if (!state) return null;
+  if ("error" in state) {
+    return <Row label="Relaunch for scheduled tasks" below={<RowError message={state.error} onRetry={() => void bg.reload()} />} />;
   }
+  if (!state.provider || state.state === "unsupported") return null;
+  const label = "Relaunch for scheduled tasks";
+  const description = `Reopens Phaethon every ${SCHEDULER_INTERVAL} minutes after you quit, so schedules run.`;
+  if (state.state === "active" || state.state === "off") {
+    return (
+      <SwitchRow label={label} description={description} checked={state.enabled} pending={pending === "switch"} onCheckedChange={(enabled) => void change("switch", enabled)} />
+    );
+  }
+  // The system's registration and the preference disagree (repair), or the system refused (unavailable): its reason, then a way out.
   return (
-    <Row label="Relaunch for scheduled tasks" description={state.reason}>
-      {state.enabled && (state.state === "repair" || state.state === "unavailable")
-        ? <Button size="xs" variant="outline" disabled={pending} onClick={() => void change(true)}>Repair</Button>
-        : null}
-      <Button size="xs" variant="outline" pending={pending} onClick={() => void change(!state.enabled)}>
-        {state.enabled ? "Turn off" : "Try enabling"}
+    <Row label={label} description={state.reason}>
+      {state.state === "repair" || state.enabled ? (
+        <Button size="xs" variant="outline" disabled={pending !== null} pending={pending === "fix"} onClick={() => void change("fix", state.enabled)}>
+          Fix
+        </Button>
+      ) : null}
+      <Button size="xs" variant="outline" disabled={pending !== null} pending={pending === "toggle"} onClick={() => void change("toggle", !state.enabled)}>
+        {state.enabled ? "Turn off" : "Turn on"}
       </Button>
-      {state.state === "repair" && !state.enabled ? <Button size="xs" variant="ghost-muted" disabled={pending} onClick={() => void change(false)}>Remove task</Button> : null}
     </Row>
   );
 }
 
 export function NotificationsSection() {
   const notify = useLoad(() => invoke<NotifySettings>("notify_settings_get"), [], KEY);
-  const bg = useLoad(() => invoke<BackgroundSettings>("background_get"), [], BG_KEY);
+  const bg = useLoad(loadBackground, [], BG_KEY);
   const [pending, setPending] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
 
@@ -90,7 +117,8 @@ export function NotificationsSection() {
   const saveBg = async (which: string, cmd: string, args: Record<string, unknown>) => {
     setPending(which);
     try {
-      bg.setData(await invoke<BackgroundSettings>(cmd, args));
+      const next = await invoke<BackgroundSettings>(cmd, args);
+      if (bg.data) bg.setData({ ...next, launcher: bg.data.launcher });
     } catch (e) {
       toast.error("Couldn’t save that change", cleanMessage(e));
     } finally {
@@ -188,7 +216,7 @@ export function NotificationsSection() {
                 pending={pending === "login"}
                 onCheckedChange={(v) => void saveBg("login", "background_set", { patch: { openAtLogin: v } })}
               />
-              <BackgroundLauncherRow />
+              <BackgroundLauncherRow bg={bg} />
               <Row label="Automations" description={b.pausedUntil ? `Paused until ${clock.format(b.pausedUntil)}` : "Running on their schedules."}>
                 {b.pausedUntil ? (
                   <Button size="xs" variant="outline" pending={pending === "pause"} onClick={() => void saveBg("pause", "automations_resume", {})}>

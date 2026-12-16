@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tempHome } from "../../../tests/harness.ts";
 import { cleanRel, resolveIn } from "./resolve.ts";
-import { checkApiKey, keychainGet, keychainSet, parsePassword, providerAccount, resetMemoryKeychain, SecurityToolStore, type SecurityRun, type Store } from "./secrets.ts";
+import { checkApiKey, INTEGRATION_SERVICE, integrationSecret, keychainGet, keychainSet, parsePassword, providerAccount, resetMemoryKeychain, SecurityToolStore, type SecurityRun, type Store } from "./secrets.ts";
 import { ensureVault, isValidSpaceId, spaceDir, spacesRoot } from "./vault.ts";
 import { claim, release, whileIdle, BUSY } from "./runs.ts";
 import { forProvider, shortTitle, userMessage } from "./thread.ts";
@@ -76,6 +76,16 @@ describe("secrets", () => {
     keychainSet(providerAccount("anthropic"), "sk-abc");
     expect(keychainGet(providerAccount("anthropic"))).toBe("sk-abc");
   });
+
+  it("keeps connected accounts' tokens in the same store, under their own service", () => {
+    resetMemoryKeychain();
+    expect(INTEGRATION_SERVICE).toBe("phaethon-integrations");
+    integrationSecret.set("vault/graph/graph:1", "token");
+    expect(integrationSecret.get("vault/graph/graph:1")).toBe("token");
+    expect(keychainGet("vault/graph/graph:1")).toBeNull();
+    integrationSecret.delete("vault/graph/graph:1");
+    expect(integrationSecret.get("vault/graph/graph:1")).toBeNull();
+  });
 });
 
 describe("macOS keychain through the security tool", () => {
@@ -135,6 +145,15 @@ describe("macOS keychain through the security tool", () => {
     expect(legacyReads).toBe(1);
     expect(entries.get("phaethon\0default/lms/canvas")).toEqual({ value: "old-session", comment: "phaethon:security" });
     expect(calls.some((c) => c.includes("-w"))).toBe(false);
+  });
+
+  it("takes over a connected account's token that an earlier build saved through the keychain API", () => {
+    const account = `${"f".repeat(64)}/graph/graph:${"a".repeat(32)}`;
+    const entries = new Map([[`${INTEGRATION_SERVICE}\0${account}`, { value: '{"Account":{}}', comment: null }]]);
+    const { run } = fakeSecurity(entries);
+    const legacy: Store = { get: (service, name) => (service === INTEGRATION_SERVICE && name === account ? '{"Account":{}}' : null), set: () => {}, delete: () => false };
+    expect(new SecurityToolStore(run, legacy).get(INTEGRATION_SERVICE, account)).toBe('{"Account":{}}');
+    expect(entries.get(`${INTEGRATION_SERVICE}\0${account}`)).toEqual({ value: '{"Account":{}}', comment: "phaethon:security" });
   });
 
   it("passes the tool's error on without the secret", () => {

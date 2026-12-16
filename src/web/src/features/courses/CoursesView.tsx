@@ -13,6 +13,7 @@ import { useDelayed } from "@/hooks/use-delayed";
 import { useNarrow } from "@/hooks/use-narrow";
 import { cn } from "@/lib/utils";
 import { ArtEmpty } from "./components/ArtEmpty";
+import { BusyTip } from "./components/BusyTip";
 import { CourseDetail } from "./components/CourseDetail";
 import { CourseTree, type SiteGroup } from "./components/CourseTree";
 import { ConnectDialog } from "./components/ConnectDialog";
@@ -21,9 +22,10 @@ import { DisconnectDialog } from "./components/DisconnectDialog";
 import { ImportDialog } from "./components/ImportDialog";
 import { ImportRun } from "./components/ImportRun";
 import { byShortName } from "./lib/course-name";
+import { busyText, selectCourseRun } from "./lib/runs";
 import { plural } from "./lib/sites";
 import type { CourseInfo, LmsConnection } from "./lib/types";
-import { partsOf, selectCourseRun, useCourses } from "./store";
+import { partsOf, useCourses } from "./store";
 
 /**
  * The Courses page of a space with study tools (docs/UI-REBUILD.md › Screens
@@ -88,9 +90,9 @@ export function CoursesView({ space }: { space: SpaceView }) {
   const signInForRun = () => runConnection && signInAgain(runConnection, !run?.update);
   const hasAny = (connections.data?.length ?? 0) > 0 || courses.length > 0;
   const error = connections.error ?? access.error;
-  const busy = run?.status === "running";
+  const busy = busyText(run);
   const canUpdate = groups.some((group) => group.connection?.signedIn && group.courses.length);
-  const updating = busy && !!run?.update;
+  const updating = !!busy && !!run?.update;
   const update = () => {
     setListUp(false);
     startUpdate(space.id, courses);
@@ -132,12 +134,14 @@ export function CoursesView({ space }: { space: SpaceView }) {
               <div className="flex h-(--pane-row-height) items-center gap-2 pl-2">
                 <h2 className="flex-1 type-title">Courses</h2>
                 {narrow && canUpdate ? (
-                  <Tooltip>
-                    <TooltipTrigger render={<Button size="icon-sm" variant="ghost-muted" aria-label="Update courses" disabled={busy} onClick={update} />}>
-                      {updating ? <Spinner size="sm" /> : <Icon icon={icons.reload} />}
-                    </TooltipTrigger>
-                    <TooltipPopup>Update courses</TooltipPopup>
-                  </Tooltip>
+                  <BusyTip why={busy}>
+                    <Tooltip>
+                      <TooltipTrigger render={<Button size="icon-sm" variant="ghost-muted" aria-label="Update courses" disabled={!!busy} onClick={update} />}>
+                        {updating ? <Spinner size="sm" /> : <Icon icon={icons.reload} />}
+                      </TooltipTrigger>
+                      <TooltipPopup>Update courses</TooltipPopup>
+                    </Tooltip>
+                  </BusyTip>
                 ) : null}
                 <Tooltip>
                   <TooltipTrigger render={<Button size="icon-sm" variant="ghost-muted" aria-label="Connect a course site" onClick={() => setConnect(true)} />}>
@@ -199,10 +203,12 @@ export function CoursesView({ space }: { space: SpaceView }) {
                 ) : null}
                 <ArtEmpty palette="sky" seed="courses-none" title="No courses yet" description="Import courses from a connected site to browse their files here.">
                   {connections.data?.find((c) => c.signedIn) ? (
-                    <Button size="sm" disabled={busy} onClick={() => setImporting(connections.data!.find((c) => c.signedIn)!)}>
-                      <Icon icon={icons.download} />
-                      Import courses
-                    </Button>
+                    <BusyTip why={busy}>
+                      <Button size="sm" disabled={!!busy} onClick={() => setImporting(connections.data!.find((c) => c.signedIn)!)}>
+                        <Icon icon={icons.download} />
+                        Import courses
+                      </Button>
+                    </BusyTip>
                   ) : null}
                 </ArtEmpty>
               </div>

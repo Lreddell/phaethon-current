@@ -1,11 +1,13 @@
-export type Capability = "mail.accounts" | "mail.search" | "mail.read" | "mail.compose" | "mail.send";
+import { Refusal } from "../rpc/registry.ts";
+
 export type CapabilityState =
   | "ready" | "not-installed" | "not-connected" | "permission" | "admin-consent"
-  | "license" | "unsupported" | "offline" | "restricted" | "setup";
+  | "unsupported" | "offline" | "restricted" | "setup";
 
 export type Health = { state: CapabilityState; reason?: string };
 
-export class IntegrationFailure extends Error {
+/** An expected failure of a connected app (a cancelled sign-in, a missing permission): its message is for the person. */
+export class IntegrationFailure extends Refusal {
   constructor(readonly state: Exclude<CapabilityState, "ready">, message: string) {
     super(message);
   }

@@ -94,7 +94,8 @@ export type AgentEvent =
   | { kind: "accessRequest"; id: string; space: string; path: string; reason: string }
   | { kind: "accessRequestDone"; id: string; answer: AccessAnswer }
   // An MCP server's tool waiting for the person (Settings › MCP servers › approval); answered with `agent_tool_approve`.
-  | { kind: "toolApproval"; id: string; server: string; tool: string; title?: string; description?: string; input: string; readOnly?: boolean; destructive?: boolean }
+  // `shortcut`: an Apple Shortcut the space allows, reviewed before each run (the input is its text, not JSON).
+  | { kind: "toolApproval"; id: string; server: string; tool: string; title?: string; description?: string; input: string; readOnly?: boolean; destructive?: boolean; shortcut?: boolean }
   | { kind: "toolApprovalDone"; id: string; allowed: boolean }
   | { kind: "cancelled" }
   | { kind: "end"; sessionId: string | null }

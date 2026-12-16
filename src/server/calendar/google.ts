@@ -9,7 +9,7 @@ const listScope = `${googleScope}/calendar.calendarlist.readonly`;
 const readScope = `${googleScope}/calendar.events.readonly`;
 const freeBusyScope = `${googleScope}/calendar.events.freebusy`;
 const writeScope = `${googleScope}/calendar.events`;
-export const googleCalendarAuth = new GoogleDesktopAuth("google-calendar", [listScope, readScope, freeBusyScope], [writeScope]);
+export const googleCalendarAuth = new GoogleDesktopAuth("google-calendar", [listScope, readScope, freeBusyScope], [writeScope], { [writeScope]: "Allow editing" });
 
 type GoogleTime = { date?: string; dateTime?: string; timeZone?: string };
 type RawEvent = { id?: string; etag?: string; start?: GoogleTime; end?: GoogleTime; summary?: string; description?: string; location?: string;
@@ -58,7 +58,7 @@ function dateStart(date: string, zone: string): string {
 }
 
 function eventOf(raw: RawEvent, zone = "UTC"): CalendarEvent {
-  if (!raw?.id) throw new IntegrationFailure("offline", "Google returned an event without an identity.");
+  if (!raw?.id) throw new IntegrationFailure("offline", "Google sent back an event Phaethon couldn’t read. Refresh and try again.");
   const originalStartZone = raw.start?.timeZone || (raw.start?.date ? zone : undefined);
   const originalEndZone = raw.end?.timeZone || (raw.end?.date ? zone : undefined);
   const kind = raw.recurringEventId ? "occurrence" : raw.recurrence?.length ? "series" : "single";

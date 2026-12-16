@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useCorePlatform } from "@/app/core-info";
 import { useNav } from "@/app/store";
 import { FieldError, cleanMessage } from "@/components/errors";
 import { Icon, type IconData } from "@/components/icon";
@@ -31,12 +32,11 @@ import {
   type JobView,
   type Schedule,
 } from "@/features/life/api";
-import { platform, relativeTime } from "@/lib/platform";
+import { relativeTime } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog, EmptyRow, Loader, SettingsGroup, Status, useLoad, type Loaded } from "../ui";
 import { SpaceSelect, SpacesPicker, spaceName, untilText, useSpaceList, type SpaceLite } from "./shared";
 import { WorkflowsGroup } from "./WorkflowsGroup";
-import { DesktopFlowsGroup } from "./DesktopFlowsGroup";
 
 /**
  * Settings › Automations: Phaethon's background jobs (each says why it's idle
@@ -494,12 +494,12 @@ export function AutomationsSection() {
   const spaces = useSpaceList();
   const jobs = useLoad(listJobs, [], "jobs:list");
   const { running, mark } = useRun(jobs);
+  const windows = useCorePlatform() === "win32";
   return (
     <>
       <JobsGroup jobs={jobs} spaces={spaces} running={running} mark={mark} />
       <SchedulesGroup jobs={jobs} spaces={spaces} running={running} mark={mark} />
-      <WorkflowsGroup spaces={spaces} />
-      {platform() === "win32" ? <DesktopFlowsGroup /> : null}
+      <WorkflowsGroup spaces={spaces} flows={windows} />
     </>
   );
 }

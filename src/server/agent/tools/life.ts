@@ -26,6 +26,7 @@ import { MESSAGES_TOOL_NAMES, messagesDetail, messagesLabel, messagesTarget, mes
 // ---- mail tools (src/server/mail/tools.ts) ----
 import { MAIL_TOOL_NAMES, mailDetail, mailLabel, mailTarget, mailToolNamed, mailTools, runMailTool } from "../../mail/tools.ts";
 // ---- end mail tools ----
+import type { Approver } from "../../mcp/manager.ts";
 import { allowedShortcuts, runShortcut } from "../../shortcuts/shortcuts.ts";
 import { SHORTCUT_INPUT_LIMIT } from "../../../shared/workflows.ts";
 import { addSchedule, describeSchedule } from "../../jobs/schedules.ts";
@@ -168,7 +169,7 @@ export const SCHEDULE_TASK: ToolDef = {
 export function shortcutTool(names: string[]): ToolDef {
   return {
     name: "run_shortcut",
-    description: `Request an Apple Shortcut the user granted to this Space. Phaethon shows the shortcut and its text input for confirmation before running it. Allowed: ${names.map((n) => `"${n}"`).join(", ")}.`,
+    description: `Request an Apple Shortcut the user granted to this space. Phaethon shows the shortcut and its text input for confirmation before running it. Allowed: ${names.map((n) => `"${n}"`).join(", ")}.`,
     input_schema: {
       type: "object",
       properties: { name: { type: "string", enum: names }, input: { type: "string", maxLength: SHORTCUT_INPUT_LIMIT } },
@@ -209,7 +210,8 @@ export function lifeToolNamed(name: string, space: string): ToolDef | undefined 
 
 // ---- Running them ----------------------------------------------------------------
 
-export type LifeCtx = { space: string; thread: string; signal: AbortSignal; unattended?: boolean; now?: number };
+/** `approve`: the conversation's approval card, for a tool that asks before each run (run_shortcut). */
+export type LifeCtx = { space: string; thread: string; signal: AbortSignal; unattended?: boolean; now?: number; approve?: Approver };
 export type LifeResult = { text: string; records: Record_[] };
 
 const SECRET = /\b(password|passcode|pin code|api key|secret key|private key|sk-ant-|ssn|social security|card number|cvv|routing number|one-time code|2fa code)\b|-----begin/i;
@@ -556,7 +558,7 @@ export async function runLifeTool(name: string, input: unknown, ctx: LifeCtx): P
     case "run_shortcut": {
       const n = line(i.name, "name", 200);
       if (ctx.unattended) throw new Refusal("shortcuts don't run in a scheduled task");
-      return { text: await runShortcut(ctx.space, n, typeof i.input === "string" ? i.input : "", ctx.signal), records: [] };
+      return { text: await runShortcut(ctx.space, n, typeof i.input === "string" ? i.input : "", ctx.approve, ctx.signal), records: [] };
     }
     case "schedule_task":
       if (ctx.unattended) throw new Refusal("a scheduled task can't make schedules");

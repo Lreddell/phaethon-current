@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { applyImportEvent, endText, finishRun, newRun, SIGNED_OUT_DURING_IMPORT, stepText, type Run } from "#shared/course-import.ts";
 import { coursesWithout, hiddenCourses, reachOf } from "./reach";
+import { busyText, nextSyncRun, scopeRun, selectCourseRun } from "./runs";
 import { courseFolder, courseMatches, folderKey, GENERAL, reconcile, resolveChoice, sameFolder } from "./selection";
 import { checkAddress, connectionName, formatBytes, hostOf, isCancelled, isSignedOut, typeLabel } from "./sites";
 import { untilTerminal } from "./stream";
@@ -125,6 +126,66 @@ describe("import run", () => {
     expect(r.courses[1]!.failed).toBe("Stopped");
     expect(endText(r)).toBe("Import stopped · 1 course saved.");
     expect(finishRun(r, "done")).toBe(r);
+  });
+});
+
+describe("the user's run and the Canvas sync", () => {
+  const rows = [
+    { id: "c1/101", name: "Discrete" },
+    { id: "c1/102", name: "Calculus II" },
+    { id: "c2/201", name: "World History" },
+  ];
+  const mine = (key: number, status: Run["status"] = "running"): Run => ({ ...newRun(key, "school", [], "c1", "School", rows.slice(0, 2)), update: true, status });
+  const sync = (key: number, status: Run["status"] = "running"): Run => ({ ...newRun(key, "", [], "c1", "", rows), update: true, autoSync: true, status });
+
+  test("a running run comes first, the user's before the sync's; else the newer one", () => {
+    expect(selectCourseRun({ run: mine(1), syncRun: sync(2) })?.key).toBe(1);
+    expect(selectCourseRun({ run: mine(3, "done"), syncRun: sync(2) })?.key).toBe(2);
+    expect(selectCourseRun({ run: mine(3, "done"), syncRun: sync(2, "done") })?.key).toBe(3);
+    expect(selectCourseRun({ run: mine(1, "done"), syncRun: sync(2, "failed") })?.key).toBe(2);
+    expect(selectCourseRun({ run: null, syncRun: null })).toBeNull();
+  });
+
+  test("what holds the one import at a time, in words", () => {
+    expect(busyText(sync(1))).toBe("Canvas is syncing");
+    expect(busyText(mine(1))).toBe("An update is running");
+    expect(busyText({ ...mine(1), update: undefined })).toBe("An import is running");
+    expect(busyText(mine(1, "done"))).toBeNull();
+    expect(busyText(null)).toBeNull();
+  });
+
+  test("the core's sync messages: older and dismissed runs are ignored, and a running one keeps its Stop", () => {
+    const shown = { ...sync(5), cancelling: true };
+    expect(nextSyncRun(shown, sync(4), 0)).toBeNull();
+    expect(nextSyncRun(null, sync(5), 5)).toBeNull();
+    expect(nextSyncRun(null, sync(6), 5)?.key).toBe(6);
+    expect(nextSyncRun(shown, sync(5), 0)?.cancelling).toBe(true);
+    expect(nextSyncRun(shown, sync(5, "cancelled"), 0)?.cancelling).toBeUndefined();
+    expect(nextSyncRun(shown, sync(7), 0)?.cancelling).toBeUndefined();
+  });
+
+  test("a chat shows the sync's rows for its own courses, ending as they did", () => {
+    const visible = new Set(["c1/101", "c1/102"]);
+    expect(scopeRun(sync(1), "school", visible)?.courses.map((c) => c.id)).toEqual(["c1/101", "c1/102"]);
+    expect(scopeRun(sync(1), "school", new Set(["c3/1"]))).toBeNull();
+    const ended: Run = { ...sync(1, "failed"), notes: ["a note"], school: "School", courses: [
+      { ...sync(1).courses[0]!, result: { folder: "f", files: 1, readings: 0, links: 0, skipped: [] } },
+      { ...sync(1).courses[1]!, result: { folder: "g", files: 1, readings: 0, links: 0, skipped: [] } },
+      { ...sync(1).courses[2]!, failed: "You were signed out before this one." },
+    ], signInConnection: "c2", error: "signed out" };
+    const scoped = scopeRun(ended, "school", visible)!;
+    expect(scoped).toMatchObject({ status: "done", error: undefined, signInConnection: undefined, notes: [], school: "" });
+    const withHistory = scopeRun(ended, "school", new Set(["c1/101", "c2/201"]))!;
+    expect(withHistory).toMatchObject({ status: "failed", error: "You were signed out before this one.", signInConnection: "c2" });
+    expect(scopeRun({ ...sync(1), status: "cancelled" }, "school", visible)?.status).toBe("cancelled");
+  });
+
+  test("the user's own update shows only in its space, and only when this space sees all of it", () => {
+    const visible = new Set(["c1/101", "c1/102"]);
+    expect(scopeRun(mine(1), "school", visible)).toEqual(mine(1));
+    expect(scopeRun(mine(1), "work", visible)).toBeNull();
+    expect(scopeRun(mine(1), "school", new Set(["c1/101"]))).toBeNull();
+    expect(scopeRun({ ...mine(1), update: undefined }, "school", visible)).toBeNull();
   });
 });
 

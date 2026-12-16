@@ -11,13 +11,25 @@ export const SPEECH_LANGUAGES = [
 export type SpeechLanguage = (typeof SPEECH_LANGUAGES)[number][0];
 export const isSpeechLanguage = (value: unknown): value is SpeechLanguage => SPEECH_LANGUAGES.some(([id]) => id === value);
 
+/** The models a user can choose, best last. A missing choice means Standard. */
+export const SPEECH_MODEL_CHOICES = [["standard", "Standard"], ["best", "Best"]] as const;
+export type SpeechModelChoice = (typeof SPEECH_MODEL_CHOICES)[number][0];
+export const isSpeechModelChoice = (value: unknown): value is SpeechModelChoice => SPEECH_MODEL_CHOICES.some(([id]) => id === value);
+
 export type SpeechStatus = {
   desktop: boolean;
   canPrepare: boolean;
-  engine: string | null;
+  /** The chosen model: its name, download size and whether it is on this device and verified. */
+  choice: SpeechModelChoice;
   model: string;
   modelBytes: number;
   modelInstalled: boolean;
+  /** Download size of each choice, for the picker. */
+  choiceBytes: Record<SpeechModelChoice, number>;
+  /** Another verified model that transcribes until the chosen one is downloaded. */
+  fallback?: { name: string; older: boolean };
+  /** Any speech model file is on this device. */
+  downloaded: boolean;
   language: SpeechLanguage;
   ready: boolean;
   reason?: string;

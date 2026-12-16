@@ -10,7 +10,6 @@ import { notifyLater } from "../background/background.ts";
 import { findByEmail, logInteraction, newPerson } from "../people/people.ts";
 import os from "node:os";
 import { resolveLocal } from "../agent/tools/files.ts";
-import { authorizeIntegration } from "../integrations/policy.ts";
 import { copyFilesIn } from "../attachments/attachments.ts";
 import { realpath } from "../core/fsx.ts";
 import { isFullAccess } from "../fullaccess/fullaccess.ts";
@@ -320,7 +319,7 @@ async function deliver(d: Draft): Promise<Draft> {
     return save({ ...d, status: "failed", sendAt: undefined, error: "That account is no longer set up for this space, so the message wasn’t sent." });
   }
   if (!readMailSettings().allowSend) return save({ ...d, status: "draft", sendAt: undefined, note: "Sending is turned off in Settings › Mail, so it wasn’t sent." });
-  if (account.canSend === false) return save({ ...d, status: "failed", sendAt: undefined, error: "Enable sending for this account in Settings." });
+  if (account.canSend === false) return save({ ...d, status: "failed", sendAt: undefined, error: "Turn on Allow sending for this account in Settings › Mail & connectors." });
   let accepted = false;
   let snapshot: string | undefined;
   save({ ...d, status: "sending", error: undefined });
@@ -475,7 +474,7 @@ export async function sendDraft(space: string, id: string, delaySeconds: number,
   if (!editable(d)) throw new Refusal(d.status === "sent" ? "That message was already sent." : "That draft can’t be sent now.");
   if (!readMailSettings().allowSend) throw new Refusal("Sending is turned off in Settings › Mail.");
   const account = accountsFor(space).find((a) => a.key === d.account);
-  if (account?.canSend === false) throw new Refusal("Enable sending for this account in Settings.");
+  if (account?.canSend === false) throw new Refusal("Turn on Allow sending for this account in Settings › Mail & connectors.");
   if (!account) {
     if (delaySeconds > 0) throw new Refusal("That account is no longer set up for this space.");
     return save({ ...d, status: "failed", sendAt: undefined, approvedAt: undefined, approvedAttachments: undefined, error: "That account is no longer set up for this space, so the message wasn’t sent." });
@@ -520,7 +519,8 @@ export async function openDraft(space: string, id: string): Promise<Draft> {
   const d = readDraft(space, id);
   if (!editable(d)) throw new Refusal("That draft can’t be opened now.");
   const account = accountsFor(space).find((a) => a.key === d.account);
-  authorizeIntegration(!!account && account.canOpen !== false);
+  if (!account) throw new Refusal("That account is no longer set up for this space.");
+  if (account.canOpen === false) throw new Refusal("Drafts from this account can’t be opened in a mail app. Use Send instead.");
   const openKey = key(space, id);
   opening.add(openKey);
   try {

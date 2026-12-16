@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { cleanMessage, SurfaceError } from "@/components/errors";
 import { Icon } from "@/components/icon";
+import { LiveFigures } from "@/components/live-figures";
 import { SiteMark } from "@/components/site-mark";
 import { icons } from "@/components/icons";
 import { SkeletonCard } from "@/components/skeletons";
@@ -15,6 +16,8 @@ import { useDelayed } from "@/hooks/use-delayed";
 import { getIuCredentials, type IuCredentialsStatus } from "@/lib/iu-credentials";
 import { isIuProfile } from "@/lib/school";
 import { getSettings, type Settings } from "@/features/settings/providers/api";
+import { RowDetail } from "@/features/settings/ui";
+import { endText, type Run } from "#shared/course-import.ts";
 import {
   lmsAutoSyncNow,
   lmsSyncSettingsGet,
@@ -24,10 +27,10 @@ import {
 } from "./api";
 import { ConnectDialog } from "./components/ConnectDialog";
 import { DisconnectDialog } from "./components/DisconnectDialog";
-import { ImportRun } from "./components/ImportRun";
+import { CourseProgress } from "./components/ImportRun";
 import { IuLoginCard } from "./components/IuLoginCard";
 import { SpaceAccess } from "./components/SpaceAccess";
-import { connectionName, hostOf, kindLabel, whenText } from "./lib/sites";
+import { connectionName, hostOf, kindLabel, plural, whenText } from "./lib/sites";
 import type { LmsConnection } from "./lib/types";
 import { useCourses } from "./store";
 
@@ -107,8 +110,9 @@ export function CourseSettings() {
   async function handleSyncNow() {
     setSyncingNow(true);
     try {
-      const { summary } = await lmsAutoSyncNow();
-      if (summary === "No imported Canvas courses to sync.") toast.success(summary);
+      const { summary, started } = await lmsAutoSyncNow();
+      // A pass that ran shows in the row below; one that couldn't start says why.
+      if (!started) toast.info(summary);
     } catch (e) {
       toast.error("Couldn’t sync Canvas courses", cleanMessage(e));
     } finally {
@@ -228,9 +232,9 @@ export function CourseSettings() {
                 </div>
               </div>
             ) : null}
+            {syncRun ? <SyncRunRow run={syncRun} onSignInAgain={signInForSync ? () => setAgain(signInForSync) : undefined} /> : null}
           </div>
         )}
-        {syncRun ? <ImportRun run={syncRun} onSignInAgain={() => setAgain(signInForSync ?? null)} /> : null}
       </Group>
 
       {showIu ? (
@@ -262,6 +266,62 @@ export function CourseSettings() {
         }}
       />
       <DisconnectDialog connection={disconnecting} onOpenChange={(o) => !o && setDisconnecting(null)} />
+    </div>
+  );
+}
+
+/**
+ * The Canvas sync under way or just ended, as one row of the auto-sync list:
+ * a bar on its top edge while it runs, what it's doing or how it ended, and
+ * the courses that failed under it. The Courses page shows every course.
+ */
+function SyncRunRow({ run, onSignInAgain }: { run: Run; onSignInAgain?: () => void }) {
+  const cancel = useCourses((s) => s.cancelImport);
+  const dismiss = useCourses((s) => s.dismissRun);
+  const running = run.status === "running";
+  const total = run.courses.length;
+  const finished = run.courses.filter((c) => c.result || c.failed).length;
+  const label = !running ? endText(run) : run.cancelling ? "Stopping the update…" : `Updating ${Math.min(finished + 1, total)} of ${plural(total, "course")}`;
+  // The signed-out site's courses all failed for that one reason, which Sign in again answers.
+  const failed = run.courses.filter((c) => c.failed && c.failed !== "Stopped" && !(run.signInConnection && c.id.startsWith(`${run.signInConnection}/`)));
+  return (
+    <div className="relative" data-testid="sync-run">
+      {running ? <CourseProgress run={run} className="absolute inset-x-0 top-0" /> : null}
+      <div className="flex min-h-11 items-center gap-3 px-4 py-2">
+        <div className="min-w-0 flex-1">
+          <p role="status" className="truncate text-foreground text-sm">
+            <LiveFigures text={label} />
+          </p>
+          {run.cancelError ? <p className="text-destructive-foreground text-xs [overflow-wrap:anywhere]">Couldn’t stop the update: {run.cancelError}</p> : null}
+        </div>
+        {running ? (
+          <Button size="xs" variant="outline" pending={run.cancelling} onClick={() => void cancel(run)}>
+            <Icon icon={icons.stop} className="size-3.5" />
+            Stop
+          </Button>
+        ) : (
+          <>
+            {onSignInAgain ? (
+              <Button size="xs" variant="outline" onClick={onSignInAgain}>
+                Sign in again
+              </Button>
+            ) : null}
+            <Button size="icon-xs" variant="ghost-muted" aria-label="Dismiss" onClick={() => dismiss(run)}>
+              <Icon icon={icons.close} />
+            </Button>
+          </>
+        )}
+      </div>
+      {failed.length ? (
+        <RowDetail>
+          {failed.map((c) => (
+            <div key={c.id} className="px-4 py-2">
+              <Truncate className="text-sm">{c.name}</Truncate>
+              <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">{c.failed}</p>
+            </div>
+          ))}
+        </RowDetail>
+      ) : null}
     </div>
   );
 }

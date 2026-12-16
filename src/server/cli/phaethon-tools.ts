@@ -66,7 +66,7 @@ export function toolHost(ctx: ToolHostContext, mcp: Exposed[] = []): ToolHost {
       if (!offered.has(name)) return { text: `There is no Phaethon tool named ${name} in this space.`, isError: true };
       try {
         if (connectors?.defs.some((tool) => tool.name === name)) return { text: await connectors.call(name, args), isError: false };
-        const r = await runLifeTool(name, args, { space: ctx.space, thread: ctx.thread, signal: ctx.signal });
+        const r = await runLifeTool(name, args, { space: ctx.space, thread: ctx.thread, signal: ctx.signal, ...(ctx.approve ? { approve: ctx.approve } : {}) });
         for (const rec of r.records) ctx.onRecord(rec);
         return { text: r.text, isError: false };
       } catch (e) {

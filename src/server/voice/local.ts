@@ -3,31 +3,37 @@ import { meetingWriter } from "../notebooks/transcripts.ts";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { SPEECH_SAMPLE_RATE, SPEECH_WAV_BYTES, isSpeechLanguage, type SpeechLanguage, type SpeechStatus } from "../../shared/speech.ts";
-import { fileStamp, prettyJson, readJson, realpath, writeFileAtomic } from "../core/fsx.ts";
-import { appDataDir } from "../env.ts";
+import { SPEECH_MODEL_CHOICES, SPEECH_SAMPLE_RATE, SPEECH_WAV_BYTES, isSpeechLanguage, isSpeechModelChoice, type SpeechLanguage, type SpeechModelChoice, type SpeechStatus } from "../../shared/speech.ts";
+import { fileStamp, prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
+import { appFiles } from "../core/vault.ts";
 import { host } from "../host.ts";
-import { authorizeIntegration } from "../integrations/policy.ts";
-import { nativeEnvironment, runNative } from "../integrations/native-process.ts";
-import { Providers } from "../integrations/registry.ts";
 import { commands, Refusal, type Channel } from "../rpc/registry.ts";
-import { installSpeechModel, speechModel, speechModelPath } from "./model.ts";
+import { lookup } from "../notebooks/folders.ts";
+import { readSpaceMeta } from "../spaces/meta.ts";
+import { installSpeechModel, SPEECH_MODEL_TABLE, speechModelFor, speechModelPath, type SpeechModel } from "./model.ts";
 import { bundledSpeechError, releaseBundledSpeech, transcribeBundled } from "./bundled.ts";
+import { cleanTranscript, looksEnglish } from "./cleanup.ts";
+import { contextSentences, echoesPrompt, speechPrompt, type SpeechContext } from "./prompt.ts";
 
-type Engine = { path: string; stamp: string };
-type Settings = { version: 1; engine?: Engine; language: SpeechLanguage };
-type Capture = { continuous?: boolean; space?: string; write?: ReturnType<typeof meetingWriter>; id: string; abort: AbortController; stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout };
+type Settings = { version: 1; language: SpeechLanguage; model: SpeechModelChoice };
+type Capture = {
+  continuous?: boolean; space?: string; write?: ReturnType<typeof meetingWriter>; id: string; abort: AbortController;
+  stage: "preparing" | "capture" | "transcribing"; timer?: NodeJS.Timeout;
+  /** The verified model this capture transcribes with, its prompt's context sentences and the end of the last text. */
+  model?: SpeechModel; context: string; previous: string;
+};
 
-function settingsFile(): string { return path.join(appDataDir(), "speech", "settings.json"); }
+/**
+ * `<app data>/speech/settings.json`: the dictation language and the chosen model
+ * (a missing `model` means Standard). An `engine` an earlier build stored is ignored and dropped on the next save.
+ */
 function settings(): Settings {
-  const stored = readJson<Settings>(settingsFile(), { version: 1, language: "auto" });
+  const stored = readJson<Partial<Settings>>(appFiles.speechSettings(), { version: 1, language: "auto" });
   if (stored?.version !== 1) throw new Refusal("The local speech settings couldn’t be read.");
-  return { ...stored, language: isSpeechLanguage(stored.language) ? stored.language : "auto" };
+  return { version: 1, language: isSpeechLanguage(stored.language) ? stored.language : "auto", model: isSpeechModelChoice(stored.model) ? stored.model : "standard" };
 }
 function save(settings: Settings): void {
-  writeFileAtomic(settingsFile(), prettyJson(settings) + "\n", { mode: 0o600 });
+  writeFileAtomic(appFiles.speechSettings(), prettyJson(settings) + "\n", { mode: 0o600 });
 }
 
 let capture: Capture | undefined;
@@ -35,37 +41,67 @@ let capture: Capture | undefined;
 export function recordingIn(space: string): boolean {
   return capture?.space === space;
 }
-let verifiedModel: { file: string; stamp: string } | undefined;
+const verified = new Map<string, string>();
 
-function candidate(file: string): Engine {
-  const full = realpath(file);
-  const name = process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli";
-  const st = fs.statSync(full, { bigint: true });
-  if (path.basename(full).toLowerCase() !== name || !st.isFile() || (process.platform !== "win32" && !(st.mode & 0o111n)))
-    throw new Refusal(`Choose the ${name} executable from a trusted whisper.cpp installation.`);
-  if (process.platform === "win32" && !/^[A-Z]:\\/i.test(full)) throw new Refusal("Choose a local whisper.cpp executable.");
-  return { path: full, stamp: fileStamp(st) };
-}
-
-function engineIsCurrent(engine: Engine | undefined): engine is Engine {
-  try { return !!engine && candidate(engine.path).stamp === engine.stamp; }
-  catch { return false; }
-}
-
-async function verifyModel(file: string, signal: AbortSignal): Promise<void> {
+async function verifyModel(model: SpeechModel, signal: AbortSignal): Promise<void> {
+  const file = speechModelPath(model);
   try {
     const stat = await fsp.lstat(file, { bigint: true });
-    if (!stat.isFile() || stat.size !== BigInt(speechModel.bytes)) throw new Error();
+    if (!stat.isFile() || stat.size !== BigInt(model.bytes)) throw new Error();
     const stamp = fileStamp(stat);
-    if (verifiedModel?.file === file && verifiedModel.stamp === stamp) return;
+    if (verified.get(file) === stamp) return;
     const hash = createHash("sha256");
     for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk);
-    if (hash.digest("hex") !== speechModel.sha256 || stamp !== fileStamp(await fsp.lstat(file, { bigint: true }))) throw new Error();
-    verifiedModel = { file, stamp };
+    if (hash.digest("hex") !== model.sha256 || stamp !== fileStamp(await fsp.lstat(file, { bigint: true }))) throw new Error();
+    verified.set(file, stamp);
   } catch {
+    verified.delete(file);
     signal.throwIfAborted();
-    throw new Refusal("Install the verified speech model again in Settings › General.");
+    throw new Refusal("The speech model is damaged. Record again to download it.");
   }
+}
+const isVerified = (model: SpeechModel, signal: AbortSignal) => verifyModel(model, signal).then(() => true, () => false);
+const present = (model: SpeechModel) => fsp.lstat(speechModelPath(model)).then(() => true, () => false);
+
+/** The chosen model if it is verified, else another verified one, best first, so an older install keeps working until the new download finishes. */
+async function usableModel(chosen: SpeechModel, signal: AbortSignal): Promise<SpeechModel | undefined> {
+  const others = SPEECH_MODEL_TABLE.filter((model) => model !== chosen);
+  for (const model of [chosen, ...others]) if (await present(model) && await isVerified(model, signal)) return model;
+}
+
+const rank = (model: SpeechModel) => model.choice === "legacy" ? 0 : SPEECH_MODEL_CHOICES.findIndex(([id]) => id === model.choice) + 1;
+
+const downloads = new Map<string, Promise<void>>();
+/** One download per model at a time; a slow link gets roughly 100 KB/s before it times out. */
+async function download(model: SpeechModel, signal: AbortSignal, progress: (bytes: number) => void): Promise<void> {
+  const file = speechModelPath(model);
+  if (downloads.has(file)) throw new Refusal("The speech model is already downloading. Try again when it finishes.");
+  const run = installSpeechModel(model, AbortSignal.any([signal, AbortSignal.timeout(Math.max(300_000, model.bytes / 100))]), progress);
+  downloads.set(file, run);
+  try { await run; } finally { downloads.delete(file); }
+  await verifyModel(model, signal);
+}
+
+/** Once the chosen model is verified, remove the others, unless a recording is still using one. */
+async function removeOthers(keep: SpeechModel): Promise<void> {
+  if (capture && capture.model !== keep) return;
+  const stale = [];
+  for (const model of SPEECH_MODEL_TABLE) if (model !== keep && await present(model) && !downloads.has(speechModelPath(model))) stale.push(model);
+  if (!stale.length) return;
+  await releaseBundledSpeech();
+  for (const model of stale) {
+    verified.delete(speechModelPath(model));
+    await fsp.rm(speechModelPath(model), { force: true }).catch(() => {});
+  }
+}
+
+/** Names from the recording's own space only: the space, and the folder or course it is filed in. */
+function captureContext(space: unknown, folder?: string, title?: string): SpeechContext {
+  if (typeof space !== "string") return {};
+  try {
+    const notebook = folder ? lookup(space, folder) : undefined;
+    return { space: readSpaceMeta(space).name, folder: notebook?.name, course: notebook?.course, title };
+  } catch { return {}; }
 }
 
 export function decodeSpeechWav(raw: unknown): Buffer {
@@ -81,36 +117,23 @@ export function decodeSpeechWav(raw: unknown): Buffer {
   return buf;
 }
 
-interface SpeechRecognitionProvider {
-  transcribe(engine: Engine, model: string, audio: Buffer, language: SpeechLanguage, signal: AbortSignal): Promise<string>;
-}
-
-const providers = new Providers<"whisper.cpp", SpeechRecognitionProvider>().register("whisper.cpp", () => ({
-  async transcribe(engine, model, audio, language, signal) {
-    const dir = await fsp.mkdtemp(path.join(tmpdir(), "phaethon-speech-"));
-    try {
-      const input = path.join(dir, "speech.wav");
-      const output = path.join(dir, "transcript");
-      await fsp.writeFile(input, audio, { mode: 0o600, flag: "wx", signal });
-      await runNative(engine.path, ["--model", model, "--file", input, "--language", language, "--no-gpu", "--no-timestamps", "--output-txt", "--output-file", output],
-        "", signal, { cwd: path.dirname(engine.path), env: nativeEnvironment() });
-      const file = `${output}.txt`;
-      if ((await fsp.stat(file)).size > 100_000) throw new Refusal("The transcription was too long to insert.");
-      return (await fsp.readFile(file, "utf8")).trim();
-    } finally { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {}); }
-  },
-}));
-const provider = () => providers.get("whisper.cpp");
-
 async function status(): Promise<SpeechStatus> {
-  const { engine, language } = settings();
-  const modelInstalled = await verifyModel(speechModelPath(), AbortSignal.timeout(7000)).then(() => true, () => false);
+  const { language, model: choice } = settings();
+  const chosen = speechModelFor(choice);
+  // Hashing a large model the first time can take a few seconds on a slow disk.
+  const active = await usableModel(chosen, AbortSignal.timeout(30_000));
+  const downloaded = (await Promise.all(SPEECH_MODEL_TABLE.map(present))).some(Boolean);
   const desktop = host().available;
   const unavailable = !desktop ? "Local microphone capture is available in the Phaethon desktop app."
-    : engineIsCurrent(engine) ? undefined : bundledSpeechError();
+    : bundledSpeechError();
   const canPrepare = !unavailable;
-  const reason = unavailable ?? (!modelInstalled ? "Voice input prepares automatically the first time you record." : undefined);
-  return { desktop, canPrepare, engine: engine?.path ?? null, model: speechModel.name, modelBytes: speechModel.bytes, modelInstalled, language, ready: !reason, reason };
+  const reason = unavailable ?? (!active ? "Voice input prepares automatically the first time you record." : undefined);
+  const choiceBytes = Object.fromEntries(SPEECH_MODEL_CHOICES.map(([id]) => [id, speechModelFor(id).bytes])) as Record<SpeechModelChoice, number>;
+  return {
+    desktop, canPrepare, choice, model: chosen.name, modelBytes: chosen.bytes, modelInstalled: active === chosen, choiceBytes,
+    ...(active && active !== chosen ? { fallback: { name: active.name, older: rank(active) < rank(chosen) } } : {}),
+    downloaded, language, ready: !reason, reason,
+  };
 }
 
 const MEETING_IDLE_MS = 6 * 60 * 60 * 1000;
@@ -139,39 +162,69 @@ async function finish(current: Capture): Promise<void> {
 commands({
   speech_status: status,
   speech_set_language: ({ language }: { language: unknown }) => {
-    authorizeIntegration(host().available);
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
     if (!isSpeechLanguage(language)) throw new Refusal("Choose a supported speech language.");
     save({ ...settings(), language });
     return status();
   },
-  speech_clear_setup: async () => {
-    authorizeIntegration(host().available && !capture);
-    await releaseBundledSpeech();
-    await fsp.rm(speechModelPath(), { force: true });
-    verifiedModel = undefined;
+  speech_set_model: ({ model }: { model: unknown }) => {
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
+    if (!isSpeechModelChoice(model)) throw new Refusal("Choose a supported speech model.");
+    save({ ...settings(), model });
     return status();
   },
-  speech_prepare: async (input: { continuous?: boolean; meeting?: RecordingInfo; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
-    authorizeIntegration(host().available && !capture);
+  /** Download the chosen model now; the model in use keeps working until it is verified. */
+  speech_download: async (input: { onProgress?: Channel<number> } = {}, ctx) => {
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
+    const unavailable = bundledSpeechError();
+    if (unavailable) throw new Refusal(unavailable);
+    const chosen = speechModelFor(settings().model);
+    if (!(await isVerified(chosen, ctx.signal))) await download(chosen, ctx.signal, (bytes) => input.onProgress?.send(bytes));
+    await removeOthers(chosen);
+    return status();
+  },
+  speech_clear_setup: async () => {
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
+    if (capture) throw new Refusal("Stop the recording before removing the speech download.");
+    if (downloads.size) throw new Refusal("Wait for the speech model to finish downloading.");
+    await releaseBundledSpeech();
+    for (const model of SPEECH_MODEL_TABLE) {
+      verified.delete(speechModelPath(model));
+      await fsp.rm(speechModelPath(model), { force: true });
+    }
+    return status();
+  },
+  speech_prepare: async (input: { continuous?: boolean; meeting?: RecordingInfo; space?: unknown; id?: unknown; onProgress?: Channel<number> } = {}, ctx) => {
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
+    if (capture) throw new Refusal("A recording is already running. Stop it first.");
     const id = typeof input.id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.id) ? input.id : randomUUID();
-    const current: Capture = { id, continuous: input.continuous === true || !!input.meeting, abort: new AbortController(), stage: "preparing" };
+    const current: Capture = { id, continuous: input.continuous === true || !!input.meeting, abort: new AbortController(), stage: "preparing", context: "", previous: "" };
     if (input.meeting) {
       current.write = meetingWriter(input.meeting);
       current.space = input.meeting.space;
     }
+    const { meeting } = input;
+    const { language } = settings();
+    current.context = contextSentences(meeting ? captureContext(meeting.space, meeting.folder, meeting.title) : captureContext(input.space), !meeting,
+      language === "en" || language === "auto");
     capture = current;
     // A crashed renderer must not block subsequent microphone requests.
     ctx.signal.addEventListener("abort", () => void finish(current), { once: true, signal: current.abort.signal });
-    const signal = AbortSignal.any([ctx.signal, current.abort.signal, AbortSignal.timeout(300_000)]);
+    const session = AbortSignal.any([ctx.signal, current.abort.signal]);
+    let signal = AbortSignal.any([session, AbortSignal.timeout(300_000)]);
     try {
-      const unavailable = engineIsCurrent(settings().engine) ? undefined : bundledSpeechError();
+      const unavailable = bundledSpeechError();
       if (unavailable) throw new Refusal(unavailable);
-      try { await verifyModel(speechModelPath(), signal); }
-      catch {
-        signal.throwIfAborted();
-        await installSpeechModel(signal, (bytes) => input.onProgress?.send(bytes));
-        await verifyModel(speechModelPath(), signal);
+      const chosen = speechModelFor(settings().model);
+      current.model = await usableModel(chosen, signal);
+      signal.throwIfAborted();
+      if (!current.model) {
+        // A first recording waits for the download, which can take longer than the rest of setup.
+        await download(chosen, session, (bytes) => input.onProgress?.send(bytes));
+        current.model = chosen;
+        signal = AbortSignal.any([session, AbortSignal.timeout(300_000)]);
       }
+      if (current.model === chosen) await removeOthers(chosen);
       signal.throwIfAborted();
       try {
         await host().call({ op: "microphoneGrant", id: current.id });
@@ -207,17 +260,19 @@ commands({
     const signal = AbortSignal.any([current.abort.signal, ctx.signal, AbortSignal.timeout(180_000)]);
     try {
       await host().call({ op: "microphoneRelease", id });
-      const bytes = decodeSpeechWav(wav);
-      const { engine, language } = settings();
-      const model = speechModelPath();
+      const model = current.model;
+      if (!model) throw new Refusal("Start a new recording to transcribe audio.");
       await verifyModel(model, signal);
-      const text = engineIsCurrent(engine)
-        ? await provider().transcribe(engine, model, bytes, language, signal)
-        : await transcribeBundled(model, bytes, language, signal);
+      const { language } = settings();
+      const prompt = speechPrompt(current.context, current.previous);
+      const raw = await transcribeBundled({ file: speechModelPath(model), bytes: model.bytes }, decodeSpeechWav(wav), { language, prompt }, signal);
+      let text = cleanTranscript(raw, { english: language === "en" || (language === "auto" && looksEnglish(raw)) });
+      if (echoesPrompt(text, prompt)) text = "";
+      if (text) current.previous = text;
       return { text };
     } catch (error) {
       if (error instanceof Refusal) throw error;
-      throw new Refusal(signal.aborted ? "The transcription was cancelled or timed out." : "Whisper couldn’t transcribe the recording. Check the speech engine and model.");
+      throw new Refusal(signal.aborted ? "The transcription was cancelled or timed out." : "Couldn’t transcribe the recording. Try again.");
     } finally {
       if (current.continuous && capture === current && !current.abort.signal.aborted) {
         current.stage = "capture";

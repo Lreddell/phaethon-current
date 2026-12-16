@@ -1,27 +1,27 @@
-import { createHash, randomUUID } from "node:crypto";
-import path from "node:path";
-import { mailCredentialService as service, mailCredentialSlot } from "../../shared/mail-credential.ts";
+import { createHash } from "node:crypto";
 import { prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
-import { integrationSecrets } from "../core/secrets.ts";
-import { vaultRoot } from "../core/vault.ts";
-import { appDataDir } from "../env.ts";
+import { integrationSecret } from "../core/secrets.ts";
+import { appFiles } from "../core/vault.ts";
 import { host } from "../host.ts";
 import { onStop } from "../lifecycle.ts";
+import { secretAccount, vaultKey as namespace } from "../integrations/accounts.ts";
 import { IntegrationFailure } from "../integrations/registry.ts";
 import { mailHostname, standardsTransport, type ImapEndpoint, type SmtpEndpoint, type StandardsTransport } from "./standards-transport.ts";
 import { isAddress } from "./types.ts";
 
 export type StandardsAccount = { key: string; email: string; imapHost: string; smtpHost?: string; smtpPort?: 465 | 587 };
 type Secret = { email: string; imap: ImapEndpoint; smtp?: SmtpEndpoint };
-const keyPattern = /^imap-smtp:[a-f0-9]{32}$/;
-const file = (vault: string) => path.join(appDataDir(), `standards-mail-${vault}.json`);
-const secretKey = (vault: string, key: string) => `${vault}/standards-mail/${key}`;
-let activeConnect: AbortController | undefined;
+/**
+ * IMAP and SMTP accounts signed in with an app password:
+ * `<app data>/standards-mail-<vault key>.json` lists them, and the keychain
+ * keeps each one's servers and passwords as `<vault key>/standards-mail/<account key>`
+ * (see integrations/accounts.ts).
+ */
 
-function namespace() {
-  const dir = path.resolve(vaultRoot());
-  return createHash("sha256").update(process.platform === "win32" ? dir.toLowerCase() : dir).digest("hex");
-}
+const keyPattern = /^imap-smtp:[a-f0-9]{32}$/;
+const file = (vault: string) => appFiles.integrationAccounts("standards-mail", vault);
+const secretKey = (vault: string, key: string) => secretAccount(vault, "standards-mail", key);
+let activeConnect: AbortController | undefined;
 
 function emailAddress(raw: unknown): string {
   const email = typeof raw === "string" ? raw.trim().toLowerCase() : "";
@@ -39,7 +39,7 @@ function usable(entry: StandardsAccount): boolean {
 
 function accounts(vault = namespace()): StandardsAccount[] {
   const raw = readJson<{ version: number; accounts: StandardsAccount[] }>(file(vault), { version: 1, accounts: [] });
-  if (raw.version !== 1 || !Array.isArray(raw.accounts)) throw new IntegrationFailure("setup", "The local standards mail connection file is unreadable.");
+  if (raw.version !== 1 || !Array.isArray(raw.accounts)) throw new IntegrationFailure("setup", "Phaethon couldn’t read its list of IMAP accounts. Reconnect them in Settings › Mail & connectors.");
   return raw.accounts.filter(usable);
 }
 
@@ -55,7 +55,7 @@ function password(value: unknown): value is string {
 
 function readSecret(vault: string, entry: StandardsAccount): Secret {
   try {
-    const raw = integrationSecrets().get(service, secretKey(vault, entry.key));
+    const raw = integrationSecret.get(secretKey(vault, entry.key));
     const item = JSON.parse(raw ?? "null") as Secret | null;
     // The account identity and endpoints are bound inside the system keychain.
     if (!item || item.email !== entry.email || item.imap?.host !== entry.imapHost || !password(item.imap.password))
@@ -80,35 +80,25 @@ export async function standardsPromptAvailable() {
 async function ask(user: string, server: string, method: "IMAP" | "SMTP", signal: AbortSignal) {
   if (!await standardsPromptAvailable()) throw new IntegrationFailure("unsupported", "This desktop cannot open the secure app password prompt.");
   signal.throwIfAborted();
-  const ticket = randomUUID();
-  const store = integrationSecrets();
-  try { store.delete(service, mailCredentialSlot); }
-  catch { throw new IntegrationFailure("setup", "Phaethon could not prepare the system keychain for the mail connection."); }
-  if (!await host().call<boolean>({ op: "mailCredential", user, server, method, ticket }))
-    throw new IntegrationFailure("not-connected", "Mail connection was cancelled.");
-  let item: { ticket?: unknown; secret?: unknown } | null;
-  try {
-    try { item = JSON.parse(store.get(service, mailCredentialSlot) ?? "null"); }
-    finally { store.delete(service, mailCredentialSlot); }
-  } catch { throw new IntegrationFailure("setup", "Phaethon could not retrieve the app password from the system keychain."); }
+  const secret = await host().call<string | null>({ op: "mailCredential", user, server, method });
+  if (secret === null) throw new IntegrationFailure("not-connected", "Mail connection was cancelled.");
   signal.throwIfAborted();
-  if (item?.ticket !== ticket || !password(item.secret)) throw new IntegrationFailure("setup", "Enter a valid app-specific password from your mail provider.");
-  return item.secret;
+  if (!password(secret)) throw new IntegrationFailure("setup", "Enter a valid app-specific password from your mail provider.");
+  return secret;
 }
 
 function save(vault: string, entry: StandardsAccount, secret: Secret): void {
   const all = accounts(vault);
   if (!all.some((item) => item.key === entry.key) && all.length >= 50)
     throw new IntegrationFailure("setup", "Disconnect an existing mail account before adding another.");
-  const store = integrationSecrets();
   const target = secretKey(vault, entry.key);
   try {
-    const previous = store.get(service, target);
-    store.set(service, target, JSON.stringify(secret));
+    const previous = integrationSecret.get(target);
+    integrationSecret.set(target, JSON.stringify(secret));
     try { writeFileAtomic(file(vault), prettyJson({ version: 1, accounts: [...all.filter((item) => item.key !== entry.key), entry] }) + "\n", { mode: 0o600 }); }
     catch (error) {
-      if (previous === null) store.delete(service, target);
-      else store.set(service, target, previous);
+      if (previous === null) integrationSecret.delete(target);
+      else integrationSecret.set(target, previous);
       throw error;
     }
   } catch { throw new IntegrationFailure("setup", "Phaethon could not save this mail connection in the system keychain."); }
@@ -168,7 +158,7 @@ function disconnect(key: string) {
   const vault = namespace();
   account(vault, key);
   try {
-    integrationSecrets().delete(service, secretKey(vault, key));
+    integrationSecret.delete(secretKey(vault, key));
     writeFileAtomic(file(vault), prettyJson({ version: 1, accounts: accounts(vault).filter((entry) => entry.key !== key) }) + "\n", { mode: 0o600 });
   } catch { throw new IntegrationFailure("setup", "The system keychain could not remove this mail connection."); }
 }

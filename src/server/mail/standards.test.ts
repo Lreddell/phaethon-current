@@ -3,9 +3,7 @@ import path from "node:path";
 import type { ImapFlow } from "imapflow";
 import { afterAll, expect, it, vi } from "vitest";
 import { tempHome } from "../../../tests/harness.ts";
-import { mailCredentialService, mailCredentialSlot } from "../../shared/mail-credential.ts";
 import type { HostOp } from "../../shared/host.ts";
-import { integrationSecrets } from "../core/secrets.ts";
 import { host, setHost } from "../host.ts";
 import { StandardsMail } from "./standards.ts";
 import { standardsAuth } from "./standards-auth.ts";
@@ -44,14 +42,16 @@ it("enrolls mail through the native prompt, scopes reads to a mailbox lifetime, 
   };
   const mail = new StandardsMail(transport);
   const password = "provider-issued-fixture";
+  const prompts: HostOp[] = [];
   setHost({ available: true, call: async <T,>(op: HostOp) => {
-    if (op.op === "mailCredential") integrationSecrets().set(mailCredentialService, mailCredentialSlot, JSON.stringify({ ticket: op.ticket, secret: password }));
-    return true as T;
+    if (op.op !== "mailCredential") return true as T;
+    prompts.push(op);
+    return password as T;
   }, on: () => () => {} });
   const signal = new AbortController().signal;
   try {
     const { key } = await standardsAuth.connect({ email: "me@example.com", server: "imap.example.com" }, signal, transport);
-    expect(integrationSecrets().get(mailCredentialService, mailCredentialSlot)).toBeNull();
+    expect(prompts).toEqual([{ op: "mailCredential", user: "me@example.com", server: "imap.example.com", method: "IMAP" }]);
     const metadata = fs.readdirSync(env.appData).find((name) => name.startsWith("standards-mail-"))!;
     expect(fs.readFileSync(path.join(env.appData, metadata), "utf8")).not.toContain(password);
     expect(await mail.accounts()).toEqual([expect.objectContaining({ key, canSend: false, canOpen: false })]);

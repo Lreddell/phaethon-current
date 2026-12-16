@@ -2,9 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
-import { fileStamp } from "../src/server/core/fsx.ts";
 
-const engine = process.env.PHAETHON_TEST_WHISPER_EXE;
 const model = process.env.PHAETHON_TEST_WHISPER_MODEL;
 const audio = process.env.PHAETHON_TEST_WHISPER_AUDIO;
 
@@ -56,14 +54,13 @@ test("the desktop app refuses microphone access before the composer approves cap
   });
 });
 
-test("a real whisper.cpp engine transcribes fixture audio into the editable composer", async () => {
-  test.skip(!engine || !model || !audio, "Needs a local whisper.cpp executable, the verified model and a PCM speech fixture.");
+test("the bundled whisper engine transcribes fixture audio into the editable composer", async () => {
+  test.skip(!model || !audio, "Needs the verified model and a PCM speech fixture.");
   await withDesktop((home) => {
     const folder = path.join(home, "appdata", "speech");
     fs.mkdirSync(folder, { recursive: true });
-    const real = fs.realpathSync.native(engine!);
     fs.copyFileSync(model!, path.join(folder, "ggml-tiny-q5_1.bin"));
-    fs.writeFileSync(path.join(folder, "settings.json"), JSON.stringify({ version: 1, engine: { path: real, stamp: fileStamp(fs.statSync(real, { bigint: true })) }, language: "en" }));
+    fs.writeFileSync(path.join(folder, "settings.json"), JSON.stringify({ version: 1, language: "en" }));
   }, async (app) => {
     const page = await app.firstWindow();
     await expect(page.getByRole("heading", { name: "Welcome to Phaethon" })).toBeVisible();
@@ -72,7 +69,7 @@ test("a real whisper.cpp engine transcribes fixture audio into the editable comp
     const composer = page.getByRole("textbox", { name: "Message" });
     await composer.fill("Test prefix");
     await page.getByRole("button", { name: "Record voice for this message" }).click();
-    const stop = page.getByRole("button", { name: "Stop recording" });
+    const stop = page.getByRole("button", { name: "Stop dictation" });
     await expect(stop).toBeVisible();
     // The fixture needs a few seconds of audio before stop, just like live capture.
     await page.waitForTimeout(6500);

@@ -1,4 +1,4 @@
-import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron";
+import { Menu, nativeImage, nativeTheme, Tray, type MenuItemConstructorOptions } from "electron";
 import { IDENTITY } from "../shared/channel.ts";
 import type { AppTarget, TrayAction, TrayState } from "../shared/host.ts";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.ts";
@@ -84,6 +84,9 @@ export function createTray(h: TrayHandlers): { update: (state: TrayState) => voi
   tray.setToolTip(IDENTITY.productName);
   if (windows) tray.on("double-click", () => h.open());
   let lastStatus: ReturnType<typeof desktopStatus>;
+  // The glyph is inked for the taskbar's light, dark or high-contrast look; redraw it when that changes.
+  const retint = () => tray.setImage(windowsTrayImage(lastStatus));
+  if (windows) nativeTheme.on("updated", retint);
   let state: TrayState = { keepRunning: true, openAtLogin: false, running: 0, queued: 0, sending: [], automations: { on: 0 }, recent: [], unseen: 0 };
   let refreshTimer: NodeJS.Timeout | undefined;
   const scheduleRefresh = () => {
@@ -121,6 +124,7 @@ export function createTray(h: TrayHandlers): { update: (state: TrayState) => voi
     },
     destroy: () => {
       if (refreshTimer) clearInterval(refreshTimer);
+      if (windows) nativeTheme.off("updated", retint);
       tray.destroy();
     },
   };

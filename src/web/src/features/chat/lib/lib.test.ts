@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { CHAT_ACTION_IDS, MAX_ACTIONS, SETTINGS_SECTION, actionLabel, fileManagerName, readActions } from "./chat-actions.ts";
-import { admit, attachmentKind, attachmentProblem, formatBytes, mediaTypeOf, typeLabel } from "./attachments.ts";
+import { admit, attachmentKind, attachmentProblem, formatBytes, MAX_MESSAGE_BYTES, mediaTypeOf, typeLabel } from "./attachments.ts";
 import { diffLines, diffSummary, foldDiff } from "./diff.ts";
 import { escapeCurrencyDollars, normalizeMathDelimiters, prepareMath } from "./math.ts";
 import { planSentence, questionBefore, readBlock, type StudyPlan } from "./study-chat.ts";
@@ -23,7 +23,7 @@ describe("chat actions", () => {
     expect(CHAT_ACTION_IDS).toEqual([
       "add-files", "add-folder", "attach-files", "show-folder", "import-courses", "new-space",
       "settings-assistant", "settings-appearance", "settings-accessibility", "settings-spaces", "settings-courses",
-      "settings-memory", "settings-people", "settings-mail", "settings-messages", "settings-automations", "settings-about",
+      "settings-memory", "settings-people", "settings-mail", "settings-calendar", "settings-messages", "settings-automations", "settings-about",
     ]);
     expect(SETTINGS_SECTION["settings-accessibility"]).toBe("appearance");
     expect(fileManagerName("MacIntel")).toBe("Finder");
@@ -193,6 +193,18 @@ describe("attachments", () => {
     const out = admit([f("a.txt"), f("b.zip"), f("c.exe"), f("d.md"), f("e.md")], 2);
     expect(out.ok.map((x) => x.name)).toEqual(["a.txt", "b.zip"]);
     expect(out.problems).toEqual(["A message can carry up to 10 files, so c.exe, d.md and e.md weren’t added."]);
+  });
+
+  test("a batch is admitted up to the bytes left in the message, and the files past it are named", () => {
+    const MB = 1024 * 1024;
+    const f = (name: string, size: number) => ({ name, type: "", size });
+    const out = admit([f("a.pdf", 12 * MB), f("b.mp4", 20 * MB), f("c.txt", 3 * MB)], 10, 16 * MB);
+    expect(out.ok.map((x) => x.name)).toEqual(["a.pdf", "c.txt"]);
+    expect(out.problems).toEqual(["A message can carry up to 30 MB, so b.mp4 wasn’t added."]);
+    expect(admit([f("d.zip", MAX_MESSAGE_BYTES)], 10).ok).toHaveLength(1);
+    const both = admit([f("e.md", 2 * MB), f("f.md", MB), f("g.md", MB)], 1, 1.5 * MB);
+    expect(both.ok.map((x) => x.name)).toEqual(["f.md"]);
+    expect(both.problems).toEqual(["A message can carry up to 10 files, so g.md wasn’t added.", "A message can carry up to 30 MB, so e.md wasn’t added."]);
   });
 });
 

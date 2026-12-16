@@ -3,7 +3,6 @@ import path from "node:path";
 import { calendarWallTime, WEEKDAYS, type CalendarAccount, type CalendarBusy, type CalendarEvent, type CalendarMutation, type CalendarNewEvent, type CalendarProviderId, type CalendarRange, type CalendarText } from "../../shared/calendar.ts";
 import { readJson, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
-import { authorizeIntegration } from "../integrations/policy.ts";
 import { graphCalendarAuth } from "../integrations/graph-auth.ts";
 import { IntegrationFailure, Providers } from "../integrations/registry.ts";
 import { host } from "../host.ts";
@@ -90,13 +89,15 @@ export function busyTimes(events: readonly CalendarEvent[], range: CalendarRange
 
 type Approval = { id: string; change: CalendarMutation; expires: number };
 const approvals = new Map<string, Approval>();
-type Creation = { operation: string; started: number; event?: string };
+/** One event being made, keyed by a hash of the whole change; account, calendar and title say which it is to someone reading the file. */
+type Creation = { operation: string; started: number; event?: string; account?: string; calendar?: string; title?: string };
 const activeCreates = new Set<string>();
+/** `<vault>/.phaethon/calendar-creates.json`: creates from the last day, so a retried one finds its event instead of making a second. */
 const ledgerFile = () => path.join(vaultStateDir(), "calendar-creates.json");
 const readLedger = () => readJson<Record<string, Creation>>(ledgerFile(), {});
 
 async function reviewedTarget(provider: CalendarProvider, account: CalendarAccount, calendar: string, signal: AbortSignal): Promise<string> {
-  authorizeIntegration(account.canWrite);
+  if (!account.canWrite) throw new Refusal("Turn on Allow editing for this account in Settings › Calendar.");
   const target = (await provider.calendars(account.key, signal)).find((item) => item.id === calendar);
   if (!target?.canEdit) throw new Refusal("Choose a calendar this account can edit.");
   return target.name;
@@ -130,7 +131,8 @@ async function createOnce(provider: CalendarProvider, change: Extract<CalendarMu
   try {
     const now = Date.now();
     const ledger = Object.fromEntries(Object.entries(readLedger()).filter(([, value]) => value && typeof value.operation === "string" && value.started > now - 86_400_000));
-    let record = ledger[fingerprint] ?? { operation: randomUUID(), started: now };
+    const label = { account: change.account, calendar: change.calendar, title: change.proposal.title };
+    let record: Creation = ledger[fingerprint] ?? { operation: randomUUID(), started: now, ...label };
     if (record.event) {
       try {
         const existing = await provider.read(change.account, change.calendar, record.event, signal);
@@ -139,7 +141,7 @@ async function createOnce(provider: CalendarProvider, change: Extract<CalendarMu
         signal.throwIfAborted();
         if (!isMissingOrCancelled(error)) throw error;
       }
-      record = { operation: randomUUID(), started: now };
+      record = { operation: randomUUID(), started: now, ...label };
     }
     if (!ledger[fingerprint] && Object.keys(ledger).length >= 1000) throw new Refusal("Too many recent calendar operations. Try again later.");
     ledger[fingerprint] = record;
@@ -153,13 +155,11 @@ async function createOnce(provider: CalendarProvider, change: Extract<CalendarMu
 commands({
   calendar_status: () => ({ desktop: host().available, accounts: providersForSession().flatMap((provider) => provider.accounts()) }),
   calendar_microsoft_connect: async (input: { clientId?: unknown; key?: unknown; scope?: unknown }, ctx) => {
-    authorizeIntegration(host().available);
     return graphCalendarAuth.connect(input ?? {}, ctx.signal);
   },
   calendar_microsoft_disconnect: ({ key }: { key: string }) => graphCalendarAuth.disconnect(key),
   calendar_microsoft_cancel: () => graphCalendarAuth.cancel(),
   calendar_google_connect: (input: { key?: unknown; editing?: unknown; replaceClient?: unknown }, ctx) => {
-    authorizeIntegration(host().available);
     return googleCalendarAuth.connect(input, ctx.signal);
   },
   calendar_google_disconnect: ({ key }: { key: string }) => googleCalendarAuth.disconnect(key),

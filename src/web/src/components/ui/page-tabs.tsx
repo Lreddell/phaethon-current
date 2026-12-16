@@ -156,7 +156,8 @@ export function PageTab({
         }}
         {...props}
         className={cn(
-          "touch-pan-y data-reordering:z-10 data-reordering:cursor-grabbing data-reordering:shadow-sm",
+          // A tab being dragged rides above the others with the hover pill; no shadow.
+          "touch-pan-y data-reordering:z-10 data-reordering:cursor-grabbing",
           // Attached: up to 200 px each, with 28 px label row centred on --titlebar-line.
           // Floating: vertically centred rounded pill tabs inside their own bar.
           floating
@@ -178,7 +179,7 @@ export function PageTab({
                 : "text-muted-foreground group-hover/tab:bg-accent group-hover/tab:text-foreground"
               : active
                 ? "text-foreground"
-                : "text-muted-foreground group-hover/tab:bg-foreground/5 group-hover/tab:text-foreground",
+                : "text-muted-foreground group-hover/tab:bg-foreground/5 group-hover/tab:text-foreground group-data-reordering/tab:bg-foreground/5 group-data-reordering/tab:text-foreground",
           )}
         >
           <span className="flex shrink-0 [&_svg]:size-3.5">{icon}</span>

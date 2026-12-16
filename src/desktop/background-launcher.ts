@@ -77,7 +77,7 @@ export class BackgroundLauncher {
       const enabled = this.optedIn();
       if (enabled && installed === "active") return { provider, state: "active", enabled };
       if (!enabled && installed === "missing") return { provider, state: "off", enabled };
-      return { provider, state: "repair", enabled, reason: "The system scheduler registration and Phaethon preference no longer match." };
+      return { provider, state: "repair", enabled, reason: "Scheduled relaunch needs fixing." };
     } catch (error) {
       return { provider, state: "unavailable", enabled: this.optedIn(), reason: error instanceof Error ? error.message : `${schedulerLabel[provider]} is unavailable.` };
     }

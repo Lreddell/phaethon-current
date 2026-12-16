@@ -51,7 +51,7 @@ node scripts/capture.mjs shot.png   # screenshot of the real app, headless
 
 Phaethon Dev has its own vault (`~/Phaethon Dev`), app data, keychain entries, and settings. It never updates itself and has no telemetry collector.
 
-On Windows, open **Start → Phaethon Dev** after installing. To update it, quit Phaethon Dev and run `pnpm dist:dev --install` again from this branch. On macOS, add `--sign` to use your signing identity. `pnpm dev` and `pnpm dist` use the release channel.
+On Windows, open **Start → Phaethon Dev** after installing. To update it, quit Phaethon Dev and run `pnpm dist:dev --install` again. On macOS, add `--sign` to use your signing identity. `pnpm dev` and `pnpm dist` use the release channel.
 
 `node scripts/eval/reasoning.mjs <promptA.txt> <promptB.txt>` grades how two system prompts explain things, blind, through your own Claude Code login (a few short calls; never run in CI).
 

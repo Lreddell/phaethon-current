@@ -248,6 +248,8 @@ export const icons = {
   theme: Sun03Icon,
   appearance: PaintBoardIcon,
   system: ComputerIcon,
+  // This computer's own apps and folders (Settings › Desktop integrations).
+  desktop: ComputerIcon,
   light: Sun03Icon,
   dark: Moon02Icon,
 

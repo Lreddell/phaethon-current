@@ -114,7 +114,7 @@ export function useTabReorder(move?: (from: number, to: number) => void) {
           tab.setPointerCapture(pointerId);
         } catch {}
         tab.dataset.reordering = "";
-        if (!reduce) for (const el of tabs) if (el !== tab) el.style.transition = "translate 150ms ease-out";
+        if (!reduce) for (const el of tabs) if (el !== tab) el.style.transition = "translate 150ms var(--ease-out-soft)";
       }
       if (!frame) frame = requestAnimationFrame(draw);
     }, opts);

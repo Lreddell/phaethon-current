@@ -7,7 +7,6 @@ import { vaultRoot } from "../core/vault.ts";
 import { host } from "../host.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { shortcutsAvailable } from "../shortcuts/shortcuts.ts";
-import { authorizeIntegration } from "./policy.ts";
 import { nativeEnvironment, runNative, windowsPowerShell } from "./native-process.ts";
 import { Providers } from "./registry.ts";
 import { cancelWorkflow, trackWorkflow, updateWorkflows, workflowActive, workflowHistory, workflowState } from "./workflow-runs.ts";
@@ -96,10 +95,15 @@ function verifyFile(file: string, digest: string): void {
   throw new Refusal("The registered script changed or moved. Review and register the file again.");
 }
 
+function canRun(provider: WorkflowPlatform): void {
+  if (!host().available) throw new Refusal("Registered scripts need the Phaethon desktop app.");
+  if (provider !== platform()) throw new Refusal(provider === "powershell" ? "This script runs only on Windows." : "This script runs only on Linux.");
+}
+
 function register(token: unknown): WorkflowRegistration {
   if (!selection || selection.candidate.token !== token || selection.expires <= Date.now()) throw new Refusal("Choose the script again before registering it.");
   const { candidate } = selection;
-  authorizeIntegration(candidate.provider === platform() && host().available);
+  canRun(candidate.provider);
   verifyFile(candidate.path, candidate.digest);
   const { token: _, ...registration } = candidate;
   const previous = workflowState().workflows.find((w) => w.path === candidate.path);
@@ -116,7 +120,7 @@ function register(token: unknown): WorkflowRegistration {
 async function run(id: string, digest: string, raw: unknown, requester: AbortSignal): Promise<{ run: WorkflowRun; output?: string; error?: string }> {
   const workflow = workflowState().workflows.find((w) => w.id === id);
   if (!workflow || workflow.digest !== digest) throw new Refusal("Review the current workflow before running it.");
-  authorizeIntegration(workflow.provider === platform() && host().available);
+  canRun(workflow.provider);
   requester.throwIfAborted();
   if (typeof raw !== "string" || Buffer.byteLength(raw) > MAX_INPUT_BYTES) throw new Refusal("Enter a JSON object under 32 KB.");
   let input: unknown;

@@ -1,14 +1,13 @@
 import { randomUUID } from "node:crypto";
-import path from "node:path";
 import type { WorkflowProvider, WorkflowRegistration, WorkflowRun, WorkflowRunResult } from "../../shared/workflows.ts";
 import { prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
-import { appDataDir } from "../env.ts";
+import { appFiles } from "../core/vault.ts";
 import { onStop } from "../lifecycle.ts";
 import { log } from "../log.ts";
 import { Refusal } from "../rpc/registry.ts";
 
 type State = { version: 1; workflows: WorkflowRegistration[]; runs: WorkflowRun[] };
-const configFile = () => path.join(appDataDir(), "local-workflows.json");
+const configFile = () => appFiles.localWorkflows();
 const active = new Map<string, AbortController>();
 
 export function workflowState(): State {

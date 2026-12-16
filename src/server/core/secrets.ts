@@ -1,12 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { IDENTITY } from "#shared/channel.ts";
-import { isDevChannel } from "../env.ts";
+import { isDevChannel, isTest } from "../env.ts";
 import { Refusal } from "../rpc/registry.ts";
 import { byteLength } from "./fsx.ts";
 import { vaultName } from "./vault.ts";
 import { ChunkedSecretStore, type SecretStore } from "./chunked-secrets.ts";
-import { isTest } from "../env.ts";
 
 /**
  * The OS keychain, under the same service and account names the Rust core used
@@ -150,7 +149,8 @@ const cacheKey = (account: string) => `${SERVICE}\0${account}`;
 
 function backend(): Store {
   if (!store) {
-    const native = process.env.PHAETHON_KEYRING === "memory" ? new MemoryStore() : process.platform === "darwin" ? new SecurityToolStore() : new KeyringStore();
+    // Tests never reach the real keychain, even when a suite forgets PHAETHON_KEYRING.
+    const native = process.env.PHAETHON_KEYRING === "memory" || isTest() ? new MemoryStore() : process.platform === "darwin" ? new SecurityToolStore() : new KeyringStore();
     store = process.platform === "win32" ? new ChunkedSecretStore(native) : native;
   }
   return store;
@@ -163,16 +163,44 @@ export function resetMemoryKeychain(): void {
   cache.clear();
 }
 
-/** New OAuth integrations use the native API on every OS. Never pass their tokens to a process. */
-let integrationStore: Store | undefined;
-export function integrationSecrets(): Store {
-  if (isTest()) return (store ??= new MemoryStore());
-  if (!integrationStore) {
-    const native = new KeyringStore();
-    integrationStore = process.platform === "win32" ? new ChunkedSecretStore(native) : native;
-  }
-  return integrationStore;
-}
+/**
+ * Connected accounts (Microsoft, Google, IMAP and SMTP) keep their tokens and
+ * app passwords under this service, as `<vault key>/<kind>/<account key>`.
+ * They go through the same store as every other key; entries an earlier build
+ * wrote through the keychain API are taken over as SecurityToolStore does.
+ * Callers turn a thrown error into their own message.
+ */
+export const INTEGRATION_SERVICE = `${SERVICE}-integrations`;
+
+export const integrationSecret = {
+  get(account: string): string | null {
+    const k = `${INTEGRATION_SERVICE}\0${account}`;
+    if (cache.has(k)) return cache.get(k)!;
+    const value = backend().get(INTEGRATION_SERVICE, account);
+    cache.set(k, value);
+    return value;
+  },
+  set(account: string, value: string): void {
+    const k = `${INTEGRATION_SERVICE}\0${account}`;
+    try {
+      backend().set(INTEGRATION_SERVICE, account, value);
+      cache.set(k, value);
+    } catch (e) {
+      cache.delete(k);
+      throw e;
+    }
+  },
+  delete(account: string): void {
+    const k = `${INTEGRATION_SERVICE}\0${account}`;
+    try {
+      backend().delete(INTEGRATION_SERVICE, account);
+      cache.set(k, null);
+    } catch (e) {
+      cache.delete(k);
+      throw e;
+    }
+  },
+};
 
 /** Reads an entry, moving a legacy `steward` entry over to `phaethon` the first time. */
 export function keychainGet(account: string): string | null {

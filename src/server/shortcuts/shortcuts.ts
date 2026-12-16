@@ -8,8 +8,7 @@ import { readJson, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
 import { Refusal } from "../rpc/registry.ts";
 import { isTest } from "../env.ts";
-import { host } from "../host.ts";
-import { authorizeIntegration } from "../integrations/policy.ts";
+import type { Approver } from "../mcp/manager.ts";
 import { trackWorkflow, workflowActive } from "../integrations/workflow-runs.ts";
 
 /**
@@ -115,7 +114,8 @@ export async function listShortcuts(signal?: AbortSignal): Promise<string[]> {
   return r.out.split("\n").map((s) => s.trim()).filter(validName).sort((a, b) => a.localeCompare(b));
 }
 
-export async function runShortcut(space: string, name: string, input: string, signal = new AbortController().signal): Promise<string> {
+/** Runs a shortcut the space allows, once the person allows this run on its card in the conversation (`approve`). */
+export async function runShortcut(space: string, name: string, input: string, approve: Approver | undefined, signal = new AbortController().signal): Promise<string> {
   if (!allowedShortcuts(space).includes(name)) throw new Refusal(`“${name}” isn’t a shortcut this space may run. The user can allow it in Settings › Automations.`);
   if (input.length > SHORTCUT_INPUT_LIMIT || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(input))
     throw new Refusal(`Use up to ${SHORTCUT_INPUT_LIMIT} characters of plain text so the entire shortcut input can be reviewed.`);
@@ -123,13 +123,13 @@ export async function runShortcut(space: string, name: string, input: string, si
   if (workflowActive(id)) throw new Refusal("This shortcut is already running.");
   const names = await listShortcuts(signal);
   if (names.filter((item) => item === name).length !== 1) throw new Refusal("Choose a shortcut with a unique name in the Shortcuts app.");
-  if (!host().available) throw new Refusal("Review shortcuts in the Phaethon desktop app.");
+  if (!approve) throw new Refusal("Shortcuts run only in a conversation, where you can review each run.");
   signal.throwIfAborted();
-  const confirmed = await host().call<boolean>({ op: "confirmShortcut", name, space, input });
+  const answer = await approve({ server: "Shortcuts", tool: name, title: `Run the shortcut “${name}”`, input, shortcut: true });
   signal.throwIfAborted();
-  if (confirmed !== true) throw new Refusal("The user declined this shortcut.");
-  if (!allowedShortcuts(space).includes(name)) throw new Refusal("The Space’s approval for this shortcut was removed.");
-  authorizeIntegration(true);
+  // Allowing a shortcut for the space is the standing choice; each run is reviewed, so "always" counts as this once.
+  if (answer === "deny") throw new Refusal("The user declined this shortcut.");
+  if (!allowedShortcuts(space).includes(name)) throw new Refusal("This space no longer allows this shortcut.");
   const result = await trackWorkflow({ id, name, provider: "apple-shortcuts", space }, signal, async (attempt) => ({
     output: await performShortcut(name, input, attempt),
   }), (error) => error instanceof Refusal ? error.message : "The shortcut did not finish. Check it in the Shortcuts app.");

@@ -24,7 +24,6 @@ import { standardsMailAccounts } from "./standards.ts";
 import { allowedShortcuts, listShortcuts, readShortcutsSettings, setAllowedShortcuts, shortcutsAvailable } from "../shortcuts/shortcuts.ts";
 import { host } from "../host.ts";
 import { IntegrationFailure, type Health } from "../integrations/registry.ts";
-import { authorizeIntegration } from "../integrations/policy.ts";
 import { removeAttachments, saveFiles } from "../attachments/attachments.ts";
 
 /** Settings › Mail & connectors, and the draft card's buttons. */
@@ -106,6 +105,12 @@ const space_ = (s: unknown) => {
   return s;
 };
 
+/** Other mail providers are set up only in the desktop app, through its password prompt. */
+function standardsHere(): void {
+  if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
+  if (!offeredApps().includes("imap-smtp")) throw new Refusal("Other mail providers aren’t offered while Phaethon uses test mail.");
+}
+
 function syncStandardsMail(disconnected?: string) {
   const accounts = standardsMailAccounts();
   updateMailSettings((s) => {
@@ -162,18 +167,18 @@ commands({
 
   mail_standards_status: async () => ({ desktop: await standardsPromptAvailable(), accounts: standardsAuth.accounts() }),
   mail_standards_connect: async (input: { key?: unknown; email?: unknown; server?: unknown; smtp?: unknown; port?: unknown }, ctx) => {
-    authorizeIntegration(host().available && offeredApps().includes("imap-smtp"));
+    standardsHere();
     const account = await standardsAuth.connect(input ?? {}, ctx.signal);
     syncStandardsMail();
     return account;
   },
   mail_standards_disable_smtp: ({ key }: { key: string }) => {
-    authorizeIntegration(host().available && offeredApps().includes("imap-smtp"));
+    standardsHere();
     standardsAuth.disableSmtp(key);
     syncStandardsMail();
   },
   mail_standards_disconnect: ({ key }: { key: string }) => {
-    authorizeIntegration(host().available && offeredApps().includes("imap-smtp"));
+    standardsHere();
     standardsAuth.disconnect(key);
     syncStandardsMail(key);
   },
@@ -294,7 +299,7 @@ commands({
     catch (error) { return { names: [], error: messageOf(error), allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed }; }
   },
   shortcuts_allowed_set: ({ space, names }: { space: string; names: string[] }) => {
-    authorizeIntegration(shortcutsAvailable());
+    if (!shortcutsAvailable()) throw new Refusal("Shortcuts are only on a Mac with the Shortcuts app.");
     if (!isValidSpaceId(space)) throw new Refusal("That isn’t a space.");
     return setAllowedShortcuts(space, Array.isArray(names) ? names.filter((name) => typeof name === "string") : []);
   },

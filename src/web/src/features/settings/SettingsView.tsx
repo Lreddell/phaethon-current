@@ -24,7 +24,6 @@ import { type Crumb, CrumbContext } from "./ui";
 
 const CourseSettings = lazy(() => import("@/features/courses/CourseSettings").then((m) => ({ default: m.CourseSettings })));
 const NotificationsSection = lazy(() => import("./NotificationsSection").then((m) => ({ default: m.NotificationsSection })));
-const ConnectedApps = lazy(() => import("./life/ProviderConnectors").then((m) => ({ default: m.ConnectedApps })));
 const MemorySection = lazy(() => import("./life/MemorySection").then((m) => ({ default: m.MemorySection })));
 const PeopleSection = lazy(() => import("./life/PeopleSection").then((m) => ({ default: m.PeopleSection })));
 const MailSection = lazy(() => import("./life/MailSection").then((m) => ({ default: m.MailSection })));
@@ -46,7 +45,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "general", label: "General", icon: icons.mode, group: "Preferences" },
   { id: "appearance", label: "Appearance", icon: icons.appearance, group: "Preferences" },
   { id: "notifications", label: "Notifications", icon: icons.notifications, group: "Preferences" },
-  { id: "desktop", label: "Desktop integrations", icon: icons.folderOpen, group: "Preferences" },
+  { id: "desktop", label: "Desktop integrations", icon: icons.desktop, group: "Preferences" },
   { id: "models", label: "AI & Models", icon: icons.model, group: "Models" },
   { id: "mcp", label: "MCP servers", icon: icons.server, group: "Models" },
   { id: "spaces", label: "Spaces", icon: icons.deck, group: "Workspace" },
@@ -262,7 +261,6 @@ function Body({ section }: { section: SettingsSection }) {
       const S = { memory: MemorySection, people: PeopleSection, mail: MailSection, messages: MessagesSection, automations: AutomationsSection }[section];
       return (
         <Suspense fallback={null}>
-          {section === "mail" && <ConnectedApps />}
           <S />
         </Suspense>
       );

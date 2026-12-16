@@ -1,22 +1,53 @@
-import { useEffect, useState } from "react";
-import type { AccessibleWindow, WindowAction, WindowInspection } from "#shared/window-automation";
-import { FieldError, cleanMessage } from "@/components/errors";
+import { useEffect, useRef, useState } from "react";
+import type { AccessibleControl, AccessibleWindow, WindowAction, WindowInspection } from "#shared/window-automation";
+import { cleanMessage } from "@/components/errors";
+import { Icon } from "@/components/icon";
+import { icons } from "@/components/icons";
+import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { RowHighlightGroup } from "@/components/ui/row-highlight";
+import { SearchField } from "@/components/ui/search-field";
 import { invoke } from "@/lib/core";
+import { cn } from "@/lib/utils";
 import { SmallSelect } from "./life/shared";
-import { EmptyRow, Loader, Row, SettingsGroup, useLoad } from "./ui";
+import { ConfirmDialog, EmptyRow, Row, SettingsGroup } from "./ui";
 
+/** Each action's verb, on its button and on the confirm that applies it. */
 const ACTIONS: Record<WindowAction, string> = { invoke: "Activate", "set-value": "Set text", "scroll-up": "Scroll up", "scroll-down": "Scroll down" };
 const QUESTIONS: Record<WindowAction, string> = {
-  invoke: "Activate this control?", "set-value": "Change this control’s text?",
-  "scroll-up": "Scroll up in this control?", "scroll-down": "Scroll down in this control?",
+  invoke: "Activate this control?",
+  "set-value": "Change this control’s text?",
+  "scroll-up": "Scroll up in this control?",
+  "scroll-down": "Scroll down in this control?",
 };
 type Confirmation = { id: string; title: string; name: string; role: string; action: WindowAction; value?: string };
 
-export function WindowAutomation() {
-  const status = useLoad(() => invoke<{ available: boolean }>("window_automation_status"), [], "win-uia:status");
+/** One control in the list: its name, then its role in meta; a control with no actions can't be picked. */
+function ControlRow({ control, selected, onSelect }: { control: AccessibleControl; selected: boolean; onSelect: () => void }) {
+  const pickable = control.actions.length > 0;
+  return (
+    <button
+      type="button"
+      aria-pressed={pickable ? selected : undefined}
+      disabled={!pickable}
+      // The group's one highlight draws the selected fill and glides it between rows.
+      data-glide=""
+      data-active={selected || undefined}
+      onClick={onSelect}
+      className={cn(
+        "flex min-h-8 w-full min-w-0 items-center gap-3 rounded-md px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+        pickable ? !selected && "hover:bg-accent" : "text-muted-foreground",
+      )}
+    >
+      <span className="min-w-0 flex-1 truncate">{control.name || control.role}</span>
+      {control.name ? <span className="shrink-0 type-meta">{control.role}</span> : null}
+    </button>
+  );
+}
+
+/** Settings › Desktop integrations › Control another app: pick a window, find a control, review an action before it runs. */
+export function WindowAutomation({ available }: { available: boolean }) {
   const [windows, setWindows] = useState<AccessibleWindow[] | null>(null);
   const [wanted, setWanted] = useState("");
   const [inspection, setInspection] = useState<WindowInspection | null>(null);
@@ -24,109 +55,196 @@ export function WindowAutomation() {
   const [controlId, setControlId] = useState("");
   const [text, setText] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const applying = useRef(false);
   const control = inspection?.controls.find((item) => item.id === controlId);
   const query = filter.trim().toLowerCase();
   const matches = inspection?.controls.filter((item) => `${item.name} ${item.role}`.toLowerCase().includes(query)) ?? [];
 
-  useEffect(() => () => { void invoke("window_automation_close").catch(() => {}); }, []);
+  // Leaving the section ends access to the window.
+  useEffect(
+    () => () => {
+      void invoke("window_automation_close").catch(() => {});
+    },
+    [],
+  );
 
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try { await work(); }
-    catch (reason) { setError(cleanMessage(reason)); }
-    finally { setBusy(false); }
+  const run = async (which: string, failure: string, work: () => Promise<void>) => {
+    setBusy(which);
+    try {
+      await work();
+    } catch (e) {
+      toast.error(failure, cleanMessage(e));
+    } finally {
+      setBusy(null);
+    }
   };
-  const inspect = (refresh: boolean) => run(async () => {
+  const list = () =>
+    run("list", "Couldn’t list open windows", async () => {
+      setWanted("");
+      setWindows(await invoke<AccessibleWindow[]>("window_automation_list"));
+    });
+  const inspect = (refresh: boolean) =>
+    run("inspect", "Couldn’t read that window", async () => {
+      setControlId("");
+      setText("");
+      setInspection(await invoke<WindowInspection>(refresh ? "window_automation_refresh" : "window_automation_inspect", refresh ? {} : { id: wanted }));
+    });
+  const end = () =>
+    run("end", "Couldn’t end access", async () => {
+      await invoke("window_automation_close");
+      setInspection(null);
+      setFilter("");
+      setControlId("");
+      setText("");
+    });
+  const review = (item: AccessibleControl, action: WindowAction) =>
+    run(action, "Couldn’t review that action", async () => {
+      setConfirmation(await invoke<Confirmation>("window_automation_review", { id: item.id, action, ...(action === "set-value" ? { value: text } : {}) }));
+    });
+  const apply = () => {
+    if (!confirmation) return;
+    applying.current = true;
+    const { id, action } = confirmation;
     setControlId("");
     setText("");
-    setInspection(await invoke<WindowInspection>(refresh ? "window_automation_refresh" : "window_automation_inspect", refresh ? {} : { id: wanted }));
-  });
-  const dismiss = () => {
-    if (confirmation) void invoke("window_automation_cancel", { id: confirmation.id }).catch(() => {});
+    void run("apply", `Couldn’t ${ACTIONS[action].toLowerCase()}`, async () => {
+      try {
+        await invoke("window_automation_apply", { id });
+        toast.success("Action applied");
+      } finally {
+        // The action may have changed the window, so its controls are read again before the next one.
+        setInspection((value) => (value ? { ...value, controls: [] } : value));
+      }
+    });
+  };
+  // ConfirmDialog closes before it confirms, so a cancel waits a tick to see whether the close was the confirm.
+  const close = () => {
+    const shown = confirmation;
     setConfirmation(null);
+    queueMicrotask(() => {
+      if (shown && !applying.current) void invoke("window_automation_cancel", { id: shown.id }).catch(() => {});
+      applying.current = false;
+    });
   };
 
   return (
     <>
-      <SettingsGroup label="Windows accessibility">
-        <Loader state={status} errorTitle="Couldn’t check Windows UI Automation">
-          {(value) => value.available ? <>
-            <Row label="Inspect a window" description="Find controls in an app you have open and review any action before it runs.">
-              <Button size="xs" variant="outline" disabled={busy} onClick={() => void run(async () => {
-                setWanted("");
-                setWindows(await invoke<AccessibleWindow[]>("window_automation_list"));
-              })}>List open windows</Button>
-            </Row>
-            {windows?.length ? <Row label="Window">
-              <SmallSelect value={wanted} label="Window to inspect" disabled={busy} className="w-64"
-                options={[{ label: "Choose window", value: "" }, ...windows.map((item) => ({ label: `${item.title} · ${item.app}`, value: item.id }))]} onChange={setWanted} />
-              <Button size="xs" variant="outline" disabled={busy || !wanted} onClick={() => void inspect(false)}>Inspect this window</Button>
-            </Row> : windows ? <EmptyRow>No supported open windows were found.</EmptyRow> : null}
-            {error && !inspection ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
-          </> : <EmptyRow>Window inspection and control actions require the Phaethon desktop app on Windows.</EmptyRow>}
-        </Loader>
-      </SettingsGroup>
-      {inspection ? <SettingsGroup label={inspection.title} note={inspection.truncated ? "Part of this window’s accessibility tree is shown." : undefined}>
-        <Row label="Find accessible controls" description={inspection.app}>
-          <Input size="sm" aria-label="Find accessible controls" value={filter} onChange={(event) => setFilter(event.target.value)} />
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => void inspect(true)}>Refresh</Button>
-          <Button size="xs" variant="ghost-muted" disabled={busy} onClick={() => void run(async () => {
-            await invoke("window_automation_close");
-            setInspection(null);
-            setControlId("");
-            setText("");
-          })}>End access</Button>
+      <SettingsGroup label="Control another app" note={available ? undefined : "Needs the Phaethon desktop app."}>
+        <Row label="Find a control in an open app">
+          <Button size="xs" variant="outline" disabled={!available || busy !== null} pending={busy === "list"} onClick={() => void list()}>
+            List open windows
+          </Button>
         </Row>
-        {matches.length ? <ul className="max-h-52 overflow-auto px-2 py-1" aria-label="Accessible controls">
-          {matches.map((item) => <li key={item.id} className="flex items-center gap-2 px-2 py-1 text-sm">
-            <span className="min-w-0 flex-1 break-words">{item.name || item.role} <span className="text-muted-foreground">· {item.role}</span></span>
-            {item.actions.length ? <Button size="xs" aria-label={`Select ${item.name || item.role}`} aria-pressed={controlId === item.id} variant={controlId === item.id ? "outline" : "ghost-muted"}
-              disabled={busy} onClick={() => { setControlId(item.id); setText(""); }}>Select control</Button> : null}
-          </li>)}
-        </ul> : !notice ? <EmptyRow>No matching accessible controls.</EmptyRow> : null}
-        {control ? <Row label={control.name || control.role} description="Review an action before sending it to the selected window.">
-          {control.actions.includes("set-value") ? <Input size="sm" aria-label="New control text" value={text} maxLength={500} onChange={(event) => setText(event.target.value)} /> : null}
-          {control.actions.map((action) => <Button key={action} size="xs" variant="outline" disabled={busy}
-            onClick={() => void run(async () => {
-              setConfirmation(await invoke<Confirmation>("window_automation_review", { id: control.id, action, ...(action === "set-value" ? { value: text } : {}) }));
-            })}>{ACTIONS[action]}</Button>)}
-        </Row> : null}
-        {notice ? <div role="status" aria-live="polite"><EmptyRow>{notice}</EmptyRow></div> : null}
-        {error ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
-      </SettingsGroup> : null}
-      <Dialog open={confirmation !== null} onOpenChange={(open) => { if (!open) dismiss(); }}>
-        <DialogPopup className="max-w-md">
-          <DialogHeader><DialogTitle>{confirmation ? QUESTIONS[confirmation.action] : "Review control action"}</DialogTitle></DialogHeader>
-          {confirmation ? <DialogPanel className="space-y-2 text-sm">
-            <p>{confirmation.title}</p>
-            <p>{confirmation.name || confirmation.role}</p>
-            {confirmation.action === "set-value" ? <p className="break-words">{confirmation.value || "Clear the text"}</p> : null}
-          </DialogPanel> : null}
-          <DialogFooter>
-            <Button size="sm" variant="outline" onClick={dismiss}>Cancel</Button>
-            <Button size="sm" disabled={!confirmation || busy} onClick={() => {
-              if (!confirmation) return;
-              const { id } = confirmation;
-              setConfirmation(null);
-              setControlId("");
-              setText("");
-              void run(async () => {
-                try {
-                  await invoke("window_automation_apply", { id });
-                  setNotice("Action applied. Refresh to inspect the current controls.");
-                } finally {
-                  setInspection((value) => value ? { ...value, controls: [] } : value);
-                }
-              });
-            }}>Apply action</Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
+        {windows ? (
+          <Row label="Window">
+            {windows.length ? (
+              <>
+                <SmallSelect
+                  value={wanted}
+                  label="Window"
+                  placeholder="Choose a window"
+                  disabled={busy !== null}
+                  className="w-64"
+                  options={windows.map((item) => ({ label: `${item.title} · ${item.app}`, value: item.id }))}
+                  onChange={setWanted}
+                />
+                <Button size="xs" variant="outline" disabled={!wanted || busy !== null} pending={busy === "inspect" && !inspection} onClick={() => void inspect(false)}>
+                  Show controls
+                </Button>
+              </>
+            ) : (
+              <span className="text-muted-foreground text-xs">No windows can be controlled.</span>
+            )}
+          </Row>
+        ) : null}
+      </SettingsGroup>
+      {inspection ? (
+        <SettingsGroup
+          label={inspection.title}
+          action={
+            <>
+              <Button size="xs" variant="ghost" disabled={busy !== null} pending={busy === "inspect"} onClick={() => void inspect(true)}>
+                <Icon icon={icons.retry} />
+                Refresh
+              </Button>
+              <Button size="xs" variant="ghost-muted" disabled={busy !== null} onClick={() => void end()}>
+                End access
+              </Button>
+            </>
+          }
+          note={inspection.truncated && inspection.controls.length ? `Showing the first ${inspection.controls.length} controls.` : undefined}
+        >
+          <div className="px-3 py-2">
+            <SearchField
+              aria-label="Search controls"
+              placeholder="Search controls"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onClear={() => setFilter("")}
+            />
+          </div>
+          {matches.length ? (
+            <RowHighlightGroup aria-label="Controls" role="group" className="flex max-h-64 flex-col gap-px overflow-auto p-1">
+              {matches.map((item) => (
+                <ControlRow
+                  key={item.id}
+                  control={item}
+                  selected={controlId === item.id}
+                  onSelect={() => {
+                    setControlId(item.id);
+                    setText("");
+                  }}
+                />
+              ))}
+            </RowHighlightGroup>
+          ) : (
+            <EmptyRow>{inspection.controls.length ? "No controls match." : "Refresh to see this window’s controls."}</EmptyRow>
+          )}
+          {control ? (
+            <Row label={control.name || control.role}>
+              {control.actions.includes("set-value") ? (
+                <Input size="sm" aria-label="New text" className="w-64" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+              ) : null}
+              {control.actions.map((action) => (
+                <Button key={action} size="xs" variant="outline" disabled={busy !== null} pending={busy === action} onClick={() => void review(control, action)}>
+                  {ACTIONS[action]}
+                </Button>
+              ))}
+            </Row>
+          ) : null}
+        </SettingsGroup>
+      ) : null}
+      <ConfirmDialog
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+        title={confirmation ? QUESTIONS[confirmation.action] : "Review this action"}
+        confirm={confirmation ? ACTIONS[confirmation.action] : "Apply"}
+        onConfirm={apply}
+      >
+        {confirmation ? (
+          <dl className="divide-y rounded-lg border bg-well text-sm">
+            <div className="flex gap-3 px-3 py-2">
+              <dt className="w-20 shrink-0 text-muted-foreground">Window</dt>
+              <dd className="min-w-0 break-words text-foreground">{confirmation.title}</dd>
+            </div>
+            <div className="flex gap-3 px-3 py-2">
+              <dt className="w-20 shrink-0 text-muted-foreground">Control</dt>
+              <dd className="min-w-0 break-words text-foreground">{confirmation.name || confirmation.role}</dd>
+            </div>
+            {confirmation.action === "set-value" ? (
+              <div className="flex gap-3 px-3 py-2">
+                <dt className="w-20 shrink-0 text-muted-foreground">New text</dt>
+                <dd className={cn("min-w-0 break-words", confirmation.value ? "font-mono text-foreground text-xs leading-5" : "text-muted-foreground")}>
+                  {confirmation.value || "Empty"}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }

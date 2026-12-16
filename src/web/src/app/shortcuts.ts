@@ -36,7 +36,7 @@ export function matchShortcut(e: KeyboardEvent): ShortcutMatch | null {
     if (e.shiftKey) return null;
     if (e.key === "ArrowRight") return { id: "cycleTab", direction: 1 };
     if (e.key === "ArrowLeft") return { id: "cycleTab", direction: -1 };
-    // Chat, Files, Study, Grades, Plan, Courses, Record (app/views.tsx).
+    // Chat, Files, Record, Study, Grades, Plan, Courses (app/views.tsx).
     const n = digit(e, 7);
     return n ? { id: "view", index: n - 1 } : null;
   }

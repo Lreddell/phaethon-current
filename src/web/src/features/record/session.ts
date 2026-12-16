@@ -228,7 +228,7 @@ export async function startRecording(info: RecordingInfo, dictation?: string) {
   window.phaethonDesktop?.recording?.(true);
   const progress = new Channel<number>((bytes) => { if (run === current) update({ progress: bytes }); });
   try {
-    await invoke("speech_prepare", { id: run.id, meeting: dictation ? undefined : info, continuous: true, onProgress: progress });
+    await invoke("speech_prepare", { id: run.id, meeting: dictation ? undefined : info, space: dictation ? info.space : undefined, continuous: true, onProgress: progress });
     if (current !== run) { await invoke("speech_cancel", { id: run.id }); return; }
     invalidate(SPEECH_STATUS);
     run.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });

@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useViewActive } from "@/app/Header";
 import { useReducedMotion } from "motion/react";
+import { LiveFigures } from "@/components/live-figures";
 import { Spinner } from "@/components/ui/spinner";
 import { cancelRecording, clock, pauseRecording, startDictation, stopRecording, takeDictation, useDictatedText, useRecording } from "@/features/record/session";
 import { Icon } from "@/components/icon";
@@ -13,11 +14,12 @@ import { formatBytes } from "@/features/chat/lib/attachments";
 import { platform } from "@/lib/platform";
 import { useQuery } from "@/lib/query";
 import { useCoreStatus } from "@/hooks/use-core-status";
+import { cn } from "@/lib/utils";
 import { SPEECH_STATUS, speechStatus } from "./api";
 
 /** The audio worklet posts real peak values at 12 Hz. Keep those updates
  * local so an open chat and its editor do not re-render with each sample. */
-function Waveform() {
+export function Waveform({ className }: { className?: string }) {
   const trace = useRef<SVGPathElement>(null);
   const reduced = useReducedMotion();
   useEffect(() => {
@@ -35,9 +37,19 @@ function Waveform() {
     });
   }, [reduced]);
   return (
-    <svg aria-hidden="true" className="h-6 min-w-0 flex-1 text-muted-foreground" viewBox="0 0 640 24" preserveAspectRatio="none">
+    <svg aria-hidden="true" className={cn("h-6 min-w-0 flex-1 text-muted-foreground", className)} viewBox="0 0 640 24" preserveAspectRatio="none">
       <path ref={trace} stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
+  );
+}
+
+/** A quiet toolbar icon button whose tooltip says the same as its name. */
+function ToolButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={label} onClick={onClick} />}>{children}</TooltipTrigger>
+      <TooltipPopup>{label}</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -46,32 +58,35 @@ function DictationControls() {
   const duration = useRecording((s) => s.elapsed);
   const bytes = useRecording((s) => s.progress);
   const recording = phase === "recording" || phase === "paused";
+  const cancel = <ToolButton label="Cancel dictation" onClick={cancelRecording}><Icon icon={icons.close} /></ToolButton>;
   if (!recording) {
-    const saving = phase === "saving";
-    const status = saving ? "Transcribing…" : bytes ? `Preparing voice · ${formatBytes(bytes)}` : "Opening microphone…";
+    const status = phase === "saving" ? "Transcribing…" : bytes ? `Preparing voice · ${formatBytes(bytes)}` : "Opening microphone…";
     return (
       <div className="flex h-7 min-w-0 items-center gap-1">
-        <Button size="icon-xs" variant="ghost-muted" aria-label="Cancel dictation" title="Cancel dictation" onClick={cancelRecording}>
-          {saving ? <Spinner aria-hidden size="sm" /> : <Icon icon={icons.mic} />}
-        </Button>
-        <span role="status" className="truncate text-xs text-muted-foreground">{status}</span>
+        {cancel}
+        <span role="status" className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+          <Spinner aria-hidden size="xs" tone="muted" className="shrink-0" />
+          <span className="truncate"><LiveFigures text={status} /></span>
+        </span>
       </div>
     );
   }
+  const paused = phase === "paused";
   return (
-    <div className="flex h-7 min-w-0 flex-1 items-center gap-2">
-      <Button variant="outline" size="icon-xs" aria-label="Cancel dictation" title="Cancel dictation" onClick={cancelRecording}>
-        <Icon icon={icons.close} />
-      </Button>
-      <Waveform />
-      <span role="timer" className="text-muted-foreground text-xs tabular-nums">{clock(duration)}</span>
-      <Button size="icon-xs" variant="ghost-muted" onClick={pauseRecording}
-        aria-label={phase === "paused" ? "Resume dictation" : "Pause dictation"} title={phase === "paused" ? "Resume" : "Pause"}>
-        <Icon icon={phase === "paused" ? icons.play : icons.pause} />
-      </Button>
-      <Button size="icon-xs" aria-label="Stop recording" title="Stop and insert text" onClick={stopRecording}>
-        <Icon icon={icons.stop} />
-      </Button>
+    <div className="flex h-7 min-w-0 flex-1 items-center gap-1">
+      {cancel}
+      <Waveform className="mx-1" />
+      <span role="timer" className="type-meta type-live mr-1">{clock(duration)}</span>
+      <ToolButton label={paused ? "Resume dictation" : "Pause dictation"} onClick={pauseRecording}>
+        <Icon icon={paused ? icons.play : icons.pause} />
+      </ToolButton>
+      <Tooltip>
+        <TooltipTrigger render={<button type="button" aria-label="Stop dictation" onClick={stopRecording}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-ink text-ink-foreground transition-opacity hover:opacity-85" />}>
+          <span className="size-2.5 rounded-xs bg-current" />
+        </TooltipTrigger>
+        <TooltipPopup>Stop dictation</TooltipPopup>
+      </Tooltip>
     </div>
   );
 }
@@ -130,7 +145,7 @@ export function SpeechInput({ space, draftKey, disabled, onTranscript, focusComp
           void invoke("voice_dictation_start").catch((e) => toast.error("Couldn’t start dictation", errorText(e)));
         } else openSetup();
       }} />}><Icon icon={icons.mic} /></TooltipTrigger>
-      <TooltipPopup>{canRecord && !state.data.ready ? "Download the voice model (31 MB) and dictate locally" : label}</TooltipPopup>
+      <TooltipPopup>{canRecord && !state.data.ready ? `${label} · downloads ${formatBytes(state.data.modelBytes)} the first time` : label}</TooltipPopup>
     </Tooltip>
   );
 }

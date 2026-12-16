@@ -13,9 +13,10 @@ import { shortCourseName } from "../lib/course-name";
 import { connectionName, kindLabel } from "../lib/sites";
 import { COURSE_PARTS, type CourseInfo, type LmsConnection } from "../lib/types";
 import { partsOf, useCourses } from "../store";
+import { BusyTip } from "./BusyTip";
 
 export type SiteGroup = { id: string; connection: LmsConnection | null; courses: CourseInfo[] };
-export type SiteActions = { onImport: (c: LmsConnection) => void; onSignIn: (c: LmsConnection) => void; onDisconnect: (c: LmsConnection) => void; busy: boolean };
+export type SiteActions = { onImport: (c: LmsConnection) => void; onSignIn: (c: LmsConnection) => void; onDisconnect: (c: LmsConnection) => void; /** Why import is off for now (lib/runs.ts `busyText`), or null. */ busy: string | null };
 
 /**
  * The tree's geometry, from two tokens: rows start `--tree-pad` in, and the
@@ -108,15 +109,17 @@ export function CourseTree({
                       </HiddenGroup>
                     ) : null}
                     {!g.courses.length && g.connection?.signedIn ? (
-                      <button
-                        type="button"
-                        disabled={actions.busy}
-                        onClick={() => g.connection && actions.onImport(g.connection)}
-                        className={cn(sidebarMenuButtonVariants(), ROW, "text-primary hover:bg-primary/6 hover:text-primary [&>svg]:text-primary")}
-                      >
-                        <Icon icon={icons.download} className="size-4" />
-                        Import courses
-                      </button>
+                      <BusyTip why={actions.busy} className="flex">
+                        <button
+                          type="button"
+                          disabled={!!actions.busy}
+                          onClick={() => g.connection && actions.onImport(g.connection)}
+                          className={cn(sidebarMenuButtonVariants(), ROW, "text-primary hover:bg-primary/6 hover:text-primary [&>svg]:text-primary")}
+                        >
+                          <Icon icon={icons.download} className="size-4" />
+                          Import courses
+                        </button>
+                      </BusyTip>
                     ) : !g.courses.length ? (
                       <p className={cn("flex h-7 items-center text-muted-foreground text-xs", ROW)}>No courses imported yet.</p>
                     ) : null}
@@ -167,9 +170,10 @@ function SiteRow({ connection: c, folded, onFold, onImport, onSignIn, onDisconne
             <Icon icon={icons.more} />
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuItem disabled={!c.signedIn || busy} onClick={() => onImport(c)}>
+            <MenuItem disabled={!c.signedIn || !!busy} onClick={() => onImport(c)}>
               <Icon icon={icons.download} />
               Import courses
+              {c.signedIn && busy ? <span className="ms-auto ps-4 type-meta">{busy}</span> : null}
             </MenuItem>
             <MenuItem onClick={() => onSignIn(c)}>
               <Icon icon={icons.signIn} />

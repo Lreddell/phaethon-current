@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
 import type { Readable, Writable } from "node:stream";
+import { CLIENT_INFO } from "./codex.ts";
 import { binary, cliCommand, requireHome, selected } from "./instances.ts";
 import { JsonRpcPeer, RpcError } from "./jsonrpc.ts";
 import { wallBreakingArg } from "./walls.ts";
@@ -64,7 +65,7 @@ export async function codexCatalog(
 export const CLAUDE_CONNECTOR_ARGS = ["--restricted", "--setting-sources", "", "--no-chrome", "--disable-slash-commands"];
 export const CLAUDE_CONNECTOR_ENV = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 export const CLAUDE_CONNECTOR_PERMISSION_CHECK = "mcp_call_check_permissions_v1";
-export const CLAUDE_CONNECTOR_UPDATE = "Update Claude Code in Settings → AI & Models to use connector tools here.";
+export const CLAUDE_CONNECTOR_UPDATE = "Update Claude Code in Settings › AI & Models to use connector tools here.";
 
 export function claudePeer(input: Writable, output: Readable) {
   const pending = new Map<string, { subtype: string; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -155,7 +156,7 @@ export async function withProviderConnectors<T>(
 ) {
   if (signal.aborted) throw new Error("Connector request cancelled.");
   const executable = binary(provider, configDir);
-  if (!executable) throw new Error("Install and sign in to the coding agent in Settings → AI & Models.");
+  if (!executable) throw new Error("Install and sign in to the coding agent in Settings › AI & Models.");
   const cmd = cliCommand(provider, executable, os.tmpdir(), configDir);
   if (wallBreakingArg(provider, cmd.args) !== null) throw new Error("Remove custom launch options in AI & Models before loading connectors.");
   const argv = provider === "codex"
@@ -168,11 +169,11 @@ export async function withProviderConnectors<T>(
   const request: ConnectorRpc = (method, params) => connectorDeadline(peer.request(method, params), signal);
   try {
     const result = await request("initialize", provider === "codex"
-      ? { clientInfo: { name: "phaethon", version: "0.4.4" }, capabilities: { experimentalApi: true } } : {});
+      ? { clientInfo: CLIENT_INFO, capabilities: { experimentalApi: true } } : {});
     if (peer instanceof JsonRpcPeer) {
       peer.notify("initialized", {});
       const account = connectorRecord(await request("account/read", { refreshToken: false }));
-      if (account.requiresOpenaiAuth === true && !account.account) throw new Error("Sign in to Codex in Settings → AI & Models and refresh.");
+      if (account.requiresOpenaiAuth === true && !account.account) throw new Error("Sign in to Codex in Settings › AI & Models and refresh.");
     }
     return await use(request, connectorRecord(result));
   } finally {

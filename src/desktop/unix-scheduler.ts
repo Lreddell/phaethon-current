@@ -65,7 +65,7 @@ export function launchAgentPlist(label: string, bundle: string): string {
 
 export async function macRegistration(appId: string, executable: string, action: SchedulerAction): Promise<Registration> {
   if (process.platform !== "darwin") throw new Error("LaunchAgents are available on macOS.");
-  if (!validAppId.test(appId)) throw new Error("Phaethon needs a valid application identifier to register scheduled relaunch.");
+  if (!validAppId.test(appId)) throw new Error("Scheduled relaunch isn’t available in this build.");
   const bundle = path.resolve(path.dirname(executable), "../..");
   const label = `${appId}.scheduler`;
   const file = path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
@@ -105,7 +105,7 @@ export function systemdUnits(name: string, executable: string) {
 
 export async function linuxRegistration(appId: string, executable: string, action: SchedulerAction): Promise<Registration> {
   if (process.platform !== "linux") throw new Error("Systemd user timers are available on Linux.");
-  if (!validAppId.test(appId)) throw new Error("Phaethon needs a valid application identifier to register scheduled relaunch.");
+  if (!validAppId.test(appId)) throw new Error("Scheduled relaunch isn’t available in this build.");
   const name = `${appId}.scheduler`;
   const timer = `${name}.timer`;
   const config = process.env.XDG_CONFIG_HOME;
@@ -121,8 +121,8 @@ export async function linuxRegistration(appId: string, executable: string, actio
     if (timerConfig && (await systemd(["disable", "--now", timer])).code !== 0) disableFailed = true;
     if (timerConfig) await fs.rm(timerFile, { force: true });
     if (service) await fs.rm(serviceFile, { force: true });
-    if ((timerConfig || service) && (await systemd(["daemon-reload"])).code !== 0) throw new Error("Systemd couldn’t reload the current user’s units.");
-    if (disableFailed && (await systemd(["is-active", timer])).out.trim() === "active") throw new Error("Systemd couldn’t remove the Phaethon timer.");
+    if ((timerConfig || service) && (await systemd(["daemon-reload"])).code !== 0) throw new Error("Couldn’t turn off scheduled relaunch. Try again.");
+    if (disableFailed && (await systemd(["is-active", timer])).out.trim() === "active") throw new Error("Couldn’t turn off scheduled relaunch. Try again.");
     return "missing";
   }
   if ((await systemd(["is-active", "graphical-session.target"])).out.trim() !== "active")

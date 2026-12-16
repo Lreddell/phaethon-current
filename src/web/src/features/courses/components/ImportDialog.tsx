@@ -16,7 +16,8 @@ import { lmsCourses } from "../api";
 import { byCode } from "../lib/selection";
 import { connectionName, isSignedOut, plural } from "../lib/sites";
 import type { LmsConnection, LmsCourse } from "../lib/types";
-import { selectCourseRun, useCourses } from "../store";
+import { busyText, selectCourseRun } from "../lib/runs";
+import { useCourses } from "../store";
 
 /**
  * Choose courses to import from one site, and which spaces see the new ones.
@@ -43,7 +44,7 @@ export function ImportDialog({
   const [older, setOlder] = useState(false);
   const allSpaces = useCourses((s) => s.spaces);
   const startImport = useCourses((s) => s.startImport);
-  const busy = useCourses((s) => selectCourseRun(s)?.status === "running");
+  const busy = useCourses((s) => busyText(selectCourseRun(s)));
   const showSkeleton = useDelayed(open && !courses && !error);
 
   useEffect(() => {
@@ -192,8 +193,8 @@ export function ImportDialog({
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button size="sm" onClick={start} disabled={!chosen.length || busy}>
-            {busy ? "An import is running" : chosen.length ? `Import ${plural(chosen.length, "course")}` : "Import"}
+          <Button size="sm" onClick={start} disabled={!chosen.length || !!busy}>
+            {busy ?? (chosen.length ? `Import ${plural(chosen.length, "course")}` : "Import")}
           </Button>
         </DialogFooter>
       </DialogPopup>

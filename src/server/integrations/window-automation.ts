@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import type { AccessibleControl, AccessibleWindow, WindowAction, WindowInspection } from "../../shared/window-automation.ts";
 import { host } from "../host.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
-import { authorizeIntegration } from "./policy.ts";
 import { windowsAutomation, type NativeControl, type NativeWindow, type NativeWindowAutomation } from "./windows-uia-native.ts";
 
 const actions: readonly WindowAction[] = ["invoke", "set-value", "scroll-up", "scroll-down"];
@@ -18,7 +17,9 @@ let busy = false;
 let proof = 0;
 
 function available(): boolean { return host().available && adapter.available(); }
-function requireAccess() { authorizeIntegration(available()); }
+function requireAccess() {
+  if (!available()) throw new Refusal("Controlling other apps' windows needs the Phaethon desktop app on Windows.");
+}
 
 function resetSelection(): void {
   selected?.signal.removeEventListener("abort", clear);
@@ -120,7 +121,7 @@ commands({
   },
   window_automation_cancel: ({ id }: { id: unknown }) => { if (review?.id === id) review = undefined; },
   window_automation_apply: ({ id }: { id: unknown }, ctx) => exclusively(ctx.signal, async (signal) => {
-    authorizeIntegration(available());
+    requireAccess();
     const confirmed = review;
     review = undefined;
     if (!confirmed || confirmed.id !== id || confirmed.expires <= Date.now() || selection(ctx.signal) !== confirmed.selection)

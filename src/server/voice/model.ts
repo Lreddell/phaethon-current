@@ -1,25 +1,41 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { appDataDir } from "../env.ts";
+import { appFiles } from "../core/vault.ts";
 import { Refusal } from "../rpc/registry.ts";
+import type { SpeechModelChoice } from "../../shared/speech.ts";
 
-export const speechModel = {
-  filename: "ggml-tiny-q5_1.bin",
-  name: "Whisper Tiny multilingual",
-  bytes: 32_152_673,
-  sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+export type SpeechModel = {
+  /** What the user picks; Tiny is only kept working for installs that predate the choice. */
+  choice: SpeechModelChoice | "legacy";
+  name: string;
+  filename: string;
+  revision: string;
+  bytes: number;
+  sha256: string;
 };
 
-const source = "https://huggingface.co/ggerganov/whisper.cpp/resolve/f281eb45af861ab5e5297d23694b7d46e090c02c/ggml-tiny-q5_1.bin";
-export const speechModelPath = () => path.join(appDataDir(), "speech", speechModel.filename);
+/** Every Whisper model Phaethon knows, pinned by commit and verified by size and SHA-256 (from the Hugging Face LFS pointers). */
+export const SPEECH_MODEL_TABLE: SpeechModel[] = [
+  { choice: "standard", name: "Whisper Small multilingual", filename: "ggml-small-q5_1.bin", revision: "f281eb45af861ab5e5297d23694b7d46e090c02c",
+    bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" },
+  { choice: "best", name: "Whisper Large v3 Turbo", filename: "ggml-large-v3-turbo-q5_0.bin", revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+    bytes: 574_041_195, sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" },
+  { choice: "legacy", name: "Whisper Tiny multilingual", filename: "ggml-tiny-q5_1.bin", revision: "f281eb45af861ab5e5297d23694b7d46e090c02c",
+    bytes: 32_152_673, sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7" },
+];
+
+export function speechModelFor(choice: SpeechModelChoice): SpeechModel {
+  return SPEECH_MODEL_TABLE.find((model) => model.choice === choice)!;
+}
+export const speechModelPath = (model: SpeechModel) => appFiles.speechModel(model.filename);
 
 function allowedHost(hostname: string): boolean {
   return hostname === "huggingface.co" || hostname.endsWith(".huggingface.co") || hostname.endsWith(".hf.co");
 }
 
-async function modelStream(signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
-  let url = new URL(source);
+async function modelStream(model: SpeechModel, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  let url = new URL(`https://huggingface.co/ggerganov/whisper.cpp/resolve/${model.revision}/${model.filename}`);
   for (let hop = 0; hop < 5; hop++) {
     if (url.protocol !== "https:" || url.port || !allowedHost(url.hostname) || url.username || url.password) break;
     let response: Response;
@@ -34,9 +50,8 @@ async function modelStream(signal: AbortSignal): Promise<ReadableStream<Uint8Arr
   throw new Refusal("The model host returned an unexpected download response.");
 }
 
-export async function installSpeechModel(signal: AbortSignal, progress: (bytes: number) => void): Promise<void> {
-  const file = speechModelPath();
-  await installVerifiedFile(file, await modelStream(signal), speechModel, signal, progress);
+export async function installSpeechModel(model: SpeechModel, signal: AbortSignal, progress: (bytes: number) => void): Promise<void> {
+  await installVerifiedFile(speechModelPath(model), await modelStream(model, signal), model, signal, progress);
 }
 
 async function renameFile(from: string, to: string, signal: AbortSignal): Promise<void> {

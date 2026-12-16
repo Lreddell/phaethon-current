@@ -1,7 +1,6 @@
 import { commands, Refusal } from "../rpc/registry.ts";
 import type { SchedulerStatus } from "../../shared/os-scheduler.ts";
 import { host } from "../host.ts";
-import { authorizeIntegration } from "../integrations/policy.ts";
 import { onStart, onStop } from "../lifecycle.ts";
 import { telemetry } from "../telemetry/client.ts";
 import { describeCron, toCron } from "./cron.ts";
@@ -20,7 +19,7 @@ commands({
     ? host().call<SchedulerStatus>({ op: "backgroundLauncher", action: "status" })
     : { provider: null, state: "unsupported", enabled: false },
   background_launcher_set: ({ enabled }: { enabled?: unknown }) => {
-    authorizeIntegration(host().available);
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
     if (typeof enabled !== "boolean") throw new Refusal("Choose whether to allow background launch.");
     return host().call<SchedulerStatus>({ op: "backgroundLauncher", action: enabled ? "enable" : "disable" });
   },

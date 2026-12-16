@@ -100,8 +100,46 @@ export function foldTitle(s: string): string {
 
 // ---- Layout ----------------------------------------------------------------------
 
+/** The most folders the sidebar lists, and the most conversations it lists under an open one; the folder panel has the rest. */
+export const FOLDER_CAP = 3;
+export const CHAT_CAP = 3;
+
+export type FolderInput = { folder: Notebook; open: boolean; rows: readonly ThreadRow[]; count: number; used: number };
+
+/** A space's chat folders, every one in its stored order. */
+export type FolderBlock = {
+  items: readonly FolderInput[];
+  /** The folder holding what is on show: the open conversation, or the folder's own page. */
+  current?: string;
+  /** The open conversation, which its folder always lists. */
+  openThread?: string;
+  /** The block is folded to its label. */
+  folded: boolean;
+};
+
+/** When a folder was last used: made, filed into, or one of its conversations active. */
+const lastUsed = (f: FolderInput) => f.rows.reduce((t, r) => Math.max(t, r.updated), f.used);
+
+/** The folders the sidebar lists, in their stored order: the current one, then the most recently used, at most `FOLDER_CAP`. */
+function shownFolders(block: FolderBlock): FolderInput[] {
+  const ranked = block.items
+    .map((f, i) => ({ f, i, rank: f.folder.id === block.current ? Infinity : lastUsed(f) }))
+    .sort((a, b) => b.rank - a.rank || a.i - b.i)
+    .slice(0, FOLDER_CAP);
+  return ranked.sort((a, b) => a.i - b.i).map((x) => x.f);
+}
+
+/** The conversations an open folder lists, newest first: the open one, then the newest, at most `CHAT_CAP`. */
+export function shownChats(rows: readonly ThreadRow[], openThread?: string): ThreadRow[] {
+  const sorted = [...rows].sort(byRecency);
+  const top = sorted.slice(0, CHAT_CAP);
+  const open = openThread ? sorted.find((t) => t.id === openThread) : undefined;
+  if (open && !top.includes(open)) top.splice(CHAT_CAP - 1, 1, open);
+  return top.sort(byRecency);
+}
+
 export type SpaceInput = {
-  folders?: { folder: Notebook; open: boolean; rows: ThreadRow[] }[];
+  folders?: FolderBlock;
   id: string;
   /** Header only: the space is folded away. */
   collapsed: boolean;
@@ -115,7 +153,7 @@ export type SpaceInput = {
   empty: string;
 };
 
-export type ItemKind = "newChat" | "folder" | "space" | "label" | "row" | "loader" | "skeleton" | "note" | "error";
+export type ItemKind = "folder" | "allChats" | "allFolders" | "space" | "label" | "row" | "loader" | "skeleton" | "note" | "error";
 
 export type Item = {
   key: string;
@@ -129,6 +167,8 @@ export type Item = {
   folder?: Notebook;
   thread?: ThreadRow;
   text?: string;
+  /** How many there are in all ("All 12 conversations", "All folders (5)"). */
+  count?: number;
 };
 
 export type Block = {
@@ -184,13 +224,20 @@ export function layoutSpaces(spaces: readonly SpaceInput[], now: number, locale?
       b.to = items.length;
     };
     if (!sp.collapsed) {
-      if (sp.folders) block("Folders", "folders", () => {
+      // A space with folders lists a few of them first, each open one with a few of its conversations.
+      const fb = sp.folders;
+      if (fb?.items.length) block("Folders", "folders", () => {
+        if (fb.folded) return;
         const group = section.blocks.length - 1;
-        for (const { folder, rows, open } of sp.folders!) {
+        for (const { folder, rows, open, count } of shownFolders(fb)) {
           push({ key: "folder:" + folder.id, kind: "folder", size: ROW, group, folder });
-          if (open && !rows.length) push({ key: "newChat:" + folder.id, kind: "newChat", size: ROW, group, folder });
-          for (const thread of rows) push({ key: threadKey(sp.id, thread.id), kind: "row", size: ROW, group, thread, folder });
+          if (!open) continue;
+          const shown = shownChats(rows, fb.openThread);
+          for (const thread of shown) push({ key: threadKey(sp.id, thread.id), kind: "row", size: ROW, group, thread, folder });
+          const all = Math.max(count, rows.length);
+          if (all > shown.length) push({ key: "allChats:" + folder.id, kind: "allChats", size: ROW, group, folder, count: all });
         }
+        if (fb.items.length > FOLDER_CAP) push({ key: "allFolders:" + sp.id, kind: "allFolders", size: ROW, group, count: fb.items.length });
       });
       if (sp.status === "loading" && !sp.rows.length) {
         block(undefined, "loading", () => {
@@ -200,7 +247,7 @@ export function layoutSpaces(spaces: readonly SpaceInput[], now: number, locale?
         block(undefined, "error", () => push({ key: `error:${sp.id}`, kind: "error", size: ROW, group: section.blocks.length - 1 }));
       } else if (!sp.rows.length) {
         if (sp.hasMore) block(undefined, "more", () => push({ key: `loader:${sp.id}`, kind: "loader", size: ROW, group: section.blocks.length - 1 }));
-        else if (!sp.folders?.length) block(undefined, "empty", () => push({ key: `note:${sp.id}`, kind: "note", size: ROW, group: section.blocks.length - 1, text: sp.empty }));
+        else if (!sp.folders?.items.length) block(undefined, "empty", () => push({ key: `note:${sp.id}`, kind: "note", size: ROW, group: section.blocks.length - 1, text: sp.empty }));
       } else {
         const groups = groupThreads(sp.rows, now, locale);
         // The loader goes after the last conversation inside the loaded run.

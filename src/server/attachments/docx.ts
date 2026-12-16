@@ -1,9 +1,9 @@
 import zlib from "node:zlib";
 
 /**
- * Text from a Word document (.docx): a minimal zip reader for one entry
+ * Text from a Word document (.docx), and the minimal zip reader it needs
  * (stored or deflated, no zip64, CRC not checked) with a cap on the unpacked
- * size, so a zip bomb is refused rather than unpacked.
+ * size, so a zip bomb is refused rather than unpacked. ZIP previews use it too.
  */
 
 const MAX_DOCX_XML = 64 * 1024 * 1024;
@@ -25,8 +25,16 @@ const EOCD = [0x50, 0x4b, 0x05, 0x06];
 const CENTRAL = [0x50, 0x4b, 0x01, 0x02];
 const LOCAL = [0x50, 0x4b, 0x03, 0x04];
 
-/** The bytes of entry `wanted`, or undefined (missing, encrypted, too large, damaged, unknown method). */
-export function zipEntry(zip: Uint8Array, wanted: string, limit: number): Uint8Array | undefined {
+/** One entry of a zip's central directory. `name` is the raw bytes (normally UTF-8). */
+export type ZipItem = { name: Uint8Array; flags: number; method: number; compressed: number; size: number; local: number };
+
+/**
+ * The central directory: `total` as the end record says, and up to `max`
+ * entries, every one checked to lie before the end record. `whole` says the
+ * archive is the plain kind (one disk, no zip64, the directory right before
+ * the end record). Undefined when there is no end record or an entry is damaged.
+ */
+export function zipEntries(zip: Uint8Array, max = Infinity): { total: number; whole: boolean; items: ZipItem[] } | undefined {
   if (zip.length < 22) return undefined;
   const floor = Math.max(0, zip.length - (22 + 0xffff));
   let eocd = -1;
@@ -37,45 +45,48 @@ export function zipEntry(zip: Uint8Array, wanted: string, limit: number): Uint8A
     }
   }
   if (eocd < 0) return undefined;
-  const entries = u16(zip, eocd + 10);
-  let at = u32(zip, eocd + 16);
-  if (entries === undefined || at === undefined) return undefined;
-  const want = Buffer.from(wanted, "utf8");
-  for (let n = 0; n < entries; n++) {
-    if (!startsWith(zip, at, CENTRAL)) return undefined;
-    const flags = u16(zip, at + 8);
-    const method = u16(zip, at + 10);
-    const compressed = u32(zip, at + 20);
-    const size = u32(zip, at + 24);
-    const nameLen = u16(zip, at + 28);
-    const extraLen = u16(zip, at + 30);
-    const commentLen = u16(zip, at + 32);
-    const local = u32(zip, at + 42);
-    if ([flags, method, compressed, size, nameLen, extraLen, commentLen, local].some((v) => v === undefined)) return undefined;
-    if (at + 46 + nameLen! > zip.length) return undefined;
-    const name = zip.subarray(at + 46, at + 46 + nameLen!);
-    if (Buffer.compare(Buffer.from(name), want) === 0) {
-      if (flags! & 1 || size! > limit) return undefined;
-      if (!startsWith(zip, local!, LOCAL)) return undefined;
-      const ln = u16(zip, local! + 26);
-      const le = u16(zip, local! + 28);
-      if (ln === undefined || le === undefined) return undefined;
-      const start = local! + 30 + ln + le;
-      if (start + compressed! > zip.length) return undefined;
-      const data = zip.subarray(start, start + compressed!);
-      if (method === 0) return data.length === size && data.length <= limit ? Uint8Array.from(data) : undefined;
-      if (method === 8) {
-        try {
-          return zlib.inflateRawSync(data, { maxOutputLength: Math.max(1, limit) });
-        } catch {
-          return undefined;
-        }
-      }
+  const total = u16(zip, eocd + 10)!;
+  const dirSize = u32(zip, eocd + 12)!;
+  let at = u32(zip, eocd + 16)!;
+  const whole = u16(zip, eocd + 4) === 0 && u16(zip, eocd + 6) === 0 && total !== 0xffff && at + dirSize === eocd;
+  const items: ZipItem[] = [];
+  for (let n = 0; n < Math.min(total, max); n++) {
+    if (at + 46 > eocd || !startsWith(zip, at, CENTRAL)) return undefined;
+    const nameLen = u16(zip, at + 28)!;
+    const next = at + 46 + nameLen + u16(zip, at + 30)! + u16(zip, at + 32)!;
+    if (next > eocd) return undefined;
+    items.push({ name: zip.subarray(at + 46, at + 46 + nameLen), flags: u16(zip, at + 8)!, method: u16(zip, at + 10)!, compressed: u32(zip, at + 20)!, size: u32(zip, at + 24)!, local: u32(zip, at + 42)! });
+    at = next;
+  }
+  return { total, whole, items };
+}
+
+/** One entry's bytes, or undefined (encrypted, larger than `limit`, damaged, unknown method). */
+export function zipRead(zip: Uint8Array, item: ZipItem, limit: number): Uint8Array | undefined {
+  if (item.flags & 1 || item.size > limit) return undefined;
+  if (!startsWith(zip, item.local, LOCAL)) return undefined;
+  const ln = u16(zip, item.local + 26);
+  const le = u16(zip, item.local + 28);
+  if (ln === undefined || le === undefined) return undefined;
+  const start = item.local + 30 + ln + le;
+  if (start + item.compressed > zip.length) return undefined;
+  const data = zip.subarray(start, start + item.compressed);
+  if (item.method === 0) return data.length === item.size && data.length <= limit ? Uint8Array.from(data) : undefined;
+  if (item.method === 8) {
+    try {
+      return zlib.inflateRawSync(data, { maxOutputLength: Math.max(1, limit) });
+    } catch {
       return undefined;
     }
-    at += 46 + nameLen! + extraLen! + commentLen!;
   }
   return undefined;
+}
+
+/** The bytes of entry `wanted`, or undefined (missing, encrypted, too large, damaged, unknown method). */
+export function zipEntry(zip: Uint8Array, wanted: string, limit: number): Uint8Array | undefined {
+  const want = Buffer.from(wanted, "utf8");
+  const item = zipEntries(zip)?.items.find((i) => Buffer.compare(Buffer.from(i.name), want) === 0);
+  return item && zipRead(zip, item, limit);
 }
 
 const UNREADABLE = "it couldn’t be read as a Word document (.docx)";

@@ -95,6 +95,15 @@ export const appFiles = {
   dir: () => appDataDir(),
   claudeConfigRoot: () => path.join(appDataDir(), "claude-config"),
   fullAccess: () => path.join(appDataDir(), "full-access.json"),
+  providerConnectors: () => path.join(appDataDir(), "provider-connectors.json"),
   workspaces: () => path.join(appDataDir(), "workspaces.json"),
   modelPictures: () => path.join(appDataDir(), "model-pictures.json"),
+  speechSettings: () => path.join(appDataDir(), "speech", "settings.json"),
+  speechModel: (filename: string) => path.join(appDataDir(), "speech", filename),
+  /** Registered local scripts and their recent runs. */
+  localWorkflows: () => path.join(appDataDir(), "local-workflows.json"),
+  /** Registered Power Automate desktop flows. */
+  desktopFlows: () => path.join(appDataDir(), "desktop-flows.json"),
+  /** One kind of connected account in one vault (see `integrations/accounts.ts`). */
+  integrationAccounts: (kind: string, vaultKey: string) => path.join(appDataDir(), `${kind}-${vaultKey}.json`),
 };

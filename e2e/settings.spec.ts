@@ -198,7 +198,7 @@ test("provider connector setup links and space access are available in Settings"
   await expect(apps).toHaveAccessibleName(/Fixture Calendar$/);
   await expect(page.getByRole("option", { name: "Fixture Slack" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.getByRole("combobox", { name: "Space for provider connectors" }).click();
+  await page.getByRole("combobox", { name: "Space for connected apps" }).click();
   await page.getByRole("option", { name: "Work", exact: true }).click();
   await apps.click();
   await expect(calendar).toHaveAttribute("aria-selected", "false");

@@ -3,14 +3,15 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { folderIcons, type Folders, type Notebook } from "#shared/notebooks.ts";
 import { isValidThreadId } from "../core/thread.ts";
-import { spaceDir } from "../core/vault.ts";
-import { lstatOrNull, writeFileAtomic } from "../core/fsx.ts";
+import { spaceDir, spaceStateDir } from "../core/vault.ts";
+import { lstatOrNull, prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
 import { freeName } from "../files/add.ts";
 import { visible } from "../lms/access.ts";
 import { Refusal } from "../rpc/registry.ts";
 
+/** `<space>/.phaethon/folders.json`: the space's chat folders, which chat is in which, and each folder's working folder in Files. */
 function file(space: string, create = false) {
-  const dir = path.join(spaceDir(space), ".phaethon");
+  const dir = spaceStateDir(space);
   if (create && !lstatOrNull(dir)) fs.mkdirSync(dir, { mode: 0o700 });
   const target = path.join(dir, "folders.json");
   if ((lstatOrNull(dir) && !fs.lstatSync(dir).isDirectory()) || (lstatOrNull(target) && !fs.lstatSync(target).isFile()))
@@ -25,11 +26,9 @@ function valid(f: Notebook) {
 
 type Stored = Folders & { roots?: Record<string, string> };
 function read(space: string): Stored {
-  const target = file(space);
-  if (!lstatOrNull(target)) return { items: [], chats: {} };
   let data: Stored;
   try {
-    data = JSON.parse(fs.readFileSync(target, "utf8"));
+    data = readJson<Stored>(file(space), { items: [], chats: {} });
   } catch {
     throw new Refusal("Couldn’t read this space’s chat folders.");
   }
@@ -45,7 +44,7 @@ function read(space: string): Stored {
 
 function save(space: string, data: Stored) {
   const target = file(space, true);
-  writeFileAtomic(target, JSON.stringify(data) + "\n", { mode: 0o600, beforeCommit() { file(space); } });
+  writeFileAtomic(target, prettyJson(data) + "\n", { mode: 0o600, beforeCommit() { file(space); } });
 }
 
 // The chat index is per space. Its optional working folders live directly

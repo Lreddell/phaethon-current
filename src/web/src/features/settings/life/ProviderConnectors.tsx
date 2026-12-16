@@ -9,9 +9,10 @@ import { ProviderIcon } from "@/components/provider-icon";
 import { Button } from "@/components/ui/button";
 import { AccessPicker } from "@/features/courses/components/AccessPicker";
 import { Channel, invoke } from "@/lib/core";
+import { invalidate } from "@/lib/query";
 import { ServiceHeader, ServicePanel, type ServiceStatus } from "../ServiceDisclosure";
-import { EmptyRow, Loader, Row, SettingsGroup, useLoad } from "../ui";
-import { SpaceSelect, useSpaceList, type SpaceLite } from "./shared";
+import { EmptyRow, Loader, Row, SettingsGroup, useLoad, type Loaded } from "../ui";
+import { SpaceSelect, type SpaceLite } from "./shared";
 
 const providers = [
   { id: "codex", name: "ChatGPT", agent: "Codex", manage: "Manage ChatGPT apps in Codex", action: "Open ChatGPT apps" },
@@ -21,6 +22,14 @@ type Provider = (typeof providers)[number];
 type Service = ConnectorProvider | "gemini";
 const isCalendarApp = (name: string) => /\b(calendar|outlook|microsoft 365)\b/i.test(name);
 
+/** A provider's connected apps, read through its coding agent; shared by Mail and Calendar, so a row knows its state while it's shut. */
+function useCatalog(provider: ConnectorProvider): Loaded<ProviderConnectorCatalog> {
+  return useLoad(() => {
+    const lifetime = new Channel();
+    return invoke<ProviderConnectorCatalog>("provider_connectors_list", { provider, lifetime }).finally(() => lifetime.close());
+  }, [provider], "connectors:catalog");
+}
+
 function ExternalLink({ href, children, primary, onOpen }: { href: string; children: string; primary?: boolean; onOpen?: () => void }) {
   return (
     <Button size="xs" variant={primary ? "default" : "outline"} render={<a href={href} target="_blank" rel="noopener noreferrer" onClick={onOpen} />}>
@@ -29,21 +38,17 @@ function ExternalLink({ href, children, primary, onOpen }: { href: string; child
   );
 }
 
-function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
-  provider: Provider; space: SpaceLite | undefined; calendarOnly: boolean; onStatus: (status: ServiceStatus) => void;
+function ProviderAccess({ provider, catalog, space, calendarOnly, onOpenLink }: {
+  provider: Provider; catalog: Loaded<ProviderConnectorCatalog>; space: SpaceLite | undefined; calendarOnly: boolean; onOpenLink: () => void;
 }) {
   const openSettings = useNav((state) => state.openSettings);
-  const [catalog, setCatalog] = useState<ProviderConnectorCatalog>();
-  const connection = catalog?.connection;
+  const connection = catalog.data?.connection;
+  const loading = catalog.loading && !catalog.data;
+  const error = catalog.data ? null : catalog.error;
   const access = useLoad(() => space
     ? invoke<ProviderConnectorAccess>("provider_connectors_access", { space: space.id, provider: provider.id, ...(connection ? { connection } : {}) })
-    : Promise.resolve<ProviderConnectorAccess>([]), [space?.id, provider.id, connection]);
-  const [refresh, setRefresh] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+    : Promise.resolve<ProviderConnectorAccess>([]), [space?.id, provider.id, connection], "connectors:access");
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const refreshOnReturn = useRef(false);
   const saveQueue = useRef(Promise.resolve());
   const pendingSaves = useRef(0);
   const optimistic = useRef<ProviderConnectorAccess | undefined>(undefined);
@@ -57,44 +62,6 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
     optimistic.current = undefined;
   }, [scopeKey]);
 
-  useEffect(() => {
-    const returned = () => {
-      if (!refreshOnReturn.current) return;
-      refreshOnReturn.current = false;
-      setRefresh((value) => value + 1);
-    };
-    window.addEventListener("focus", returned);
-    return () => window.removeEventListener("focus", returned);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const lifetime = new Channel();
-    setLoading(true);
-    setError(null);
-    void invoke<ProviderConnectorCatalog>("provider_connectors_list", { provider: provider.id, lifetime }).then(
-      (data) => {
-        if (!active) return;
-        setCatalog(data);
-        const count = calendarOnly ? data.connectors.filter((app) => isCalendarApp(app.name)).length : data.connectors.length;
-        onStatus(
-          data.note && !count
-            ? { tone: "warning", text: "Update required" }
-            : { tone: count ? "ready" : "neutral", text: count ? count + (count === 1 ? " connected app" : " connected apps") : "No apps connected" },
-        );
-      },
-      (reason: unknown) => {
-        if (!active) return;
-        setError(cleanMessage(reason));
-        onStatus({ tone: "warning", text: "Check connection" });
-      },
-    ).finally(() => {
-      if (active) setLoading(false);
-      lifetime.close();
-    });
-    return () => { active = false; lifetime.close(); };
-  }, [provider.id, refresh, onStatus, calendarOnly]);
-
   const update = (id: string, enabled: boolean) => {
     const current = optimistic.current ?? accessRef.current.data;
     if (!current || !space || loading || (enabled && !!error)) return;
@@ -106,7 +73,6 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
     accessRef.current.setData(nextOptimistic);
     setSaveError(null);
     pendingSaves.current += 1;
-    setSaving(true);
     saveQueue.current = saveQueue.current.then(async () => {
       try {
         const saved = await invoke<ProviderConnectorAccess>("provider_connectors_set", {
@@ -124,19 +90,16 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
         }
       } finally {
         pendingSaves.current -= 1;
-        if (pendingSaves.current === 0) setSaving(false);
       }
     });
   };
 
-  const all = catalog?.connectors ?? [];
+  const all = catalog.data?.connectors ?? [];
   const apps = calendarOnly ? all.filter(({ name }) => isCalendarApp(name)) : all;
-  const refreshApps = () => { setSaveError(null); setRefresh((value) => value + 1); void access.reload(); };
-  const scope = calendarOnly ? "a calendar app" : "an app";
   return (
     <>
-      <Row label={calendarOnly ? "Connect a calendar" : "Connect apps"} description={"Connect " + scope + " using your " + provider.name + " sign-in."}>
-        <ExternalLink href={links[provider.id]} primary={!apps.length} onOpen={() => { refreshOnReturn.current = true; }}>{provider.action}</ExternalLink>
+      <Row label={calendarOnly ? "Connect a calendar" : "Connect apps"}>
+        <ExternalLink href={links[provider.id]} primary={!apps.length} onOpen={onOpenLink}>{provider.action}</ExternalLink>
       </Row>
       {space ? <Loader state={access} errorTitle="Couldn’t load app access">
         {(ids) => {
@@ -145,7 +108,7 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
           const allKnown = new Set(all.map((app) => app.id));
           const missing = error
             ? ids.map((id) => ({ id, name: namesById.get(id) ?? id, available: false }))
-            : !calendarOnly && catalog
+            : !calendarOnly && catalog.data
               ? ids.filter((id) => !allKnown.has(id)).map((id) => ({ id, name: id, available: false }))
               : [];
           const items = [...visibleApps, ...missing].map(({ id, name, available }) => ({
@@ -155,8 +118,8 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
           const summary = chosen.length === 1 ? chosen[0].label : chosen.length ? chosen.length + " allowed" : "Choose apps";
           return (
             <>
-              <Row label={calendarOnly ? "Calendars for " + space.name : "Apps for " + space.name}
-                description={loading ? "Checking " + provider.name + "…" : provider.id === "claude" ? "Allow tools the connector reports as read-only in this Space." : "Choose what " + provider.agent + " can read in this Space."}>
+              <Row label={(calendarOnly ? "Calendars for " : "Apps for ") + space.name}
+                description={loading ? "Checking " + provider.name + "…" : provider.id === "claude" ? "Only their read-only tools." : undefined}>
                 {items.length ? (
                   <AccessPicker items={items} all={ids} some={[]} onToggle={(id, on) => update(id, on)} search="Search connected apps" empty="No connected apps match."
                     trigger={<Button size="xs" variant="ghost" disabled={loading || (!!error && !ids.length)} aria-label={`${provider.name} ${calendarOnly ? "calendars" : "apps"} for ${space.name}: ${summary}`}>
@@ -165,32 +128,38 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
                       <Icon icon={icons.chevronsUpDown} />
                     </Button>} />
                 ) : null}
-                <Button size="xs" variant="outline" disabled={saving} pending={loading} onClick={refreshApps}><Icon icon={icons.retry} />Refresh</Button>
               </Row>
-              {!loading && !error && !items.length ? <EmptyRow>{catalog?.note ?? "After connecting, refresh to see your apps here."}</EmptyRow> : null}
+              {!loading && !error && !items.length ? <EmptyRow>{catalog.data?.note ?? "After connecting, refresh to see your apps here."}</EmptyRow> : null}
             </>
           );
         }}
       </Loader> : null}
       {saveError ? <FieldError className="px-3 py-2">{saveError}</FieldError> : null}
       {error ? <Row label="Connection" below={<FieldError>{error}</FieldError>}>
-        <Button size="xs" variant="ghost" onClick={() => openSettings("models")}>AI & Models</Button>
+        <Button size="xs" variant="ghost" onClick={() => openSettings("models")}>Open AI & Models</Button>
       </Row> : null}
     </>
   );
 }
 
-function ProviderService({ provider, open, onToggle, space, calendarOnly }: {
-  provider: Provider; open: boolean; onToggle: () => void; space: SpaceLite | undefined; calendarOnly: boolean;
+function catalogStatus(provider: Provider, catalog: Loaded<ProviderConnectorCatalog>, calendarOnly: boolean): ServiceStatus {
+  const data = catalog.data;
+  if (!data) return catalog.error ? { tone: "warning", text: "Set up " + provider.agent } : { tone: "busy", text: "Checking…" };
+  const count = calendarOnly ? data.connectors.filter((app) => isCalendarApp(app.name)).length : data.connectors.length;
+  if (data.note && !count) return { tone: "warning", text: "Update " + provider.agent };
+  return { tone: count ? "ready" : "neutral", text: count ? count + (count === 1 ? " connected app" : " connected apps") : "No apps connected" };
+}
+
+function ProviderService({ provider, catalog, open, onToggle, space, calendarOnly, onOpenLink }: {
+  provider: Provider; catalog: Loaded<ProviderConnectorCatalog>; open: boolean; onToggle: () => void; space: SpaceLite | undefined; calendarOnly: boolean; onOpenLink: () => void;
 }) {
   const panelId = useId();
-  const [status, setStatus] = useState<ServiceStatus | null>(null);
+  const status = catalogStatus(provider, catalog, calendarOnly);
   return (
     <div>
       <ServiceHeader icon={<ProviderIcon id={provider.id} />} name={provider.name} label={provider.manage}
-        tagline={calendarOnly ? "Read your calendar in " + provider.agent : "Email, calendar, and more in " + provider.agent}
-        status={status} setUp={status?.tone === "ready"} open={open} panelId={panelId} onToggle={onToggle} setupLabel="Connect" />
-      <ServicePanel id={panelId} open={open}><ProviderAccess provider={provider} space={space} calendarOnly={calendarOnly} onStatus={setStatus} /></ServicePanel>
+        status={status} setUp={status.tone === "ready" || status.tone === "busy"} open={open} panelId={panelId} onToggle={onToggle} />
+      <ServicePanel id={panelId} open={open}><ProviderAccess provider={provider} catalog={catalog} space={space} calendarOnly={calendarOnly} onOpenLink={onOpenLink} /></ServicePanel>
     </div>
   );
 }
@@ -199,31 +168,55 @@ function GeminiService({ open, onToggle }: { open: boolean; onToggle: () => void
   const panelId = useId();
   return (
     <div>
-      <ServiceHeader icon={<ProviderIcon id="gemini" />} name="Google Gemini" tagline="Connect in Gemini" setupLabel="View"
-        status={{ tone: "neutral", text: "External setup" }} setUp={false} open={open} panelId={panelId} onToggle={onToggle} />
+      <ServiceHeader icon={<ProviderIcon id="gemini" />} name="Google Gemini"
+        status={{ tone: "neutral", text: "Set up in Gemini" }} setUp={false} open={open} panelId={panelId} onToggle={onToggle} />
       <ServicePanel id={panelId} open={open}>
-        <Row label="Connected apps" description="Manage apps for Gemini on the web."><ExternalLink href={links.gemini}>Open Gemini apps</ExternalLink></Row>
-        <Row label="Antigravity CLI" description="Set up MCP separately for the command line."><ExternalLink href={links.geminiCli}>CLI setup</ExternalLink></Row>
+        <Row label="Gemini apps"><ExternalLink href={links.gemini}>Open Gemini apps</ExternalLink></Row>
+        <Row label="Antigravity" description="It has its own app setup."><ExternalLink href={links.geminiCli}>Open guide</ExternalLink></Row>
       </ServicePanel>
     </div>
   );
 }
 
-export function ConnectedApps() {
-  const spaces = useSpaceList();
-  return <ProviderConnectors spaces={spaces} />;
-}
-
+/** ChatGPT and Claude apps a space may use in chat; Calendar shows only their calendar apps. */
 export function ProviderConnectors({ spaces, calendarOnly = false }: { spaces: SpaceLite[]; calendarOnly?: boolean }) {
   const active = useNav((state) => state.activeSpace);
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [open, setOpen] = useState<Service | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const catalogs = { codex: useCatalog("codex"), claude: useCatalog("claude") };
   const space = spaces.find((item) => item.id === (spaceId ?? active)) ?? spaces[0];
   const toggle = (id: Service) => setOpen((current) => current === id ? null : id);
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      invalidate("connectors:access");
+      await Promise.all([catalogs.codex.reload(), catalogs.claude.reload()]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  // Apps are connected on the provider's site; read them again when the person comes back from it.
+  const refreshOnReturn = useRef(false);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    const returned = () => {
+      if (!refreshOnReturn.current) return;
+      refreshOnReturn.current = false;
+      void refreshRef.current();
+    };
+    window.addEventListener("focus", returned);
+    return () => window.removeEventListener("focus", returned);
+  }, []);
   return (
-    <SettingsGroup label={calendarOnly ? "Calendars in chat" : "Connected apps"} action={space ? <SpaceSelect value={space.id} onChange={setSpaceId} spaces={spaces} label="Space for provider connectors" className="h-7 w-32 sm:min-h-6" /> : null}
-      note={calendarOnly ? "Read events and look up availability in your conversations." : "Use Gmail, Outlook, and other apps in chats with your ChatGPT or Claude account."}>
-      {providers.map((provider) => <ProviderService key={provider.id} provider={provider} open={open === provider.id} onToggle={() => toggle(provider.id)} space={space} calendarOnly={calendarOnly} />)}
+    <SettingsGroup label={calendarOnly ? "Calendars in chat" : "Connected apps"}
+      action={<>
+        <Button size="xs" variant="ghost" pending={refreshing} onClick={() => void refresh()}><Icon icon={icons.sync} />Refresh</Button>
+        {space ? <SpaceSelect value={space.id} onChange={setSpaceId} spaces={spaces} label="Space for connected apps" className="h-7 w-32 sm:min-h-6" /> : null}
+      </>}>
+      {providers.map((provider) => <ProviderService key={provider.id} provider={provider} catalog={catalogs[provider.id]} open={open === provider.id}
+        onToggle={() => toggle(provider.id)} space={space} calendarOnly={calendarOnly} onOpenLink={() => { refreshOnReturn.current = true; }} />)}
       {calendarOnly ? null : <GeminiService open={open === "gemini"} onToggle={() => toggle("gemini")} />}
     </SettingsGroup>
   );

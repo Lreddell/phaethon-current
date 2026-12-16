@@ -2,22 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import type { Notebook, Transcript } from "#shared/notebooks.ts";
 import { useViewActive } from "@/app/Header";
 import { useNav } from "@/app/store";
-import { FieldError } from "@/components/errors";
+import { cleanMessage, EmptyState, SurfaceError } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
+import { SkeletonRows } from "@/components/skeletons";
 import { toast } from "@/components/toast";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
+import { SearchField, SearchFieldAction } from "@/components/ui/search-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { errorText, invoke } from "@/lib/core";
+import { useDelayed } from "@/hooks/use-delayed";
+import { invoke } from "@/lib/core";
 import { useQuery } from "@/lib/query";
-import { useFiling, useItems } from "./folders";
-import { clock, transcriptsKey, useRecording } from "./session";
-
-export function FolderDot({ folder }: { folder: Notebook }) {
-  return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: `oklch(0.66 0.14 ${folder.hue})` }} />;
-}
+import { FolderMark } from "@/features/folders/FolderControls";
+import { useFiling, useItems } from "@/features/folders/folders";
+import { transcriptsKey, useRecording } from "./session";
 
 function group(day: string, now: Date) {
   // Compare calendar dates independent of DST and the user's time zone.
@@ -27,6 +27,14 @@ function group(day: string, now: Date) {
   if (gap > 1 && gap <= 7) return "Previous 7 days";
   const date = new Date(day + "T12:00:00");
   return Number.isNaN(+date) ? day : date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}
+
+/** A recording's length in words: "45 sec", "52 min", "1 h 5 min". */
+function length(seconds: number) {
+  if (seconds < 60) return `${Math.round(seconds)} sec`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
 }
 
 function TranscriptRow({ entry, space, folder, recent }: { entry: Transcript; space: string; folder?: Notebook; recent: boolean }) {
@@ -39,41 +47,44 @@ function TranscriptRow({ entry, space, folder, recent }: { entry: Transcript; sp
   const stamp = Number.isNaN(+date) ? entry.day : recent
     ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const duration = entry.seconds === undefined ? "" : entry.seconds < 60 ? entry.seconds + " sec" :
-    entry.seconds >= 3600 ? clock(entry.seconds) : Math.floor(entry.seconds / 60) + " min";
-  const detail = [stamp, duration, entry.incomplete && "Incomplete"].filter(Boolean).join(" · ");
+  const detail = [stamp, entry.seconds === undefined ? "" : length(entry.seconds)].filter(Boolean).join(" · ");
   return (
-    <div className="flex min-w-0 items-center gap-1 px-2 py-1.5 @lg/page:gap-3 @lg/page:px-3">
-      <button type="button" onClick={open} title={entry.path}
-        className="flex min-w-0 flex-1 items-center gap-4 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-        <Icon icon={icons.fileText} className="shrink-0 text-muted-foreground @max-sm/page:hidden" />
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
+    <div className="group relative flex min-w-0 items-center gap-3 py-2 pr-2 pl-3 transition-colors hover:bg-accent">
+      <button type="button" aria-label={entry.title} onClick={open}
+        className="absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" />
+      <Icon icon={icons.fileText} className="pointer-events-none shrink-0 text-muted-foreground @max-sm/page:hidden" />
+      <span className="pointer-events-none flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium">{entry.title}</span>
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            {folder && <FolderDot folder={folder} />}<span className="truncate">{folder?.name ?? "Transcripts"}</span>
-          </span>
-          <span className="text-xs text-muted-foreground @lg/page:hidden">{detail}</span>
+          {entry.incomplete ? <Badge variant="warning" size="sm">Incomplete</Badge> : null}
         </span>
-        <span className="text-xs text-muted-foreground tabular-nums @max-lg/page:hidden">{detail}</span>
-      </button>
-      <Button size="sm" variant="ghost-muted" onClick={ask}><Icon icon={icons.chat} />Ask</Button>
-      <Menu>
-        <MenuTrigger render={<Button size="icon-sm" variant="ghost-muted" aria-label={`Actions for ${entry.title}`} />}><Icon icon={icons.more} /></MenuTrigger>
-        <MenuPopup align="end">
-          <MenuItem onClick={open}><Icon icon={icons.fileText} />Open transcript</MenuItem>
-          <MenuItem onClick={() => void navigator.clipboard.writeText(entry.path).then(
-            () => toast.success("Copied"), () => toast.error("Couldn’t copy the path", "The clipboard isn’t available right now. Try again."),
-          )}><Icon icon={icons.copy} />Copy path</MenuItem>
-        </MenuPopup>
-      </Menu>
+        {folder ? <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs"><FolderMark folder={folder} /><span className="truncate">{folder.name}</span></span> : null}
+      </span>
+      {/* The time and length give way to the row's actions on hover or focus. */}
+      <span className="relative flex min-w-20 shrink-0 items-center justify-end">
+        <span className="type-meta pointer-events-none group-focus-within:invisible group-hover:invisible group-has-data-popup-open:invisible">{detail}</span>
+        <span className="absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 group-has-data-popup-open:opacity-100">
+          <Button size="xs" variant="ghost-muted" onClick={ask}><Icon icon={icons.chat} />Ask</Button>
+          <Menu>
+            <MenuTrigger render={<Button size="icon-xs" variant="ghost-muted" aria-label={`Actions for ${entry.title}`} />}><Icon icon={icons.more} /></MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={open}><Icon icon={icons.fileText} />Open transcript</MenuItem>
+              <MenuItem onClick={() => void navigator.clipboard.writeText(entry.path).then(
+                () => toast.success("Copied"), () => toast.error("Couldn’t copy the path", "The clipboard isn’t available right now. Try again."),
+              )}><Icon icon={icons.copy} />Copy path</MenuItem>
+            </MenuPopup>
+          </Menu>
+        </span>
+      </span>
     </div>
   );
 }
 
-export function TranscriptLibrary({ space, visible }: { space: string; visible: boolean }) {
+export function TranscriptLibrary({ space, visible, onBack }: { space: string; visible: boolean; onBack: () => void }) {
   const active = useViewActive();
   const folders = useItems(space);
   const q = useQuery(active && visible ? transcriptsKey(space) : null, () => invoke<Transcript[]>("transcripts_list", { space }));
+  const skeleton = useDelayed(q.loading);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(30);
@@ -93,11 +104,11 @@ export function TranscriptLibrary({ space, visible }: { space: string; visible: 
   }, [active, visible, q.reload]);
   if (!visible || !active) return null;
   const query = search.trim().toLowerCase();
-  const entries = (q.data ?? []).filter((t) => {
-    if (t.path === writing) return false;
+  const all = (q.data ?? []).filter((t) => t.path !== writing);
+  const entries = all.filter((t) => {
     const rowFolder = byId.get(t.folder);
     if (unfiled ? !!rowFolder : chosen && t.folder !== chosen.id) return false;
-    return [t.title, t.day, rowFolder?.name ?? "Transcripts"].join(" ").toLowerCase().includes(query);
+    return [t.title, t.day, rowFolder?.name ?? ""].join(" ").toLowerCase().includes(query);
   });
   const groups = new Map<string, Transcript[]>();
   const now = new Date();
@@ -106,40 +117,58 @@ export function TranscriptLibrary({ space, visible }: { space: string; visible: 
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(entry);
   }
+  const reset = () => { setSearch(""); setFilter("all"); setLimit(30); };
   return (
     <section className="page-scroll min-h-0 flex-1">
-      <div className="mx-auto flex w-full max-w-[54rem] flex-col gap-6 px-8 pt-8 pb-16 @max-lg/page:px-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="mr-auto text-xl font-semibold @max-xl/page:w-full">Transcripts</h1>
-          <div className="relative w-60 min-w-36 @max-xl/page:flex-1">
-            <Icon icon={icons.search} className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input type="search" className="[&_input]:pl-9" placeholder="Search transcripts" aria-label="Search transcripts"
-              value={search} onChange={(e) => { setSearch(e.target.value); setLimit(30); }} />
+      <div className="mx-auto flex min-h-full w-full max-w-(--page-max-width) flex-col gap-6 px-8 pt-10 pb-16 @max-3xl/page:px-6 @max-md/page:px-4">
+        <div className="flex flex-col gap-3">
+          <div>
+            <Button size="sm" variant="ghost-muted" className="-ml-2" onClick={onBack}><Icon icon={icons.arrowLeft} />Record</Button>
           </div>
-          <Select value={activeFilter} onValueChange={(v) => { setFilter(v ?? "all"); setLimit(30); }}>
-            <SelectTrigger aria-label="Filter by folder" className="w-auto max-w-48">
-              {chosen && <FolderDot folder={chosen} />}<SelectValue>{() => unfiled ? "Unfiled" : chosen?.name ?? "All folders"}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="all">All folders</SelectItem>
-              <SelectItem value="unfiled">Unfiled</SelectItem>
-              {folders.map((f) => <SelectItem key={f.id} value={f.id}><FolderDot folder={f} /><span className="truncate">{f.name}</span></SelectItem>)}
-            </SelectPopup>
-          </Select>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="type-title mr-auto min-w-40 @max-xl/page:basis-full">Transcripts</h1>
+            {all.length > 0 ? (
+              <>
+                <SearchField aria-label="Search transcripts" placeholder="Search transcripts" value={search}
+                  onChange={(e) => { setSearch(e.target.value); setLimit(30); }} onClear={() => setSearch("")}
+                  trailing={search ? <SearchFieldAction aria-label="Clear search" onClick={() => setSearch("")}><Icon icon={icons.close} /></SearchFieldAction> : null}
+                  className="min-w-40 flex-1 basis-48 @2xl/page:max-w-60" />
+                <Select value={activeFilter} onValueChange={(v) => { setFilter(v ?? "all"); setLimit(30); }}>
+                  <SelectTrigger size="sm" aria-label="Filter by folder" className="w-auto max-w-48">
+                    {chosen && <FolderMark folder={chosen} />}<SelectValue>{() => unfiled ? "Unfiled" : chosen?.name ?? "All folders"}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value="all">All folders</SelectItem>
+                    <SelectItem value="unfiled">Unfiled</SelectItem>
+                    {folders.map((f) => <SelectItem key={f.id} value={f.id}><FolderMark folder={f} /><span className="truncate">{f.name}</span></SelectItem>)}
+                  </SelectPopup>
+                </Select>
+              </>
+            ) : null}
+          </div>
         </div>
-        {q.error ? <FieldError>{errorText(q.error)}</FieldError> : !entries.length ?
-          <p role="status" className="py-12 text-center text-sm text-muted-foreground">
-            {q.loading ? "Loading transcripts…" : query || chosen || unfiled ? "No matching transcripts." : "Saved transcripts will appear here."}
-          </p> : [...groups].map(([label, rows]) => (
-            <section key={label} className="space-y-2">
-              <h2 className="px-1 text-sm font-medium text-muted-foreground">{label}</h2>
-              <div className="divide-y rounded-card border bg-card">
-                {rows.map((entry) => <TranscriptRow key={entry.path} entry={entry} space={space} folder={byId.get(entry.folder)}
-                  recent={label === "Today" || label === "Yesterday"} />)}
-              </div>
-            </section>
-          ))}
-        {entries.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 30)}>Show more</Button>}
+        {q.error ? <SurfaceError title="Couldn’t load your transcripts" message={cleanMessage(q.error)} onRetry={() => void q.reload()} /> : null}
+        {skeleton ? <SkeletonRows count={4} withIcon className="rounded-card border bg-card p-2" /> : null}
+        {q.data && !all.length ? (
+          <div className="flex flex-1 items-start justify-center pt-6">
+            <EmptyState palette="ember" seed={`transcripts-${space}`} title="No transcripts yet"
+              action={<Button size="sm" onClick={onBack}><Icon icon={icons.mic} />Start recording</Button>} />
+          </div>
+        ) : null}
+        {all.length > 0 && !entries.length ? (
+          <EmptyState compact palette="ember" seed={`transcripts-${space}`} title="No matching transcripts"
+            action={<Button size="sm" variant="outline" onClick={reset}>Clear filters</Button>} />
+        ) : null}
+        {[...groups].map(([label, rows]) => (
+          <section key={label} className="flex flex-col gap-2">
+            <h2 className="type-label px-1">{label}</h2>
+            <div className="divide-y overflow-hidden rounded-card border bg-card">
+              {rows.map((entry) => <TranscriptRow key={entry.path} entry={entry} space={space} folder={byId.get(entry.folder)}
+                recent={label === "Today" || label === "Yesterday"} />)}
+            </div>
+          </section>
+        ))}
+        {entries.length > limit && <Button size="sm" variant="ghost" className="self-center" onClick={() => setLimit(limit + 30)}>Show more</Button>}
       </div>
     </section>
   );

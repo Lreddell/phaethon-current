@@ -11,7 +11,7 @@ export type TelemetryChoices = Record<TelemetryCategory, boolean>;
 export const TELEMETRY_BACKENDS = ["phaethon", "claude-cli", "codex-cli", "gemini-cli"] as const;
 export type TelemetryBackend = (typeof TELEMETRY_BACKENDS)[number];
 
-export const TELEMETRY_VIEWS = ["chat", "files", "study", "grades", "plan", "courses", "settings", "onboarding"] as const;
+export const TELEMETRY_VIEWS = ["chat", "files", "study", "grades", "plan", "courses", "record", "settings", "onboarding"] as const;
 export type TelemetryView = (typeof TELEMETRY_VIEWS)[number];
 
 export const TELEMETRY_ACTIONS = [

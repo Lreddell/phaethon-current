@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cursorPosition, foldTitle, groupThreads, LABEL, LABEL_GAP, layoutSpaces, revealOffset, ROW, SPACE_GAP, STICKY, STICKY_SINGLE, type SpaceInput } from "./layout";
+import type { Notebook } from "#shared/notebooks.ts";
+import { CHAT_CAP, cursorPosition, FOLDER_CAP, foldTitle, groupThreads, LABEL, LABEL_GAP, layoutSpaces, revealOffset, ROW, shownChats, SPACE_GAP, STICKY, STICKY_SINGLE, type FolderBlock, type SpaceInput } from "./layout";
 import type { ThreadRow } from "../store";
 
 // Wednesday 12 November 2025, 15:00 local time.
@@ -147,6 +148,63 @@ describe("layoutSpaces", () => {
     expect(l.items.filter((i) => i.kind === "row")).toHaveLength(1500);
     expect(l.items[l.items.length - 1]!.kind).toBe("loader");
     expect(l.items[l.index.get("row:a/700")!]!.thread!.id).toBe("700");
+  });
+});
+
+describe("folders", () => {
+  const nb = (id: string): Notebook => ({ id, name: `Folder ${id}`, hue: 150, icon: "folder" });
+  const folder = (id: string, rows: ThreadRow[] = [], extra: Partial<FolderBlock["items"][number]> = {}) => ({ folder: nb(id), open: false, rows, count: rows.length, used: 0, ...extra });
+  const one = (folders: FolderBlock | undefined, rows: ThreadRow[] = [row("u", at(2025, 10, 12))]) =>
+    layoutSpaces([{ id: "s", collapsed: false, status: "ready", rows, hasMore: false, cursor: null, empty: "No conversations yet", folders }], NOW, "en-US", { headers: false });
+  const kinds = (l: ReturnType<typeof one>) => l.items.map((i) => i.kind + (i.folder && i.kind === "folder" ? `:${i.folder.id}` : i.thread ? `:${i.thread.id}` : ""));
+
+  it("lists no Folders block for a space without folders", () => {
+    expect(kinds(one({ items: [], folded: false }))).toEqual(["label", "row:u"]);
+    expect(one({ items: [], folded: false }).sections[0]!.blocks.map((b) => b.label)).toEqual(["Today"]);
+    expect(kinds(one(undefined))).toEqual(["label", "row:u"]);
+  });
+
+  it("lists at most three folders: the current one, then the most recently used, in their own order, then All folders", () => {
+    const items = [folder("a", [], { used: 1 }), folder("b", [], { used: 5 }), folder("c", [], { used: 4 }), folder("d", [], { used: 3 }), folder("e", [], { used: 2 })];
+    const l = one({ items, folded: false });
+    expect(kinds(l)).toEqual(["label", "folder:b", "folder:c", "folder:d", "allFolders", "label", "row:u"]);
+    expect(l.items.find((i) => i.kind === "allFolders")!.count).toBe(5);
+    // The folder holding what is on show always makes it in, in its own place.
+    expect(kinds(one({ items, current: "a", folded: false })).slice(0, 4)).toEqual(["label", "folder:a", "folder:b", "folder:c"]);
+    // A folder's newest conversation counts as using it.
+    const active = items.map((f) => (f.folder.id === "e" ? { ...f, rows: [row("x", NOW)] } : f));
+    expect(kinds(one({ items: active, folded: false })).slice(1, 4)).toEqual(["folder:b", "folder:c", "folder:e"]);
+    expect(FOLDER_CAP).toBe(3);
+  });
+
+  it("lists at most three conversations under an open folder, the open one among them, then All N conversations", () => {
+    const rows = Array.from({ length: 6 }, (_, i) => row(`c${i}`, NOW - i * 60_000));
+    const l = one({ items: [folder("a", rows, { open: true, count: 9 })], folded: false });
+    expect(kinds(l)).toEqual(["label", "folder:a", "row:c0", "row:c1", "row:c2", "allChats", "label", "row:u"]);
+    const all = l.items.find((i) => i.kind === "allChats")!;
+    expect([all.count, all.folder!.id]).toEqual([9, "a"]);
+    // Every row under a folder knows its folder (for its indent and drops).
+    expect(l.items.filter((i) => i.kind === "row" && i.folder).map((i) => i.folder!.id)).toEqual(["a", "a", "a"]);
+    const withOpen = one({ items: [folder("a", rows, { open: true })], openThread: "c4", folded: false });
+    expect(kinds(withOpen).slice(1, 5)).toEqual(["folder:a", "row:c0", "row:c1", "row:c4"]);
+    expect(shownChats(rows, "c5").map((t) => t.id)).toEqual(["c0", "c1", "c5"]);
+    expect(shownChats(rows.slice(0, 2)).map((t) => t.id)).toEqual(["c0", "c1"]);
+    expect(CHAT_CAP).toBe(3);
+  });
+
+  it("collapses: a closed folder lists only its row, a folded block only its label, and no All row when every one shows", () => {
+    const rows = [row("c0", NOW), row("c1", NOW - 1)];
+    expect(kinds(one({ items: [folder("a", rows), folder("b", rows.slice(0, 1), { open: true })], folded: false }))).toEqual(["label", "folder:a", "folder:b", "row:c0", "label", "row:u"]);
+    const folded = one({ items: [folder("a", rows, { open: true })], folded: true });
+    expect(kinds(folded)).toEqual(["label", "label", "row:u"]);
+    expect(folded.sections[0]!.blocks.map((b) => [b.label, b.start, b.end])).toEqual([
+      ["Folders", 0, LABEL],
+      ["Today", LABEL, 2 * LABEL + LABEL_GAP + ROW],
+    ]);
+  });
+
+  it("lists folders but no empty note when every conversation is in one", () => {
+    expect(kinds(one({ items: [folder("a", [row("c0", NOW)])], folded: false }, []))).toEqual(["label", "folder:a"]);
   });
 });
 

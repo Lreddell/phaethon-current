@@ -715,7 +715,7 @@ export default {
   },
   lms_auto_sync_now: async () => {
     const canvas = connections.filter((c) => c.kind === "canvas" && c.courses.length > 0);
-    if (!canvas.length) return { summary: "No imported Canvas courses to sync." };
+    if (!canvas.length) return { summary: "No imported Canvas courses to sync.", started: false };
     const targets = canvas.flatMap((c) => c.courses.map((id) => ({ id: `${c.id}/${id}`, name: catalogOf(c.id).find((course) => course.id === id)?.name ?? id })));
     const first = canvas[0];
     let run: Run = { ...newRun(Date.now(), "", [], first.id, canvas.length === 1 ? first.schoolName ?? "Canvas" : "", targets), update: true, autoSync: true };
@@ -727,7 +727,7 @@ export default {
       await sleep(400);
       if (syncStopped) {
         publishSync(finishRun(run, "cancelled", undefined, "Stopped"));
-        return { summary: "Update stopped" };
+        return { summary: "Update stopped", started: true };
       }
       const [connection, id] = c.id.split("/");
       const folder = catalogOf(connection).find((course) => course.id === id)?.folder ?? id;
@@ -737,7 +737,7 @@ export default {
     }
     publishSync(finishRun(run, "done"));
     const total = targets.length;
-    return { summary: `Updated ${total} course${total === 1 ? "" : "s"} across ${canvas.length} Canvas site${canvas.length === 1 ? "" : "s"}.` };
+    return { summary: `Updated ${total} course${total === 1 ? "" : "s"} across ${canvas.length} Canvas site${canvas.length === 1 ? "" : "s"}.`, started: true };
   },
   lms_auto_sync_cancel: (args: Args) => {
     if (syncRun?.key !== args.key || syncRun?.status !== "running") return false;

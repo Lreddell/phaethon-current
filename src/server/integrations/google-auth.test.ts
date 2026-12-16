@@ -62,14 +62,14 @@ it("uses a local PKCE callback and stores Google access independently from mail"
     expect(new Headers(options?.headers).get("authorization")).toBe("Bearer on-connect");
     return Response.json({ sub: subject, email: "fixture@example.invalid", email_verified: true });
   });
-  const auth = new GoogleDesktopAuth("google-calendar", [read], [write], net);
-  const mail = new GoogleDesktopAuth("google-mail", [read], [write], net);
+  const auth = new GoogleDesktopAuth("google-calendar", [read], [write], { [write]: "Allow editing" }, net);
+  const mail = new GoogleDesktopAuth("google-mail", [read], [write], {}, net);
   const signal = AbortSignal.timeout(10_000);
   await expect(auth.connect({ editing: true }, signal)).rejects.toThrow("read access first");
   const account = await auth.connect({}, signal);
   expect(account).toMatchObject({ email: "fixture@example.invalid", scopes: [read] });
   expect(mail.accounts()).toEqual([]);
-  await expect(auth.token(account.key, write)).rejects.toThrow("Enable this Google permission");
+  await expect(auth.token(account.key, write)).rejects.toThrow("Turn on Allow editing for this account in Settings › Calendar.");
   await expect(auth.token(account.key, read)).resolves.toBe("from-refresh");
   subject = "wrong-account";
   await expect(auth.connect({ key: account.key, editing: true }, signal)).rejects.toThrow("Google account you selected");

@@ -3,11 +3,10 @@ import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useLayou
 import { DotMatrix } from "@/components/art";
 import { toast } from "@/components/toast";
 import { useSignInAgainNotices } from "@/features/courses/lib/sign-in-again";
-import { ChatView } from "@/features/chat/ChatView";
+import { ChatPane } from "@/features/folders/FolderHome";
 import { useCourses } from "@/features/courses/store";
 import { Channel, errorText, invoke, onCoreStatus } from "@/lib/core";
 import { cn } from "@/lib/utils";
-import { invalidate } from "@/lib/query";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import type { SpaceView } from "./api";
 import { CommandPalette } from "./CommandPalette";
@@ -85,10 +84,7 @@ function useAppEvents() {
       const nav = useNav.getState();
       const t = e.target;
       if (t.kind === "thread") void nav.openThread(t.space, t.thread).catch(() => {});
-      else if (t.kind === "settings") {
-        if (t.section === "desktop") invalidate("explorer:pending");
-        nav.openSettings(t.section as SettingsSection);
-      }
+      else if (t.kind === "settings") nav.openSettings(t.section as SettingsSection);
       else if (t.kind === "space") nav.selectSpace(t.space, t.view as View | undefined);
     };
     let ch = new Channel<AppEvent>(onEvent);
@@ -265,7 +261,7 @@ function Main() {
         if (!space) return null;
         return (
           <Pane key={`chat:${id}`} name="chat" active={!settings && current?.kind === "chat" && current.space === id}>
-            <ChatView space={space} />
+            <ChatPane space={space} />
           </Pane>
         );
       })}

@@ -1,5 +1,3 @@
-import { motion, useReducedMotion } from "motion/react";
-import { useRecording } from "@/features/record/session";
 import { BrandWordmark } from "@/components/brand-mark";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -14,8 +12,11 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { MenuShortcut } from "@/components/ui/menu";
 import { PageTab, PageTabList, PageTabNew, pageTabStripClassName } from "@/components/ui/page-tabs";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { FolderMark } from "@/features/folders/FolderControls";
+import { folderName, useFiling, useItems } from "@/features/folders/folders";
 import { isDevChannel, isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { RecordingMark, useRecordingPhase } from "./sidebar/rows";
 import { chordText, keysFor } from "./shortcuts";
 import { canCloseTab, DRAFT, type OpenTab, useActiveSpace, useNav } from "./store";
 import { VIEWS } from "./views";
@@ -128,12 +129,18 @@ export function HeaderIconButton({ label, keys, onClick, children }: { label: st
   );
 }
 
-/** What a tab shows: its glyph and name. A conversation's name is its title once the list has it. */
-function useTabLabel(tab: OpenTab): { icon: (typeof icons)[keyof typeof icons]; label: string; space?: string } {
+/** What a tab shows: its glyph and name. A conversation's name is its title once the list has it; a new chat in a folder is the folder's page. */
+function useTabLabel(tab: OpenTab): { icon: ReactNode; label: string; space?: string } {
   const spaceName = useNav((s) => s.spaces.data?.find((x) => x.id === tab.space)?.name);
   const title = useNav((s) => (tab.kind === "chat" && tab.thread !== DRAFT ? s.threads[tab.space]?.data?.find((t) => t.id === tab.thread)?.title : undefined));
-  if (tab.kind === "view") return { icon: VIEWS.find((v) => v.id === tab.view)!.icon, label: VIEWS.find((v) => v.id === tab.view)!.label, space: spaceName };
-  return { icon: tab.thread === DRAFT ? icons.newChat : icons.chat, label: tab.thread === DRAFT ? "New chat" : (title ?? "Conversation"), space: spaceName };
+  const folderId = useFiling((s) => (tab.kind === "chat" && tab.thread === DRAFT ? s.drafts[tab.space] : undefined));
+  const folder = useItems(folderId ? tab.space : null).find((f) => f.id === folderId);
+  if (tab.kind === "view") {
+    const view = VIEWS.find((v) => v.id === tab.view)!;
+    return { icon: <Icon icon={view.icon} />, label: view.label, space: spaceName };
+  }
+  if (folder) return { icon: <FolderMark folder={folder} className="text-current" />, label: folderName(folder), space: spaceName };
+  return { icon: <Icon icon={tab.thread === DRAFT ? icons.newChat : icons.chat} />, label: tab.thread === DRAFT ? "New chat" : (title ?? "Conversation"), space: spaceName };
 }
 
 /** A tab's right-click menu: keep it, close it, the others, or the ones after it; bring back the last closed. */
@@ -173,21 +180,10 @@ function TabMenuItems({ tab, last, only, closable }: { tab: OpenTab; last: boole
   );
 }
 
-function RecordingIcon({ space, icon }: { space: string; icon: (typeof icons)[keyof typeof icons] }) {
-  const phase = useRecording((s) => !s.dictation && s.info?.space === space ? s.phase : "idle");
-  const reduced = useReducedMotion();
-  if (phase === "idle") return <Icon icon={icon} />;
-  const live = phase === "recording";
-  const label = live ? "Recording" : phase === "paused" ? "Paused" : phase === "starting" ? "Starting" : phase === "saving" ? "Saving" : "Needs attention";
-  return (
-    <span className="relative grid size-3.5 place-items-center" title={label} role="status">
-      {live && <motion.span aria-hidden className="absolute size-2 rounded-full bg-destructive"
-        animate={reduced ? { opacity: 0.22, scale: 1.6 } : { opacity: [0.4, 0], scale: [1, 1.95] }}
-        transition={reduced ? { duration: 0 } : { duration: 1.6, ease: "easeOut", repeat: Infinity }} />}
-      <span className={cn("size-2 rounded-full", live || phase === "failed" ? "bg-destructive" : "bg-muted-foreground")} />
-      <span className="sr-only">{label}</span>
-    </span>
-  );
+/** The Record tab's glyph: the recording mark in its place while this space records. */
+function RecordTabIcon({ space, icon }: { space: string; icon: ReactNode }) {
+  const phase = useRecordingPhase(space);
+  return phase === "idle" ? icon : <RecordingMark phase={phase} />;
 }
 
 function TabButton({ tab, active, last, only, closable }: { tab: OpenTab; active: boolean; last: boolean; only: boolean; closable: boolean }) {
@@ -216,7 +212,7 @@ function TabButton({ tab, active, last, only, closable }: { tab: OpenTab; active
           close(tab.id);
         }
       }}
-      icon={tab.kind === "view" && tab.view === "record" ? <RecordingIcon space={tab.space} icon={icon} /> : <Icon icon={icon} />}
+      icon={tab.kind === "view" && tab.view === "record" ? <RecordTabIcon space={tab.space} icon={icon} /> : icon}
       label={
         <Truncate tooltip={space && space !== label ? `${label} · ${space}` : label} side="bottom" className={cn("min-w-0 flex-1", !tab.kept && "italic")}>
           {label}
@@ -266,7 +262,6 @@ export function AppHeader({
 }) {
   const space = useActiveSpace();
   // The column is the docked sidebar's; a compact window's floating sidebar leaves the bar as it is when hidden.
-  const recordingSpace = useRecording((s) => !s.dictation && s.phase !== "idle" ? s.info?.space : undefined);
   const sidebarOpen = useNav((s) => s.sidebarOpen && !s.compact);
   const peek = useNav((s) => s.peek);
   const toggle = useNav((s) => s.toggleSidebar);
@@ -310,11 +305,6 @@ export function AppHeader({
         <HeaderIconButton label={sidebarOpen || peek ? "Hide sidebar" : "Show sidebar"} keys={keysFor("sidebar").keys} onClick={toggle}>
           <Icon icon={icons.sidebar} />
         </HeaderIconButton>
-        {!sidebarOpen && recordingSpace && (
-          <HeaderIconButton label="Return to recording" onClick={() => useNav.getState().selectSpace(recordingSpace, "record")}>
-            <Icon icon={icons.mic} className="text-destructive" />
-          </HeaderIconButton>
-        )}
         {/* With the sidebar hidden its search comes along; its New chat is the + after the tabs. */}
         {!sidebarOpen && space ? (
           <HeaderIconButton label="Search" keys={keysFor("search").keys} onClick={() => setPalette(true)}>

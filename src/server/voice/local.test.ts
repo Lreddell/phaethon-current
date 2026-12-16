@@ -1,21 +1,41 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { tempHome, call } from "../../../tests/harness.ts";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { tempHome, call, channel } from "../../../tests/harness.ts";
 import { SPEECH_SAMPLE_RATE } from "../../shared/speech.ts";
-import { fileStamp } from "../core/fsx.ts";
 import { spacesRoot } from "../core/vault.ts";
 import { host, setHost, type Host } from "../host.ts";
 import { editFolder, folderRoots, folders } from "../notebooks/folders.ts";
 import { handlerFor, Refusal } from "../rpc/registry.ts";
+import { createSpace } from "../spaces/meta.ts";
+import { transcribeBundled } from "./bundled.ts";
 import { decodeSpeechWav } from "./local.ts";
-import { installVerifiedFile, speechModel, speechModelPath } from "./model.ts";
+import { installVerifiedFile, speechModelFor, speechModelPath, SPEECH_MODEL_TABLE, type SpeechModel } from "./model.ts";
+
+// The speech engine itself is native; these tests cover what happens around it.
+vi.mock("./bundled.ts", () => ({ bundledSpeechError: () => undefined, releaseBundledSpeech: async () => {}, transcribeBundled: vi.fn() }));
 
 const env = tempHome("phaethon-speech-tests-");
 const defaultHost: Host = host();
 afterEach(() => setHost(defaultHost));
 afterAll(() => env.cleanup());
+
+/** Put a small stand-in for `model` on disk and make the table expect it; returns the undo. */
+function fakeModel(model: SpeechModel, content: string): () => void {
+  const file = speechModelPath(model);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  return expectModel(model, content);
+}
+function expectModel(model: SpeechModel, content: string): () => void {
+  const { bytes, sha256 } = model;
+  model.bytes = Buffer.byteLength(content);
+  model.sha256 = createHash("sha256").update(content).digest("hex");
+  return () => Object.assign(model, { bytes, sha256 });
+}
+const tiny = SPEECH_MODEL_TABLE.find((model) => model.choice === "legacy")!;
+const desktop = (): Host => ({ available: true, call: async () => undefined as never, on: () => () => {} });
 
 function wavFixture(): Buffer {
   const header = Buffer.alloc(52);
@@ -37,7 +57,7 @@ function wavFixture(): Buffer {
 describe("local speech input", () => {
   it("shows setup and refuses microphone use without a desktop, consent and a verified provider", async () => {
     expect(await call("speech_status")).toMatchObject({ desktop: false, ready: false, modelInstalled: false });
-    await expect(call("speech_prepare")).rejects.toThrow("isn’t permitted");
+    await expect(call("speech_prepare")).rejects.toThrow("That needs the Phaethon desktop app.");
     await expect(call("speech_transcribe", { id: "unsolicited", wav: wavFixture().toString("base64") })).rejects.toThrow("Start a new recording");
   });
 
@@ -75,29 +95,29 @@ describe("local speech input", () => {
     expect(fs.readdirSync(path.dirname(target))).toEqual([]);
   });
 
+  it("keeps the language and drops an engine an earlier build stored", async () => {
+    const settingsFile = path.join(env.appData, "speech", "settings.json");
+    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+    fs.writeFileSync(settingsFile, JSON.stringify({ version: 1, language: "fr", engine: { path: "/usr/local/bin/whisper-cli", stamp: "1" } }));
+    setHost({ available: true, call: async () => undefined as never, on: () => () => {} });
+    try {
+      expect(await call("speech_status")).toMatchObject({ language: "fr" });
+      expect(await call("speech_status")).not.toHaveProperty("engine");
+      await call("speech_set_language", { language: "de" });
+      expect(JSON.parse(fs.readFileSync(settingsFile, "utf8"))).toEqual({ version: 1, language: "de", model: "standard" });
+    } finally {
+      fs.rmSync(settingsFile, { force: true });
+    }
+  });
+
   it("does not expose removed speech engine registration commands", () => {
     expect(handlerFor("speech_choose_engine")).toBeUndefined();
     expect(handlerFor("speech_register_engine")).toBeUndefined();
   });
 
   it("preserves microphoneGrant error messages when starting capture", async () => {
-    const modelFile = speechModelPath();
-    const settingsFile = path.join(env.appData, "speech", "settings.json");
-    const engineName = process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli";
-    const enginePath = path.join(env.home, "bin", engineName);
-    fs.mkdirSync(path.dirname(modelFile), { recursive: true });
-    fs.mkdirSync(path.dirname(enginePath), { recursive: true });
-    const sample = Buffer.from("tiny-model-fixture");
-    fs.writeFileSync(modelFile, sample);
-    fs.writeFileSync(enginePath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    const realEngine = fs.realpathSync(enginePath);
-    const stamp = fileStamp(fs.statSync(realEngine, { bigint: true }));
-    fs.writeFileSync(settingsFile, JSON.stringify({ version: 1, language: "auto", engine: { path: realEngine, stamp } }));
-
-    const origBytes = speechModel.bytes;
-    const origSha = speechModel.sha256;
-    speechModel.bytes = sample.length;
-    speechModel.sha256 = createHash("sha256").update(sample).digest("hex");
+    const standard = speechModelFor("standard");
+    const restore = fakeModel(standard, "small-model-fixture");
 
     setHost({
       available: true,
@@ -111,10 +131,108 @@ describe("local speech input", () => {
     try {
       await expect(call("speech_prepare")).rejects.toThrow("Microphone permission denied by macOS.");
     } finally {
-      speechModel.bytes = origBytes;
-      speechModel.sha256 = origSha;
-      fs.rmSync(modelFile, { force: true });
+      restore();
+      fs.rmSync(speechModelPath(standard), { force: true });
+    }
+  });
+
+  it("means Standard when no model was chosen, and saves the choice readably", async () => {
+    const settingsFile = path.join(env.appData, "speech", "settings.json");
+    setHost(desktop());
+    try {
+      expect(await call("speech_status")).toMatchObject({ choice: "standard", model: "Whisper Small multilingual", modelBytes: 190_085_487,
+        choiceBytes: { standard: 190_085_487, best: 574_041_195 }, ready: false, downloaded: false });
+      expect(await call("speech_set_model", { model: "best" })).toMatchObject({ choice: "best", model: "Whisper Large v3 Turbo", modelBytes: 574_041_195 });
+      const text = fs.readFileSync(settingsFile, "utf8");
+      expect(text).toBe(JSON.stringify({ version: 1, language: "auto", model: "best" }, null, 2) + "\n");
+      await expect(call("speech_set_model", { model: "tiny" })).rejects.toThrow("Choose a supported speech model.");
+    } finally {
       fs.rmSync(settingsFile, { force: true });
+    }
+  });
+
+  it("keeps an older install transcribing with Tiny, with the space, folder and earlier text as context", async () => {
+    const restore = fakeModel(tiny, "tiny-model-fixture");
+    const download = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no network in tests"));
+    const transcribe = vi.mocked(transcribeBundled);
+    setHost(desktop());
+    const space = createSpace("Biology 101").id;
+    const { id: folder } = editFolder({ space, folder: { id: "", name: "Cell Biology", icon: "folder", hue: 200 } });
+    try {
+      expect(await call("speech_status")).toMatchObject({ ready: true, modelInstalled: false, fallback: { name: "Whisper Tiny multilingual", older: true }, downloaded: true });
+      const { id } = await call<{ id: string }>("speech_prepare", { meeting: { space, folder, day: "2026-12-16", title: "Krebs cycle" }, continuous: true });
+      expect(download).not.toHaveBeenCalled();
+
+      transcribe.mockResolvedValueOnce("Um, so the the Krebs cycle makes NADH.");
+      expect(await call("speech_transcribe", { id, wav: wavFixture().toString("base64") })).toEqual({ text: "So the Krebs cycle makes NADH." });
+      expect(transcribe.mock.calls[0]![0]).toEqual({ file: speechModelPath(tiny), bytes: tiny.bytes });
+      expect(transcribe.mock.calls[0]![2]).toEqual({ language: "auto",
+        prompt: "A recording made in Biology 101, in the folder Cell Biology. Title: Krebs cycle." });
+
+      transcribe.mockResolvedValueOnce(" [BLANK_AUDIO]");
+      expect(await call("speech_transcribe", { id, wav: wavFixture().toString("base64") })).toEqual({ text: "" });
+      // Whisper reading its prompt back on silence is dropped too.
+      transcribe.mockResolvedValueOnce("Title: Krebs cycle.");
+      expect(await call("speech_transcribe", { id, wav: wavFixture().toString("base64") })).toEqual({ text: "" });
+      expect(transcribe.mock.calls[2]![2].prompt).toBe("A recording made in Biology 101, in the folder Cell Biology. Title: Krebs cycle. So the Krebs cycle makes NADH.");
+      await call("speech_cancel", { id });
+    } finally {
+      restore();
+      download.mockRestore();
+      transcribe.mockReset();
+      fs.rmSync(speechModelPath(tiny), { force: true });
+    }
+  });
+
+  it("gives dictation its space's name only, and nothing for a space that isn't there", async () => {
+    const restore = fakeModel(speechModelFor("standard"), "small-model-fixture");
+    const transcribe = vi.mocked(transcribeBundled).mockResolvedValue("Send the notes.");
+    setHost(desktop());
+    const space = createSpace("History of Art").id;
+    try {
+      let { id } = await call<{ id: string }>("speech_prepare", { space, continuous: true });
+      await call("speech_transcribe", { id, wav: wavFixture().toString("base64") });
+      expect(transcribe.mock.calls.at(-1)![2]).toEqual({ language: "auto", prompt: "A message written in History of Art." });
+      await call("speech_cancel", { id });
+      ({ id } = await call<{ id: string }>("speech_prepare", { space: "../outside", continuous: true }));
+      await call("speech_transcribe", { id, wav: wavFixture().toString("base64") });
+      expect(transcribe.mock.calls.at(-1)![2]).toEqual({ language: "auto", prompt: undefined });
+      await call("speech_cancel", { id });
+    } finally {
+      restore();
+      transcribe.mockReset();
+      fs.rmSync(speechModelPath(speechModelFor("standard")), { force: true });
+    }
+  });
+
+  it("downloads the chosen model with progress, then removes the one it replaces", async () => {
+    const standard = speechModelFor("standard");
+    const restoreTiny = fakeModel(tiny, "tiny-model-fixture");
+    const weights = "verified small weights";
+    const restoreStandard = expectModel(standard, weights);
+    const fetched: string[] = [];
+    const download = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      fetched.push(String(url));
+      return new Response(weights, { status: 200 });
+    });
+    setHost(desktop());
+    const progress = channel<number>();
+    try {
+      const after = await call<Record<string, unknown>>("speech_download", { onProgress: progress });
+      expect(fetched).toEqual(["https://huggingface.co/ggerganov/whisper.cpp/resolve/f281eb45af861ab5e5297d23694b7d46e090c02c/ggml-small-q5_1.bin"]);
+      expect(after).toMatchObject({ ready: true, modelInstalled: true, downloaded: true });
+      expect(after).not.toHaveProperty("fallback");
+      expect(progress.messages.at(-1)).toBe(Buffer.byteLength(weights));
+      expect(fs.existsSync(speechModelPath(tiny))).toBe(false);
+      expect(fs.readFileSync(speechModelPath(standard), "utf8")).toBe(weights);
+      await call("speech_clear_setup");
+      expect(fs.existsSync(speechModelPath(standard))).toBe(false);
+    } finally {
+      restoreTiny();
+      restoreStandard();
+      download.mockRestore();
+      fs.rmSync(speechModelPath(standard), { force: true });
+      fs.rmSync(speechModelPath(tiny), { force: true });
     }
   });
 });
@@ -136,5 +254,9 @@ describe("chat folders validation", () => {
       const { id } = editFolder({ space, folder: { id: "", name, icon: "folder", hue: 200 } });
       expect(folderRoots(space)[id]).toBe(`_${name}`);
     }
+    // Written readably, as every other file in the space's .phaethon folder.
+    const text = fs.readFileSync(path.join(spacesRoot(), space, ".phaethon", "folders.json"), "utf8");
+    expect(text).toBe(JSON.stringify(JSON.parse(text), null, 2) + "\n");
+    expect(JSON.parse(text).items[0]).toMatchObject({ name: "Files", icon: "folder", hue: 200 });
   });
 });

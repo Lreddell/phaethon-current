@@ -148,7 +148,7 @@ commands({
     shown: await notify({ kind: "job", title: "Notifications are on", body: "Reminders, finished tasks and mail will show up like this.", target: { kind: "settings", section: "notifications" } }),
     desktop: host().available,
   }),
-  /** The window's one stream of app-wide events (a notification clicked, something to open). Call once per window. */
+  /** The window's one stream of app-wide events (a notification clicked, something to open). A window may subscribe more than once. */
   app_events: ({ onEvent }: { onEvent: Channel<AppEvent> }) => {
     subscribe(onEvent);
     return null;

@@ -264,13 +264,15 @@ export function AccessCard({ access, spaceName, onAnswer }: { access: PendingAcc
  * An MCP server's tool the agent wants to run (Settings › MCP servers decides
  * which ask): the server and tool, what the server says it does, and the exact
  * arguments. "Always allow" lets that tool run without asking from now on.
+ * An Apple Shortcut asks every time, so it has no "Always allow".
  */
 export function ToolApprovalCard({ approval, onAnswer }: { approval: PendingToolApproval; onAnswer: (a: ToolApprovalAnswer) => Promise<void> }) {
   const [busy, run] = useBusy();
   const box = useRef<HTMLDivElement>(null);
   const failed = "Couldn’t send your answer";
   const answer = (a: ToolApprovalAnswer) => run(a, () => onAnswer(a), failed);
-  useAnswerKeys({ y: () => answer("once"), enter: () => answer("once"), a: () => answer("always"), n: () => answer("deny"), escape: () => answer("deny") }, box);
+  const shortcut = !!approval.shortcut;
+  useAnswerKeys({ y: () => answer("once"), enter: () => answer("once"), ...(shortcut ? {} : { a: () => answer("always") }), n: () => answer("deny"), escape: () => answer("deny") }, box);
   const args = approval.input.trim() === "{}" ? "" : approval.input;
   return (
     <Card
@@ -284,15 +286,17 @@ export function ToolApprovalCard({ approval, onAnswer }: { approval: PendingTool
           </span>
         </span>
       }
-      meta={approval.destructive ? <span className="text-error-foreground">Can delete or overwrite</span> : approval.readOnly ? "Read only" : "MCP tool"}
+      meta={approval.destructive ? <span className="text-error-foreground">Can delete or overwrite</span> : approval.readOnly ? "Read only" : shortcut ? "Apple Shortcut" : "MCP tool"}
       keys={
         <>
           <KeyAction shortcut="Y" data-primary="" disabled={!!busy} onClick={() => answer("once")}>
             <Choice busy={busy === "once"}>Allow once</Choice>
           </KeyAction>
-          <KeyAction shortcut="A" disabled={!!busy} onClick={() => answer("always")}>
-            <Choice busy={busy === "always"}>Always allow</Choice>
-          </KeyAction>
+          {shortcut ? null : (
+            <KeyAction shortcut="A" disabled={!!busy} onClick={() => answer("always")}>
+              <Choice busy={busy === "always"}>Always allow</Choice>
+            </KeyAction>
+          )}
           <KeyAction shortcut="N" disabled={!!busy} onClick={() => answer("deny")}>
             <Choice busy={busy === "deny"}>Don’t allow</Choice>
           </KeyAction>
@@ -300,15 +304,15 @@ export function ToolApprovalCard({ approval, onAnswer }: { approval: PendingTool
       }
     >
       <Well>
-        {approval.title || approval.description ? (
+        {!shortcut && (approval.title || approval.description) ? (
           <p className="text-muted-foreground text-sm wrap-anywhere">{[approval.title, approval.description].filter(Boolean).join(": ")}</p>
         ) : null}
         {args ? (
-          <pre aria-label="Arguments" className="-mx-1 max-h-64 overflow-auto whitespace-pre-wrap px-1 font-mono text-xs leading-5 wrap-anywhere">
+          <pre aria-label={shortcut ? "Input" : "Arguments"} className={cn("-mx-1 max-h-64 overflow-auto whitespace-pre-wrap px-1 wrap-anywhere", shortcut ? "text-sm" : "font-mono text-xs leading-5")}>
             {args}
           </pre>
         ) : (
-          <p className="text-muted-foreground text-sm">No arguments.</p>
+          <p className="text-muted-foreground text-sm">{shortcut ? "No input." : "No arguments."}</p>
         )}
       </Well>
     </Card>

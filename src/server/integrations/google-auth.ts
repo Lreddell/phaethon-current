@@ -1,16 +1,20 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
-import { IDENTITY } from "../../shared/channel.ts";
 import { prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
-import { integrationSecrets } from "../core/secrets.ts";
-import { vaultRoot } from "../core/vault.ts";
-import { appDataDir } from "../env.ts";
+import { integrationSecret } from "../core/secrets.ts";
+import { appFiles } from "../core/vault.ts";
 import { host } from "../host.ts";
+import { secretAccount, serialize, vaultKey } from "./accounts.ts";
 import { browserCode, OAuthDenied } from "./oauth-loopback.ts";
 import { IntegrationFailure } from "./registry.ts";
 
-const service = `${IDENTITY.keychainService}-integrations`;
+/**
+ * Google accounts for mail (`google-mail`) and calendars (`google-calendar`),
+ * each signed in with the person's own Desktop OAuth client:
+ * `<app data>/<kind>-<vault key>.json` lists them, and the keychain keeps each
+ * one's client and refresh token as `<vault key>/<kind>/<account key>` (see accounts.ts).
+ */
+
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const userInfoUrl = "https://openidconnect.googleapis.com/v1/userinfo";
 const googleAuthUrl = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -25,11 +29,6 @@ type GoogleToken = { access_token?: string; refresh_token?: string; expires_in?:
 type Identity = { sub?: string; email?: string; email_verified?: boolean };
 export type GoogleAccount = { key: string; email: string; scopes: string[] };
 type Account = GoogleAccount & { subject: string; clientId: string };
-
-function vaultId(): string {
-  const root = path.resolve(vaultRoot());
-  return createHash("sha256").update(process.platform === "win32" ? root.toLowerCase() : root).digest("hex");
-}
 
 export function desktopClient(raw: unknown): Client {
   const installed = (raw as { installed?: { client_id?: unknown; client_secret?: unknown } } | null)?.installed;
@@ -91,14 +90,15 @@ function checkedAccess(token: GoogleToken): string {
 
 export class GoogleDesktopAuth {
   private activeSignIn?: AbortController;
-  private pending = new Map<string, Promise<unknown>>();
+  private exclusive = serialize();
   private tokens = new Map<string, { token: string; expires: number }>();
 
+  /** `buttons`: the Settings button that grants each write scope, named when a scope is missing. */
   constructor(private readonly namespace: "google-calendar" | "google-mail", private readonly readScopes: readonly string[],
-    private readonly writeScopes: readonly string[], private readonly fetcher = fetch) {}
+    private readonly writeScopes: readonly string[], private readonly buttons: Record<string, string> = {}, private readonly fetcher = fetch) {}
 
-  private file(vault: string): string { return path.join(appDataDir(), `${this.namespace}-${vault}.json`); }
-  private secretId(vault: string, key: string): string { return `${vault}/${this.namespace}/${key}`; }
+  private file(vault: string): string { return appFiles.integrationAccounts(this.namespace, vault); }
+  private secretId(vault: string, key: string): string { return secretAccount(vault, this.namespace, key); }
 
   private state(vault: string): Account[] {
     const raw = readJson<{ version: number; accounts: Account[] }>(this.file(vault), { version: 1, accounts: [] });
@@ -110,7 +110,7 @@ export class GoogleDesktopAuth {
       entry.scopes.every((scope) => this.readScopes.includes(scope) || this.writeScopes.includes(scope)));
   }
 
-  accounts(): GoogleAccount[] { return this.state(vaultId()).map(publicAccount); }
+  accounts(): GoogleAccount[] { return this.state(vaultKey()).map(publicAccount); }
 
   private account(vault: string, key: string): Account {
     const entry = this.state(vault).find((account) => account.key === key);
@@ -118,16 +118,9 @@ export class GoogleDesktopAuth {
     return entry;
   }
 
-  private async exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const next = (this.pending.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
-    this.pending.set(key, next);
-    try { return await next; }
-    finally { if (this.pending.get(key) === next) this.pending.delete(key); }
-  }
-
   private secret(vault: string, entry: Account): SavedSecret {
     try {
-      const saved = JSON.parse(integrationSecrets().get(service, this.secretId(vault, entry.key)) ?? "null") as SavedSecret | null;
+      const saved = JSON.parse(integrationSecret.get(this.secretId(vault, entry.key)) ?? "null") as SavedSecret | null;
       if (saved?.clientId === entry.clientId && clientSecretPattern.test(saved.clientSecret) && /^[\x21-\x7e]{1,8192}$/.test(saved.refreshToken)) return saved;
     } catch {
       throw new IntegrationFailure("not-connected", "The Google credential could not be read from the system keychain.");
@@ -156,12 +149,15 @@ export class GoogleDesktopAuth {
   }
 
   async token(key: string, scope: string, signal = new AbortController().signal): Promise<string> {
-    const vault = vaultId();
+    const vault = vaultKey();
     const id = this.secretId(vault, key);
     return this.exclusive(id, async () => {
       signal.throwIfAborted();
       const entry = this.account(vault, key);
-      if (!entry.scopes.includes(scope)) throw new IntegrationFailure("permission", "Enable this Google permission in Settings.");
+      if (!entry.scopes.includes(scope)) {
+        const section = this.namespace === "google-mail" ? "Mail & connectors" : "Calendar";
+        throw new IntegrationFailure("permission", this.buttons[scope] ? `Turn on ${this.buttons[scope]} for this account in Settings › ${section}.` : `Reconnect this account in Settings › ${section}.`);
+      }
       const cached = this.tokens.get(id);
       if (cached && cached.expires > Date.now()) return cached.token;
       this.tokens.delete(id);
@@ -170,7 +166,7 @@ export class GoogleDesktopAuth {
       granted(result, entry.scopes, true);
       const token = checkedAccess(result);
       if (result.refresh_token && result.refresh_token !== saved.refreshToken) {
-        try { integrationSecrets().set(service, id, JSON.stringify({ ...saved, refreshToken: result.refresh_token })); }
+        try { integrationSecret.set(id, JSON.stringify({ ...saved, refreshToken: result.refresh_token })); }
         catch { throw new IntegrationFailure("setup", "The system keychain could not update this Google connection."); }
       }
       this.cacheToken(id, token, result.expires_in);
@@ -188,7 +184,7 @@ export class GoogleDesktopAuth {
   async connect(input: { key?: unknown; editing?: unknown; replaceClient?: unknown; scope?: unknown }, signal: AbortSignal): Promise<GoogleAccount> {
     if (!host().available) throw new IntegrationFailure("unsupported", "Google sign-in needs the Phaethon desktop app.");
     if (this.activeSignIn) throw new IntegrationFailure("restricted", "A Google sign-in is already in progress.");
-    const vault = vaultId();
+    const vault = vaultKey();
     const existing = typeof input.key === "string" ? this.account(vault, input.key) : undefined;
     if ((input.editing === true || input.scope !== undefined) && !existing)
       throw new IntegrationFailure("permission", "Connect the account with read access first.");
@@ -227,18 +223,17 @@ export class GoogleDesktopAuth {
       const id = this.secretId(vault, key);
       return await this.exclusive(id, async () => {
         lifetime.throwIfAborted();
-        if (vaultId() !== vault) throw new IntegrationFailure("restricted", "Switch back to the original vault before connecting this account.");
+        if (vaultKey() !== vault) throw new IntegrationFailure("restricted", "Switch back to the original vault before connecting this account.");
         const previous = this.state(vault);
         const already = previous.some((item) => item.key === key);
         if (!existing && already) throw new IntegrationFailure("setup", "This Google account is already connected. Use Reconnect on its account row.");
         if (existing && !already) throw new IntegrationFailure("not-connected", "This account was disconnected during sign-in.");
-        const storage = integrationSecrets();
-        const old = storage.get(service, id);
-        storage.set(service, id, JSON.stringify({ clientId: client.clientId, clientSecret: client.clientSecret, refreshToken: result.refresh_token }));
+        const old = integrationSecret.get(id);
+        integrationSecret.set(id, JSON.stringify({ clientId: client.clientId, clientSecret: client.clientSecret, refreshToken: result.refresh_token }));
         try { writeFileAtomic(this.file(vault), prettyJson({ version: 1, accounts: [...previous.filter((a) => a.key !== key), entry] }) + "\n", { mode: 0o600 }); }
         catch (error) {
-          if (old === null) storage.delete(service, id);
-          else storage.set(service, id, old);
+          if (old === null) integrationSecret.delete(id);
+          else integrationSecret.set(id, old);
           throw error;
         }
         this.tokens.delete(id);
@@ -255,13 +250,13 @@ export class GoogleDesktopAuth {
   cancel(): void { this.activeSignIn?.abort(); }
 
   async disconnect(key: string): Promise<void> {
-    const vault = vaultId();
+    const vault = vaultKey();
     const id = this.secretId(vault, key);
     await this.exclusive(id, async () => {
       this.account(vault, key);
       this.tokens.delete(id);
       try {
-        integrationSecrets().delete(service, id);
+        integrationSecret.delete(id);
         writeFileAtomic(this.file(vault), prettyJson({ version: 1, accounts: this.state(vault).filter((entry) => entry.key !== key) }) + "\n", { mode: 0o600 });
       } catch { throw new IntegrationFailure("setup", "The local Google connection could not be removed. Check the system keychain and try again."); }
     });

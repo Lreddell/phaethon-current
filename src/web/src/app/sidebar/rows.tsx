@@ -1,14 +1,17 @@
-import { memo, useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { memo, useEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import type { Notebook } from "#shared/notebooks.ts";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
-import { showDialog } from "@/features/record/folders";
 import { RowError } from "@/components/errors";
 import { toast } from "@/components/toast";
 import { Truncate } from "@/components/truncate";
-import { MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger } from "@/components/ui/menu";
 import { SidebarMenuAction, SidebarMenuButton, SidebarMenuSkeleton, SidebarMenuTrail } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { useChats, useConvState, type ConvState } from "@/features/chat/store";
+import { FolderMark } from "@/features/folders/FolderControls";
+import { destination, EMPTY, expand, folderName, moveChat, showDialog, useFolders } from "@/features/folders/folders";
+import { useRecording } from "@/features/record/session";
 import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { type ThreadRow, chatKey, tabId, useNav } from "../store";
@@ -24,9 +27,44 @@ import { useList, type ListContextValue } from "./list-context";
 
 type RowState = ConvState | "unread" | "pinned" | null;
 
+/** How far a folder's conversations sit in from the folder's row (`pl-5`); the selected fill starts there too. */
+export const NESTED_INDENT = 20;
+
 /** The spinner arc, in the info blue, so a busy row reads as moving even at 12 px. */
 export function WorkingMark({ className }: { className?: string }) {
   return <Spinner size="xs" aria-hidden role={undefined} aria-label={undefined} className={cn("text-info-foreground", className)} />;
+}
+
+type RecordingPhase = ReturnType<typeof useRecording.getState>["phase"];
+const RECORDING_LABELS: Record<Exclude<RecordingPhase, "idle">, string> = {
+  starting: "Starting to record",
+  recording: "Recording",
+  paused: "Recording paused",
+  saving: "Saving the recording",
+  failed: "Recording needs attention",
+};
+
+/** Where a recording session is ("idle" for none, or for a dictation); with `space`, only that space's session counts. */
+export function useRecordingPhase(space?: string): RecordingPhase {
+  return useRecording((s) => (s.dictation || (space !== undefined && s.info?.space !== space) ? "idle" : s.phase));
+}
+
+/**
+ * The one mark of a recording session (in the icon column of the Record row and tab): a still dot in the
+ * recording colour while it records, a grey one while it starts, pauses or saves, the error glyph when it
+ * needs attention.
+ */
+export function RecordingMark({ phase }: { phase: Exclude<RecordingPhase, "idle"> }) {
+  return (
+    <span className="flex size-4 shrink-0 items-center justify-center">
+      {phase === "failed" ? (
+        <Icon icon={icons.error} className="size-3 text-error-foreground" />
+      ) : (
+        <span className={cn("size-1.5 rounded-full", phase === "recording" ? "bg-recording" : "bg-muted-foreground")} />
+      )}
+      <span className="sr-only">{RECORDING_LABELS[phase]}</span>
+    </span>
+  );
 }
 
 /** The status gutter. A change of state pops the new mark in; a row scrolling in shows its mark as it is. */
@@ -115,6 +153,102 @@ function renameTo(space: string, thread: ThreadRow, title: string | null) {
     .catch((e) => toast.error("Couldn’t rename the conversation", errorText(e)));
 }
 
+/** The chat folders a space lists (course folders only where study tools are on), and which folder each conversation is in. */
+export function useSpaceFolders(space: string | null) {
+  const list = useFolders(space).data;
+  const edu = useNav((s) => !!s.spaces.data?.find((x) => x.id === space)?.educationEnabled);
+  // One object per answer, so the sidebar's layout isn't rebuilt on every render.
+  return useMemo(() => ({ items: (list?.items ?? EMPTY).filter((f) => !f.course || edu), chats: list?.chats, rows: list?.rows }), [list, edu]);
+}
+
+/** "Move to folder ›" with every folder (the conversation's own ticked), or a new folder to put it in when there are none yet. */
+function FolderItems({ space, thread, Item, Separator }: { space: string; thread: ThreadRow; Item: typeof MenuItem; Separator: typeof MenuSeparator }) {
+  const folders = useSpaceFolders(space);
+  if (thread.optimistic) return null;
+  const filed = folders.chats?.[thread.id] ?? "";
+  const move = (folder: string) => {
+    useNav.getState().ensureThread(space, thread);
+    void moveChat(space, thread.id, folder);
+  };
+  const newFolder = () => showDialog({ type: "edit", space, thread: thread.id });
+  if (!folders.items.length) {
+    return (
+      <Item onClick={newFolder}>
+        <Icon icon={icons.folderAdd} />
+        Move to new folder…
+      </Item>
+    );
+  }
+  return (
+    <MenuSub>
+      <MenuSubTrigger>
+        <Icon icon={icons.folder} />
+        Move to folder
+      </MenuSubTrigger>
+      <MenuSubPopup>
+        <MenuRadioGroup value={filed} onValueChange={(v) => v !== filed && move(String(v))}>
+          {folders.items.map((f) => (
+            <MenuRadioItem key={f.id} value={f.id} closeOnClick>
+              <span className="flex items-center gap-2">
+                <FolderMark folder={f} />
+                <span className="min-w-0 flex-1 truncate">{folderName(f)}</span>
+                {f.id === filed ? <Icon icon={icons.check} className="size-4 shrink-0" /> : null}
+              </span>
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+        <Separator />
+        {filed ? (
+          <Item onClick={() => move("")}>
+            <Icon icon={icons.undo} />
+            Remove from folder
+          </Item>
+        ) : null}
+        <Item onClick={newFolder}>
+          <Icon icon={icons.folderAdd} />
+          New folder…
+        </Item>
+      </MenuSubPopup>
+    </MenuSub>
+  );
+}
+
+/** A folder's actions, in the sidebar's shared menus and on its own page (`home`, which leaves out Open). */
+export function FolderMenuItems({ space, folder, home = false, Item, Separator }: { space: string; folder: Notebook; home?: boolean; Item: typeof MenuItem; Separator: typeof MenuSeparator }) {
+  return (
+    <>
+      {home ? null : (
+        <Item onClick={() => void useNav.getState().newChat(space, folder.id)}>
+          <Icon icon={icons.folderOpen} />
+          Open
+        </Item>
+      )}
+      <Item
+        onClick={() => {
+          destination(space, folder.id);
+          useNav.getState().setView("record");
+        }}
+      >
+        <Icon icon={icons.mic} />
+        Record here
+      </Item>
+      <Item onClick={() => showDialog({ type: "edit", space, folder })}>
+        <Icon icon={icons.edit} />
+        Edit folder…
+      </Item>
+      {folder.course ? null : (
+        <>
+          <Separator />
+          <Item variant="destructive" onClick={() => showDialog({ type: "remove", space, folder })}>
+            <Icon icon={icons.delete} />
+            Delete folder…
+          </Item>
+        </>
+      )}
+    </>
+  );
+}
+
 /** The same actions in the "…" menu and the right-click menu. */
 export function ThreadMenuItems({ itemKey, space, thread, Item, Separator }: { itemKey: string; space: string; thread: ThreadRow; Item: typeof MenuItem; Separator: typeof MenuSeparator }) {
   const list = useList();
@@ -137,9 +271,7 @@ export function ThreadMenuItems({ itemKey, space, thread, Item, Separator }: { i
           Reset title
         </Item>
       ) : null}
-      <Item onClick={() => showDialog({ type: "move", space, thread: thread.id })}>
-        <Icon icon={icons.folder} />Move to folder…
-      </Item>
+      <FolderItems space={space} thread={thread} Item={Item} Separator={Separator} />
       <Item onClick={a.pin}>
         <Icon icon={a.pinned ? icons.unpin : icons.pin} />
         {a.pinned ? "Unpin" : "Pin to top"}
@@ -266,12 +398,62 @@ function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen, can
 }
 
 /**
+ * A chat folder's row: its name opens the folder's page, the chevron (or ← and →) opens and closes it
+ * in place. The chevron sits at the row's end like other rows' trailing marks; on hover the "…" joins it.
+ */
+export function FolderRow({ itemKey, space, folder, open, active, page, menuOpen }: { itemKey: string; space: string; folder: Notebook; open: boolean; active: boolean; page: boolean; menuOpen: boolean }) {
+  const list = useList();
+  const name = folderName(folder);
+  return (
+    <div className="group/menu-item relative" data-slot="sidebar-menu-item" data-keep={menuOpen || undefined}>
+      <SidebarMenuButton
+        // The list draws the selected fill as one highlight gliding between rows (SpacesList).
+        glide
+        isActive={active}
+        aria-current={page ? "page" : undefined}
+        aria-expanded={open}
+        data-nav-row=""
+        onClick={() => void useNav.getState().newChat(space, folder.id)}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+          e.preventDefault();
+          expand(space, folder.id, e.key === "ArrowRight");
+        }}
+        className="pr-7 group-hover/menu-item:pr-12 group-has-focus-visible/menu-item:pr-12 group-data-[keep=true]/menu-item:pr-12"
+      >
+        <FolderMark folder={folder} />
+        <Truncate lazy side="right" className="flex-1">
+          {name}
+        </Truncate>
+      </SidebarMenuButton>
+      <div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
+        <MenuTrigger
+          handle={list.rowMenu}
+          payload={itemKey}
+          render={
+            <SidebarMenuAction
+              aria-label={`${name} actions`}
+              className="hidden group-hover/menu-item:inline-flex group-has-focus-visible/menu-item:inline-flex group-data-[keep=true]/menu-item:inline-flex"
+            />
+          }
+        >
+          <Icon icon={icons.more} />
+        </MenuTrigger>
+        <SidebarMenuAction tabIndex={-1} aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${name}`} onClick={() => expand(space, folder.id, !open)}>
+          <Icon icon={icons.chevronRight} className={cn("size-3 text-icon-muted transition-transform duration-150 ease-out-soft", open && "rotate-90")} />
+        </SidebarMenuAction>
+      </div>
+    </div>
+  );
+}
+
+/**
  * One windowed row at its offset in its group. It slides when rows above it
  * come or go and fades in when it is new to the list (not when it scrolls in
  * or a page of older ones arrives). A deleted row stays a moment as a ghost
  * (`leaving`) to fade out; one scrolling out simply goes.
  */
-export const RowSlot = memo(function RowSlot({ y, step = 0, fresh, leaving = false, nested, ...row }: RowProps & { y: number; step?: number; fresh: boolean; nested?: boolean; leaving?: boolean }) {
+export const RowSlot = memo(function RowSlot({ y, step = 0, fresh, leaving = false, nested, ...row }: RowProps & { y: number; step?: number; fresh: boolean; /** Inside a folder: indented under it, by `NESTED_INDENT`. */ nested?: boolean; leaving?: boolean }) {
   return (
     <li
       data-slide=""

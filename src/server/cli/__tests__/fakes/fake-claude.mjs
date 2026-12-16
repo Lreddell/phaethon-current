@@ -7,7 +7,8 @@
 // descendant that ignores SIGTERM and holds stderr; "notloggedin" fails as a
 // signed-out CLI does; "tool" reads a file first; "manytools" works through a
 // burst of files, searches, a command and a tool it has no name for, a step
-// every $FAKE_STEP_MS (default 40); "planlimit" stops at the plan's limit.
+// every $FAKE_STEP_MS (default 40); "planlimit" stops at the plan's limit;
+// "listtools" lists the tools its MCP config offers in tools-n.json.
 // $FAKE_USAGE (JSON) replaces the usage windows the control protocol reports;
 // each time they are asked for is a line in $FAKE_DIR/usage.log.
 import { spawn } from "node:child_process";
@@ -121,6 +122,20 @@ if (args[0] === "auth") {
     if (stdin.includes("planlimit")) {
       out({ type: "result", subtype: "success", is_error: true, result: "You've hit your usage limit · resets 3pm" });
       process.exitCode = 1;
+      return;
+    }
+    if (stdin.includes("listtools")) {
+      (async () => {
+        const at = args.indexOf("--mcp-config");
+        const servers = at >= 0 ? JSON.parse(fs.readFileSync(args[at + 1], "utf8")).mcpServers : {};
+        const names = [];
+        for (const server of Object.values(servers)) {
+          const res = await fetch(server.url, { method: "POST", headers: { ...server.headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+          names.push(...(await res.json()).result.tools.map((t) => t.name));
+        }
+        fs.writeFileSync(path.join(dir, `tools-${n}.json`), JSON.stringify(names));
+        out({ type: "result", subtype: "success", is_error: false, result: `Reply ${n}.`, session_id: sid });
+      })();
       return;
     }
     if (stdin.includes("manytools")) {

@@ -63,6 +63,8 @@ export function GeneralSection() {
         <GradeScaleRow />
       </SettingsGroup>
 
+      <SpeechSetup />
+
       <SettingsGroup label="Keyboard shortcuts">
         {shortcuts().map((s) => (
           <div key={s.label} className="flex h-8 min-w-0 items-center justify-between gap-4 px-3 text-sm">
@@ -71,7 +73,6 @@ export function GeneralSection() {
           </div>
         ))}
       </SettingsGroup>
-      <SpeechSetup />
     </>
   );
 }

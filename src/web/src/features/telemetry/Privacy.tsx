@@ -127,7 +127,7 @@ export function OnboardingPrivacyNotice({ onSaved }: { onSaved?: () => void }) {
           <DialogHeader>
             <DialogTitle>Privacy choices</DialogTitle>
             <DialogDescription>
-              Choose what Phaethon may collect, use and share, including de-identified data for product improvement, research or licensing. Change or opt out anytime in Settings → Privacy.
+              Choose what Phaethon may collect, use and share, including de-identified data for product improvement, research or licensing. Change or opt out anytime in Settings › Privacy.
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -176,7 +176,7 @@ export function TelemetryGate({ children }: { children: ReactNode }) {
       <div className="mx-auto w-full max-w-xl px-6 py-12">
         <h1 className="type-display">Your privacy choices</h1>
         <p className="mt-2 mb-6 text-muted-foreground text-sm">
-          Choose what to share with Phaethon’s developers. You can change each choice in Settings → Privacy.
+          Choose what to share with Phaethon’s developers. You can change each choice in Settings › Privacy.
         </p>
         {state.error ? (
           <SurfaceError title="Couldn’t read privacy settings" message={state.error} onRetry={() => void state.reload()} />
@@ -212,7 +212,7 @@ function UsageObserver() {
       const view = nav.settings ? "settings" : nav.view;
       if (view !== lastView) {
         lastView = view;
-        if (view !== "record") void api.telemetryUsage("view_opened", { view }).catch(() => {});
+        void api.telemetryUsage("view_opened", { view }).catch(() => {});
       }
       const sameSpace = lastSpace === null || nav.activeSpace === lastSpace;
       if (nav.activeSpace) {
@@ -253,7 +253,7 @@ function UsageObserver() {
   return null;
 }
 
-/** Settings → Privacy: each switch saves as soon as it changes. */
+/** Settings › Privacy: each switch saves as soon as it changes. */
 export function PrivacySection() {
   const state = useLoad(api.telemetry);
   const [pending, setPending] = useState<TelemetryChoices | null>(null);

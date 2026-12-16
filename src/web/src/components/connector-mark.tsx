@@ -21,13 +21,14 @@ import { ProviderIcon } from "@/components/provider-icon";
 import { LmsMark } from "@/components/site-mark";
 import { cn } from "@/lib/utils";
 
-const logos = new Map([
-  ["atlassian", atlassian], ["canva", canva], ["eventbrite", eventbrite], ["figma", figma],
-  ["github", github], ["gmail", gmail], ["google gmail", gmail], ["google calendar", googleCalendar],
-  ["google docs", googleDocs], ["google drive", googleDrive], ["google sheets", googleSheets],
-  ["google slides", googleSlides], ["microsoft 365", microsoft365], ["microsoft office", microsoft365],
-  ["microsoft teams", teams], ["teams", teams], ["notion", notion], ["outlook", outlook],
-  ["microsoft outlook", outlook], ["slack", slack], ["zoom", zoom],
+/** Connector logos by app name. Single-colour marks are drawn in `currentColor` (black in an image) and inverted in dark mode, as provider-icon does. */
+const MARKS = new Map<string, { src: string; mono?: boolean }>([
+  ["atlassian", { src: atlassian }], ["canva", { src: canva }], ["eventbrite", { src: eventbrite }], ["figma", { src: figma }],
+  ["github", { src: github, mono: true }], ["gmail", { src: gmail }], ["google gmail", { src: gmail }], ["google calendar", { src: googleCalendar }],
+  ["google docs", { src: googleDocs }], ["google drive", { src: googleDrive }], ["google sheets", { src: googleSheets }],
+  ["google slides", { src: googleSlides }], ["microsoft 365", { src: microsoft365 }], ["microsoft office", { src: microsoft365 }],
+  ["microsoft teams", { src: teams }], ["teams", { src: teams }], ["notion", { src: notion, mono: true }], ["outlook", { src: outlook }],
+  ["microsoft outlook", { src: outlook }], ["slack", { src: slack }], ["zoom", { src: zoom }],
 ]);
 
 export function ConnectorMark({ name }: { name: string }) {
@@ -35,8 +36,8 @@ export function ConnectorMark({ name }: { name: string }) {
   if (key === "canvas" || key === "personal canvas") return <LmsMark kind="canvas" />;
   if (key === "chatgpt space") return <ProviderIcon id="openai" />;
   if (key === "claude docs") return <ProviderIcon id="claude" />;
-  const logo = logos.get(key);
-  return logo
-    ? <img src={logo} alt="" draggable={false} className={cn("size-4 shrink-0 object-contain", key === "github" && "dark:invert")} data-connector-mark={key} />
+  const mark = MARKS.get(key);
+  return mark
+    ? <img src={mark.src} alt="" draggable={false} className={cn("size-4 shrink-0 object-contain", mark.mono && "dark:invert")} data-connector-mark={key} />
     : <Icon icon={icons.server} className="size-4 shrink-0 text-muted-foreground" />;
 }

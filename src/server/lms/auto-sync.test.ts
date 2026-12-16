@@ -183,6 +183,7 @@ describe("Canvas auto-sync", () => {
   it("returns early when there are no imported Canvas courses", async () => {
     setHost(new FakeHost());
     expect(await runCanvasAutoSync({ notify: false })).toBe("No imported Canvas courses to sync.");
+    expect(await call("lms_auto_sync_now")).toEqual({ summary: "No imported Canvas courses to sync.", started: false });
   });
 
   it("refreshes cleanly when the existing session is valid", async () => {
@@ -260,7 +261,7 @@ describe("Canvas auto-sync", () => {
         releaseCourse();
         const [firstResult, secondResult] = await Promise.all([first, second]);
         const summary = "Updated 1 course across 1 Canvas site.";
-        if (foregroundFirst) expect(secondResult).toEqual({ summary });
+        if (foregroundFirst) expect(secondResult).toEqual({ summary, started: true });
         else expect(firstResult).toBe(summary);
         if (action !== "cancel update") {
           expect(onEvent.messages).toContainEqual(expect.objectContaining({ type: "course", course: "101" }));

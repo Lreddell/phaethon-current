@@ -221,50 +221,46 @@ export function MessagesSection() {
     <>
       <SettingsGroup label="Messages">
         <Loader state={state} errorTitle="Couldn’t read the Messages settings" skeleton={<SkeletonRows count={1} className="px-3 py-2" />}>
-          {(v) =>
-            !v.mac ? (
-              <EmptyRow>Messages can only be read on a Mac.</EmptyRow>
-            ) : (
-              <SwitchRow
-                label="Read Messages on this Mac"
-                description={
-                  v.status.ok ? (
-                    v.settings.enabled ? (
-                      <Status tone="ready">Reading the Messages app</Status>
-                    ) : (
-                      "Agents see only the conversations you verify for a space."
-                    )
+          {(v) => (
+            <SwitchRow
+              label="Read Messages on this Mac"
+              description={
+                v.status.ok ? (
+                  v.settings.enabled ? (
+                    <Status tone="ready">Reading the Messages app</Status>
                   ) : (
-                    <Status tone="warning" className="whitespace-normal">
-                      {v.status.fullDiskAccess ? "Phaethon needs Full Disk Access to read Messages." : v.status.reason}
-                    </Status>
+                    "Agents see only the conversations you verify for a space."
                   )
-                }
-                checked={v.settings.enabled && v.status.ok}
-                disabled={!v.status.ok}
-                pending={pending === "enabled"}
-                onCheckedChange={(on) => void save("enabled", { enabled: on })}
-                below={
-                  !v.status.ok && v.status.fullDiskAccess ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button size="xs" variant="outline" onClick={() => void openFullDiskAccess().catch((e) => toast.error("Couldn’t open System Settings", cleanMessage(e)))}>
-                        <Icon icon={icons.privacy} />
-                        Open Full Disk Access
-                      </Button>
-                      <Button size="xs" variant="ghost" pending={checking} onClick={() => void check()}>
-                        Check again
-                      </Button>
-                      <span className="text-muted-foreground text-xs">Turn it on for Phaethon, then check again.</span>
-                    </div>
-                  ) : undefined
-                }
-              />
-            )
-          }
+                ) : (
+                  <Status tone="warning" className="whitespace-normal">
+                    {v.status.fullDiskAccess ? "Phaethon needs Full Disk Access to read Messages." : v.status.reason}
+                  </Status>
+                )
+              }
+              checked={v.settings.enabled && v.status.ok}
+              disabled={!v.status.ok}
+              pending={pending === "enabled"}
+              onCheckedChange={(on) => void save("enabled", { enabled: on })}
+              below={
+                !v.status.ok && v.status.fullDiskAccess ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button size="xs" variant="outline" onClick={() => void openFullDiskAccess().catch((e) => toast.error("Couldn’t open System Settings", cleanMessage(e)))}>
+                      <Icon icon={icons.privacy} />
+                      Open Full Disk Access
+                    </Button>
+                    <Button size="xs" variant="ghost" pending={checking} onClick={() => void check()}>
+                      Check again
+                    </Button>
+                    <span className="text-muted-foreground text-xs">Turn it on for Phaethon, then check again.</span>
+                  </div>
+                ) : undefined
+              }
+            />
+          )}
         </Loader>
       </SettingsGroup>
 
-      {state.data?.mac && state.data.status.ok && state.data.settings.enabled ? (
+      {state.data?.status.ok && state.data.settings.enabled ? (
         <>
           <ConversationsGroup view={state.data} state={state} spaces={spaces} />
 

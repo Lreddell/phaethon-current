@@ -8,7 +8,6 @@ import { CHANNEL, IDENTITY } from "../shared/channel.ts";
 import { desktopFlowRunUrl } from "../shared/desktop-flow.ts";
 import type { AppNotification, AppTarget, HostOp, TrayState } from "../shared/host.ts";
 import { SCHEDULER_FLAG } from "../shared/os-scheduler.ts";
-import { SHORTCUT_INPUT_LIMIT } from "../shared/workflows.ts";
 import { BackgroundLauncher } from "./background-launcher.ts";
 import { explorerArguments, forwardedExplorerArguments } from "./explorer-arguments.ts";
 import { ExplorerLink } from "./explorer-link.ts";
@@ -67,7 +66,6 @@ const webRoot = path.join(distDir, "web");
 let core: CoreProcess | undefined;
 let queuedExplorerSelection: NonNullable<ReturnType<typeof explorerArguments>> | undefined;
 let mainWindow: BrowserWindow | undefined;
-let reviewingShortcut = false;
 const signInWindows = new Map<number, BrowserWindow>();
 let quitting = false;
 /** The menu-bar icon and what the core last said it should show (and how Phaethon runs in the background). */
@@ -478,23 +476,6 @@ async function handle(op: HostOp): Promise<unknown> {
       return null;
     case "explorerLink":
       return explorer.change(op.action);
-    case "confirmShortcut": {
-      if (process.platform !== "darwin" || captureTo || !mainWindow?.isVisible() || mainWindow.isMinimized())
-        throw new Error("Open Phaethon to review this shortcut.");
-      if (reviewingShortcut) throw new Error("Finish reviewing the other shortcut first.");
-      if (typeof op.name !== "string" || op.name.length > 200 || typeof op.space !== "string" || op.space.length > 120 ||
-          typeof op.input !== "string" || op.input.length > SHORTCUT_INPUT_LIMIT)
-        throw new Error("The shortcut details could not be reviewed.");
-      reviewingShortcut = true;
-      try {
-        const result = await dialog.showMessageBox(mainWindow, {
-          type: "warning", title: "Run Apple Shortcut", message: `Run “${op.name}” for ${op.space}?`,
-          detail: op.input ? `Input supplied by the assistant\n\n${op.input}` : "The assistant supplied no input.",
-          buttons: ["Cancel", "Run shortcut"], defaultId: 0, cancelId: 0, noLink: true, signal: AbortSignal.timeout(60_000),
-        });
-        return result.response === 1;
-      } finally { reviewingShortcut = false; }
-    }
     case "pickFolder": {
       const parent = parentWindow();
       const options = { title: op.title, defaultPath: op.defaultPath, properties: ["openDirectory", "createDirectory"] as Array<"openDirectory" | "createDirectory"> };
@@ -539,7 +520,7 @@ async function handle(op: HostOp): Promise<unknown> {
       return !captureTo && mailPromptAvailable();
     case "mailCredential":
       if (!mainWindow?.isVisible() || captureTo) throw new Error("Open the Phaethon window to connect a mail account.");
-      return askMailCredential(op.user, op.server, op.method, op.ticket, mainWindow.getNativeWindowHandle());
+      return askMailCredential(op.user, op.server, op.method, mainWindow.getNativeWindowHandle());
     case "knownAppIcon":
       return knownAppIcon(op.app);
     case "windowOpen": {

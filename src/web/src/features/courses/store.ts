@@ -1,7 +1,8 @@
 /**
  * Course sites for the whole vault, shared by the Courses view and Settings ›
- * Courses: connections, the access map across spaces, and the one import that
- * may be running. The manual run ends on the
+ * Courses: connections, the access map across spaces, the import or update
+ * the user started (`run`) and the core's Canvas sync (`syncRun`). Both are
+ * moved along by `#shared/course-import.ts`; the user's run ends on the
  * stream's terminal event (lib/stream.ts).
  */
 import { create } from "zustand";
@@ -9,6 +10,7 @@ import { cleanMessage } from "@/components/errors";
 import { toast } from "@/components/toast";
 import * as api from "./api";
 import { applyImportEvent, finishRun, newRun, type Run } from "#shared/course-import.ts";
+import { nextSyncRun, selectCourseRun } from "./lib/runs";
 import { connectionName } from "./lib/sites";
 import type { CourseAccessView, CourseInfo, CoursePart, LmsConnection, LmsCourse, SpaceSummary } from "./lib/types";
 
@@ -22,6 +24,8 @@ type Courses = {
   spaces: SpaceSummary[];
   run: Run | null;
   syncRun: Run | null;
+  /** The newest sync run the user dismissed; the core's later messages about it are ignored. */
+  dismissedSync: number;
   load(): Promise<void>;
   loadConnections(): Promise<void>;
   loadAccess(): Promise<void>;
@@ -35,14 +39,6 @@ type Courses = {
 };
 
 let runKey = 0;
-let dismissedSync = 0;
-
-/** Prefer the work the user started, then the live or newest background result. */
-export function selectCourseRun({ run, syncRun }: Pick<Courses, "run" | "syncRun">): Run | null {
-  if (run?.status === "running") return run;
-  if (syncRun?.status === "running") return syncRun;
-  return syncRun && (!run || syncRun.key > run.key) ? syncRun : run;
-}
 
 function nextRunKey(): number {
   runKey = Math.max(Date.now(), runKey + 1);
@@ -105,6 +101,7 @@ export const useCourses = create<Courses>((set, get) => ({
   spaces: [],
   run: null,
   syncRun: null,
+  dismissedSync: 0,
 
   async load() {
     await Promise.all([get().loadConnections(), get().loadAccess(), api.spacesList().then((spaces) => set({ spaces }), () => {})]);
@@ -173,10 +170,11 @@ export const useCourses = create<Courses>((set, get) => ({
 
   receiveSyncRun(run) {
     const prior = get().syncRun;
-    if (run.key <= dismissedSync || (prior && run.key < prior.key)) return;
-    if (run.status === "running" && prior?.key === run.key) run = { ...run, cancelling: prior.cancelling, cancelError: prior.cancelError };
-    set({ syncRun: run });
-    if (run.status !== "running" && (prior?.key !== run.key || prior.status === "running")) void get().load();
+    const next = nextSyncRun(prior, run, get().dismissedSync);
+    if (!next) return;
+    set({ syncRun: next });
+    // A run that just ended changed courses: read them again.
+    if (next.status !== "running" && (prior?.key !== next.key || prior.status === "running")) void get().load();
   },
 
   async cancelImport(r = selectCourseRun(get()) ?? undefined) {
@@ -198,8 +196,7 @@ export const useCourses = create<Courses>((set, get) => ({
     if (!r || r.status === "running") return;
     if (r.autoSync) {
       if (get().syncRun?.key !== r.key) return;
-      dismissedSync = r.key;
-      set({ syncRun: null });
+      set({ syncRun: null, dismissedSync: r.key });
     } else if (get().run?.key === r.key) {
       set({ run: null });
     }

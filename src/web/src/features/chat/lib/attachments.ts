@@ -7,12 +7,14 @@
 export type AttachmentKind = "image" | "pdf" | "word" | "text" | "file";
 
 const MB = 1024 * 1024;
+/** What one message's new files may add up to, as the core counts them. */
+export const MAX_MESSAGE_BYTES = 30 * MB;
 export const LIMITS: Record<AttachmentKind, { bytes: number; label: string }> = {
   image: { bytes: 5 * MB, label: "5 MB for images" },
   pdf: { bytes: 30 * MB, label: "30 MB for PDFs" },
   word: { bytes: 30 * MB, label: "30 MB for Word documents" },
-  file: { bytes: 30 * MB, label: "30 MB per message" },
-  text: { bytes: 30 * MB, label: "30 MB per message" },
+  file: { bytes: MAX_MESSAGE_BYTES, label: "30 MB per message" },
+  text: { bytes: MAX_MESSAGE_BYTES, label: "30 MB per message" },
 };
 export const MAX_FILES = 10;
 
@@ -77,21 +79,30 @@ export function listNames(names: string[]) {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+const notAdded = (names: string[]) => `${listNames(names)} ${names.length === 1 ? "wasn’t" : "weren’t"} added.`;
+
 /**
- * Splits a batch into the files that can be added (up to `room` more) and
- * the sentences saying why the others can't.
+ * Splits a batch into the files that can be added (up to `room` more files
+ * and `bytes` more bytes) and the sentences saying why the others can't.
  */
-export function admit<T extends { name: string; type: string; size: number }>(files: T[], room: number): { ok: T[]; problems: string[] } {
+export function admit<T extends { name: string; type: string; size: number }>(files: T[], room: number, bytes = MAX_MESSAGE_BYTES): { ok: T[]; problems: string[] } {
   const ok: T[] = [];
   const problems: string[] = [];
   const over: string[] = [];
+  const heavy: string[] = [];
+  let left = bytes;
   for (const f of files) {
     const p = attachmentProblem(f);
     if (p) problems.push(p);
-    else if (ok.length < room) ok.push(f);
-    else over.push(f.name);
+    else if (ok.length >= room) over.push(f.name);
+    else if (f.size > left) heavy.push(f.name);
+    else {
+      ok.push(f);
+      left -= f.size;
+    }
   }
-  if (over.length) problems.push(`A message can carry up to ${MAX_FILES} files, so ${listNames(over)} ${over.length === 1 ? "wasn’t" : "weren’t"} added.`);
+  if (over.length) problems.push(`A message can carry up to ${MAX_FILES} files, so ${notAdded(over)}`);
+  if (heavy.length) problems.push(`A message can carry up to 30 MB, so ${notAdded(heavy)}`);
   return { ok, problems };
 }
 

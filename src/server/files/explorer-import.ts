@@ -9,7 +9,6 @@ import { openTarget } from "../background/background.ts";
 import { fileStamp, isWithin, realpath } from "../core/fsx.ts";
 import { spaceDir, vaultRoot } from "../core/vault.ts";
 import { host } from "../host.ts";
-import { authorizeIntegration } from "../integrations/policy.ts";
 import { onStart } from "../lifecycle.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { addToSpace } from "./add.ts";
@@ -77,7 +76,7 @@ async function stage(source: Source, destination: string, signal: AbortSignal): 
 async function apply(id: unknown, space: unknown, signal: AbortSignal) {
   const request = current();
   if (!request || request.view.id !== id || !request.sources.length) throw new Refusal("Send the files from File Explorer again to review them.");
-  if (typeof space !== "string") throw new Refusal("Choose the Space that should receive the files.");
+  if (typeof space !== "string") throw new Refusal("Choose the space that should receive the files.");
   const destination = spaceDir(space);
   const vault = realpath(vaultRoot());
   if (path.relative(vault, request.vault)) throw new Refusal("Return to the original vault before importing these files.");
@@ -100,7 +99,7 @@ async function apply(id: unknown, space: unknown, signal: AbortSignal) {
     }
     signal.throwIfAborted();
     if (path.relative(vault, realpath(vaultRoot())) || path.relative(destination, spaceDir(space)))
-      throw new Refusal("The destination Space changed. Send the files again and choose its destination.");
+      throw new Refusal("The destination space changed. Send the files again and choose its destination.");
     return await addToSpace(destination, vault, staged);
   } finally { await fsp.rm(temp, { recursive: true, force: true }).catch(() => {}); }
 }
@@ -109,7 +108,7 @@ commands({
   explorer_status: (): ExplorerStatus | Promise<ExplorerStatus> => host().available
     ? host().call<ExplorerStatus>({ op: "explorerLink", action: "status" }) : { state: "unsupported" },
   explorer_set: ({ enabled }: { enabled?: unknown }) => {
-    authorizeIntegration(host().available);
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
     if (typeof enabled !== "boolean") throw new Refusal("Choose whether to enable File Explorer import.");
     if (!enabled) pending = undefined;
     return host().call<ExplorerStatus>({ op: "explorerLink", action: enabled ? "enable" : "disable" });
@@ -117,7 +116,7 @@ commands({
   explorer_pending: () => current()?.view ?? null,
   explorer_dismiss: ({ id }: { id: unknown }) => { if (current()?.view.id === id) pending = undefined; },
   explorer_import: ({ id, space }: { id: unknown; space: unknown }, ctx) => {
-    authorizeIntegration(host().available);
+    if (!host().available) throw new Refusal("That needs the Phaethon desktop app.");
     return apply(id, space, ctx.signal);
   },
 });

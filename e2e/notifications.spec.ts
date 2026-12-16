@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { SchedulerStatus } from "../src/shared/os-scheduler";
 import { expect, openSettings, startCore, test, type Core } from "./core";
 import { seedLife } from "./fixtures/life";
 
@@ -68,4 +69,65 @@ test("a reminder comes shortly before an event, and a sent email says so", async
   await page.locator('[data-slot="mail-draft"]').getByRole("button", { name: /^Send to/ }).click();
   await expect(page.locator('[data-slot="draft-status"]')).toHaveText(/^Sent/, { timeout: 15_000 });
   await expect.poll(() => logged(core!.home).find((n) => n.kind === "mail")).toMatchObject({ title: "Sent: Running late", whenAway: true, target: { kind: "thread", space: "work" } });
+});
+
+test("Relaunch for scheduled tasks holds the switch while it saves, puts it back when the system refuses, and offers a fix", async ({ page }) => {
+  let status: SchedulerStatus = { provider: "task-scheduler", state: "off", enabled: false };
+  const asked: boolean[] = [];
+  let refuse = false;
+  let release: (() => void) | undefined;
+  const responses: Record<string, (args: Record<string, unknown>) => unknown> = {
+    background_launcher_status: () => status,
+    background_launcher_set: ({ enabled }) => {
+      asked.push(enabled as boolean);
+      if (refuse) throw new Error("Task Scheduler is unavailable.");
+      status = { provider: "task-scheduler", state: enabled ? "active" : "off", enabled: enabled as boolean };
+      return status;
+    },
+  };
+  await page.routeWebSocket(/\/ws(?:\?|$)/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage(async (message) => {
+      const request = JSON.parse(String(message));
+      const respond = responses[request.cmd];
+      if (request.t !== "req" || !respond) return server.send(message);
+      // The first save waits, so the switch is seen holding its new position.
+      if (request.cmd === "background_launcher_set" && !asked.length) await new Promise<void>((r) => (release = r));
+      try {
+        socket.send(JSON.stringify({ t: "ok", id: request.id, value: respond(request.args) }));
+      } catch (e) {
+        socket.send(JSON.stringify({ t: "err", id: request.id, error: (e as Error).message }));
+      }
+    });
+  });
+  core = await startCore();
+  await core.open(page);
+  await openSettings(page, "Notifications");
+  await expect(page.getByText("Reopens Phaethon every 15 minutes after you quit, so schedules run.")).toBeVisible();
+  const relaunch = page.getByRole("switch", { name: "Relaunch for scheduled tasks" });
+  await expect(relaunch).not.toBeChecked();
+  await relaunch.click();
+  await expect(relaunch).toBeChecked();
+  await expect(relaunch).toBeDisabled();
+  await expect.poll(() => release).toBeDefined();
+  release!();
+  await expect(relaunch).toBeEnabled();
+  await expect(relaunch).toBeChecked();
+  expect(asked).toEqual([true]);
+
+  refuse = true;
+  await relaunch.click();
+  await expect(page.getByText("Couldn’t save that change")).toBeVisible();
+  await expect(relaunch).toBeChecked();
+  expect(asked).toEqual([true, false]);
+
+  // The system's registration and the preference disagree: its reason, then Fix (register again) or Turn off.
+  refuse = false;
+  status = { provider: "task-scheduler", state: "repair", enabled: true, reason: "The system scheduler registration and Phaethon preference no longer match." };
+  await page.reload();
+  await openSettings(page, "Notifications");
+  await expect(page.getByText(status.reason!)).toBeVisible();
+  await page.getByRole("button", { name: "Fix" }).click();
+  await expect(page.getByRole("switch", { name: "Relaunch for scheduled tasks" })).toBeChecked();
+  expect(asked).toEqual([true, false, true]);
 });

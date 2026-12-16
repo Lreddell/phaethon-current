@@ -5,6 +5,7 @@ import { SpaceAvatar } from "@/components/space-avatar";
 import { toast } from "@/components/toast";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { showDialog } from "@/features/folders/folders";
 import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { api, type SpaceView } from "../api";
@@ -138,6 +139,10 @@ export function SpaceSwitcher({ onNewSpace, onDown }: { onNewSpace: () => void; 
           <MenuItem onClick={() => void newChat(active.id).catch((e) => toast.error("Couldn’t start a new chat", errorText(e)))}>
             <Icon icon={icons.newChat} />
             New chat in {active.name}
+          </MenuItem>
+          <MenuItem onClick={() => showDialog({ type: "edit", space: active.id })}>
+            <Icon icon={icons.folderAdd} />
+            New folder…
           </MenuItem>
           <MenuItem onClick={() => void api.showSpace(active.id).catch((e) => toast.error("Couldn’t show the folder", errorText(e)))}>
             <Icon icon={icons.folderOpen} />

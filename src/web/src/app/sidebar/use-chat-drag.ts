@@ -1,18 +1,22 @@
 import { useEffect, useState, type RefObject } from "react";
-import { errorText, invoke } from "@/lib/core";
-import { invalidate } from "@/lib/query";
-import { toast } from "@/components/toast";
-import { expand, foldersKey } from "@/features/record/folders";
+import { moveChat } from "@/features/folders/folders";
 
 const format = "application/x-phaethon-chat";
 const SCROLL_STEP = 6;
 
-/** Delegate to the scrolling viewport: virtualized rows can leave the DOM
- * during a drag. Never take a thread or space id from an external drop. */
-export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: string | null) {
-  const [target, setTarget] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [canUnfile, setCanUnfile] = useState(false);
+/** Where a dragged conversation would land: a folder's id ("" out of its folder) and the drop zone under the pointer, for its highlight. */
+export type DropTarget = { folder: string; zone: string };
+
+/**
+ * Dragging a conversation into a folder, or out of one onto the unfiled
+ * groups. Drop zones carry `data-chat-folder` (the folder's id, "" for the
+ * unfiled groups) and `data-drop-zone` (what to highlight); anything else
+ * takes no drop. Listens on the scrolling viewport, since windowed rows can
+ * leave the DOM during a drag. Never takes a thread or space id from an
+ * external drop.
+ */
+export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: string | null): DropTarget | null {
+  const [target, setTarget] = useState<DropTarget | null>(null);
   useEffect(() => {
     const el = viewport.current;
     if (!el || !space) return;
@@ -42,58 +46,74 @@ export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: s
     const finish = () => {
       stopScroll();
       source = null;
-      setDragging(false);
-      setCanUnfile(false);
       setTarget(null);
     };
-    function folder(event: DragEvent) {
-      return event.target instanceof Element ? event.target.closest<HTMLElement>("[data-chat-folder]")?.dataset.chatFolder ?? "" : "";
+    /** The drop zone under the pointer; null where nothing takes a drop. */
+    function zoneAt(event: DragEvent): DropTarget | null {
+      const zone = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-chat-folder]") : null;
+      if (!zone) return null;
+      return { folder: zone.dataset.chatFolder ?? "", zone: zone.dataset.dropZone ?? "" };
     }
-    el.addEventListener("dragstart", (event) => {
-      const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-drag-thread]") : null;
-      const thread = row?.dataset.dragThread;
-      if (!thread || row?.dataset.dragSpace !== space || !event.dataTransfer) return;
-      const currentFolder = row.dataset.dragFolder ?? row.closest<HTMLElement>("[data-chat-folder]")?.dataset.chatFolder ?? "";
-      source = { thread, folder: currentFolder, nonce: crypto.randomUUID() };
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData(format, source.nonce);
-      setDragging(true);
-      setCanUnfile(!!currentFolder);
-    }, opts);
-    el.addEventListener("dragover", (event) => {
-      if (!source || !event.dataTransfer?.types.includes(format)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-      const id = folder(event);
-      setTarget(id === source.folder ? null : id);
-      const onUnfile = event.target instanceof Element && !!event.target.closest("[data-chat-unfile]");
-      const bounds = el.getBoundingClientRect();
-      if (!onUnfile && event.clientY < bounds.top + 30) setScrollDir(-1);
-      else if (event.clientY > bounds.bottom - 30) setScrollDir(1);
-      else setScrollDir(0);
-    }, opts);
-    el.addEventListener("dragleave", (e) => {
-      if (!(e.relatedTarget instanceof Node) || !el.contains(e.relatedTarget)) {
-        setTarget(null);
-        stopScroll();
-      }
-    }, opts);
-    el.addEventListener("drop", (event) => {
-      if (!source || event.dataTransfer?.getData(format) !== source.nonce) return;
-      event.preventDefault();
-      const { thread, folder: fromFolder } = source;
-      const id = folder(event);
-      finish();
-      if (id === fromFolder) return;
-      void invoke("folder_move_chat", { space, thread, folder: id }).then(() => {
-        if (id) expand(space, id);
-        invalidate(foldersKey(space));
-      }, (e) => toast.error("Couldn’t move conversation", errorText(e)));
-    }, opts);
+    el.addEventListener(
+      "dragstart",
+      (event) => {
+        const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-drag-thread]") : null;
+        const thread = row?.dataset.dragThread;
+        if (!thread || row?.dataset.dragSpace !== space || !event.dataTransfer) return;
+        source = { thread, folder: row.dataset.dragFolder ?? "", nonce: crypto.randomUUID() };
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData(format, source.nonce);
+      },
+      opts,
+    );
+    el.addEventListener(
+      "dragover",
+      (event) => {
+        if (!source || !event.dataTransfer?.types.includes(format)) return;
+        const at = zoneAt(event);
+        const bounds = el.getBoundingClientRect();
+        if (event.clientY < bounds.top + 30) setScrollDir(-1);
+        else if (event.clientY > bounds.bottom - 30) setScrollDir(1);
+        else setScrollDir(0);
+        // Its own folder (or the unfiled groups, for an unfiled one) is where it already is.
+        const next = at && at.folder !== source.folder ? at : null;
+        setTarget((cur) => (cur?.folder === next?.folder && cur?.zone === next?.zone ? cur : next));
+        if (!next) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+      },
+      opts,
+    );
+    el.addEventListener(
+      "dragleave",
+      (e) => {
+        if (!(e.relatedTarget instanceof Node) || !el.contains(e.relatedTarget)) {
+          setTarget(null);
+          stopScroll();
+        }
+      },
+      opts,
+    );
+    el.addEventListener(
+      "drop",
+      (event) => {
+        if (!source || event.dataTransfer?.getData(format) !== source.nonce) return;
+        event.preventDefault();
+        const { thread, folder: from } = source;
+        const at = zoneAt(event);
+        finish();
+        if (!at || at.folder === from) return;
+        void moveChat(space, thread, at.folder);
+      },
+      opts,
+    );
     window.addEventListener("dragend", finish, { ...opts, capture: true });
     window.addEventListener("drop", finish, opts);
     window.addEventListener("blur", finish, opts);
-    return () => { controller.abort(); finish(); };
+    return () => {
+      controller.abort();
+      finish();
+    };
   }, [viewport, space]);
-  return { target, dragging, canUnfile };
+  return target;
 }

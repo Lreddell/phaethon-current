@@ -177,11 +177,11 @@ importers:
         version: 5.1.0(@types/react@19.3.0)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
     optionalDependencies:
       '@fugood/node-whisper-darwin-arm64':
-        specifier: 1.2.0-rc.3
-        version: 1.2.0-rc.3
+        specifier: 1.1.3
+        version: 1.1.3
       '@fugood/node-whisper-darwin-x64':
-        specifier: 1.2.0-rc.3
-        version: 1.2.0-rc.3
+        specifier: 1.1.3
+        version: 1.1.3
       '@fugood/node-whisper-linux-arm64':
         specifier: 1.1.3
         version: 1.1.3
@@ -189,11 +189,11 @@ importers:
         specifier: 1.1.3
         version: 1.1.3
       '@fugood/node-whisper-win32-arm64':
-        specifier: 1.2.0-rc.3
-        version: 1.2.0-rc.3
+        specifier: 1.1.3
+        version: 1.1.3
       '@fugood/node-whisper-win32-x64':
-        specifier: 1.2.0-rc.3
-        version: 1.2.0-rc.3
+        specifier: 1.1.3
+        version: 1.1.3
 
 packages:
 
@@ -769,13 +769,13 @@ packages:
   '@fontsource-variable/jetbrains-mono@5.2.8':
     resolution: {integrity: sha512-WBA9elru6Jdp5df2mES55wuOO0WIrn3kpXnI4+W2ek5u3ZgLS9XS4gmIlcQhiZOWEKl95meYdvK7xI+ETLCq/Q==}
 
-  '@fugood/node-whisper-darwin-arm64@1.2.0-rc.3':
-    resolution: {integrity: sha512-X5O/wK3X6v5Xmo7S2ls4tbmRrGN7pxLTc2r1kCe3X8DKQVHcnADSuJKF2je+vwKLi/HDJaCRAz2X7exvjbvxQw==}
+  '@fugood/node-whisper-darwin-arm64@1.1.3':
+    resolution: {integrity: sha512-sowz8IreX9cruDCxp7Hrfj62Qgy2ywuMdbUlO2KsZz7+Ilx5nZEI+DS6NAw+W6EGvGPfw322nWOL1nFQlaXzWw==}
     cpu: [arm64]
     os: [darwin]
 
-  '@fugood/node-whisper-darwin-x64@1.2.0-rc.3':
-    resolution: {integrity: sha512-EtlfkjrOUeUZJQ0kBlKvYHxUNV3XB3SjU7BW8gajrq8eiqsp51BXuOqigXIcciTb2tX1F2FRgx8s7zCprY6WqA==}
+  '@fugood/node-whisper-darwin-x64@1.1.3':
+    resolution: {integrity: sha512-udYl2QVuqCH5PcuqxzISgHoXH8yp6gZ3PHj414OMBtQVxd/VgMDbyyH+e9VAM7M0Yz+D4Om3LWXO+/DF8cmCVA==}
     cpu: [x64]
     os: [darwin]
 
@@ -789,13 +789,13 @@ packages:
     cpu: [x64]
     os: [linux]
 
-  '@fugood/node-whisper-win32-arm64@1.2.0-rc.3':
-    resolution: {integrity: sha512-YKRUKdYMMhsH1YnfPRWhAm8ZDjxQZutEtEKCgnHSebMuPPhmsBDM58ZvMUQmffiVMMtFaXN11X+vZr6eYEK05w==}
+  '@fugood/node-whisper-win32-arm64@1.1.3':
+    resolution: {integrity: sha512-UdorqfFk9okPq8d7pQQnsRpspWeTjKTcF349wYM7/R2mM8qHLohRc8H2V4XDYkbuHxsXsAALlN0qr/j+/buNOg==}
     cpu: [arm64]
     os: [win32]
 
-  '@fugood/node-whisper-win32-x64@1.2.0-rc.3':
-    resolution: {integrity: sha512-uAEUMpWSbKG/e533oBw/O4rGpf4pdMhHWSZmorMjpGUltNERAgdFIAE5Z6i1UeN0GTlqkALzzWO5cUfSlSYO8Q==}
+  '@fugood/node-whisper-win32-x64@1.1.3':
+    resolution: {integrity: sha512-DPN7pA0ndQq7ztq39+NFTZxGDPE7bJNjI+OeVi8OA3+Xs8vkZPTEETZMRTBaT4jmEHqLSUZhXZ5cTBRHqD0IVw==}
     cpu: [x64]
     os: [win32]
 
@@ -4817,10 +4817,10 @@ snapshots:
 
   '@fontsource-variable/jetbrains-mono@5.2.8': {}
 
-  '@fugood/node-whisper-darwin-arm64@1.2.0-rc.3':
+  '@fugood/node-whisper-darwin-arm64@1.1.3':
     optional: true
 
-  '@fugood/node-whisper-darwin-x64@1.2.0-rc.3':
+  '@fugood/node-whisper-darwin-x64@1.1.3':
     optional: true
 
   '@fugood/node-whisper-linux-arm64@1.1.3':
@@ -4829,10 +4829,10 @@ snapshots:
   '@fugood/node-whisper-linux-x64@1.1.3':
     optional: true
 
-  '@fugood/node-whisper-win32-arm64@1.2.0-rc.3':
+  '@fugood/node-whisper-win32-arm64@1.1.3':
     optional: true
 
-  '@fugood/node-whisper-win32-x64@1.2.0-rc.3':
+  '@fugood/node-whisper-win32-x64@1.1.3':
     optional: true
 
   '@hugeicons/core-free-icons@4.4.0': {}
