@@ -148,7 +148,7 @@ export function SpacesList({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const singleSpaceId = single && spaces.length === 1 ? spaces[0]!.id : null;
-  const drop = useChatDrag(scrollRef, singleSpaceId);
+  const { target: drop, draggingFiled } = useChatDrag(scrollRef, singleSpaceId);
   const expanded = useFiling((s) => s.expanded);
   const foldedFolders = useFiling((s) => s.folded);
   const used = useFiling((s) => s.used);
@@ -817,7 +817,18 @@ export function SpacesList({
                                   >
                                     {/* Opaque only while stuck over rows: in place, the gliding selected fill passes under the label's text. */}
                                     <span data-slot="sidebar-group-sticky-fill" className="absolute inset-0 -z-10 bg-sidebar" />
-                                    {b.key === "folders" ? (
+                                    {b.key === "folders" && draggingFiled ? (
+                                      // With every chat filed there are no recency groups to drop on.
+                                      // Reuse the sticky heading so the rows stay still during the drag.
+                                      <span
+                                        data-chat-folder=""
+                                        data-drop-zone="unfile"
+                                        className={cn("pointer-events-auto flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm text-foreground transition-colors motion-reduce:transition-none", drop?.zone === "unfile" && "bg-accent")}
+                                      >
+                                        <Icon icon={icons.undo} className="size-4 shrink-0" />
+                                        <span className="truncate">Remove from folder</span>
+                                      </span>
+                                    ) : b.key === "folders" ? (
                                       // The Folders label folds the whole block away and back, like a space's row.
                                       <button
                                         type="button"

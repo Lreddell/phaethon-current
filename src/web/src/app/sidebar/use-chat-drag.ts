@@ -15,8 +15,9 @@ export type DropTarget = { folder: string; zone: string };
  * leave the DOM during a drag. Never takes a thread or space id from an
  * external drop.
  */
-export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: string | null): DropTarget | null {
+export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: string | null) {
   const [target, setTarget] = useState<DropTarget | null>(null);
+  const [draggingFiled, setDraggingFiled] = useState(false);
   useEffect(() => {
     const el = viewport.current;
     if (!el || !space) return;
@@ -47,6 +48,7 @@ export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: s
       stopScroll();
       source = null;
       setTarget(null);
+      setDraggingFiled(false);
     };
     /** The drop zone under the pointer; null where nothing takes a drop. */
     function zoneAt(event: DragEvent): DropTarget | null {
@@ -63,6 +65,7 @@ export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: s
         source = { thread, folder: row.dataset.dragFolder ?? "", nonce: crypto.randomUUID() };
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData(format, source.nonce);
+        setDraggingFiled(!!source.folder);
       },
       opts,
     );
@@ -115,5 +118,5 @@ export function useChatDrag(viewport: RefObject<HTMLDivElement | null>, space: s
       finish();
     };
   }, [viewport, space]);
-  return target;
+  return { target, draggingFiled };
 }
