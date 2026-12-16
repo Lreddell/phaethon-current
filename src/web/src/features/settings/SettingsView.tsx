@@ -27,6 +27,7 @@ const ConnectedApps = lazy(() => import("./life/ProviderConnectors").then((m) =>
 const MemorySection = lazy(() => import("./life/MemorySection").then((m) => ({ default: m.MemorySection })));
 const PeopleSection = lazy(() => import("./life/PeopleSection").then((m) => ({ default: m.PeopleSection })));
 const MailSection = lazy(() => import("./life/MailSection").then((m) => ({ default: m.MailSection })));
+const CalendarSection = lazy(() => import("./life/CalendarSection").then((m) => ({ default: m.CalendarSection })));
 const MessagesSection = lazy(() => import("./life/MessagesSection").then((m) => ({ default: m.MessagesSection })));
 const McpSection = lazy(() => import("./mcp/McpSection").then((m) => ({ default: m.McpSection })));
 const AutomationsSection = lazy(() => import("./life/AutomationsSection").then((m) => ({ default: m.AutomationsSection })));
@@ -50,6 +51,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "memory", label: "Memory", icon: icons.memory, group: "You" },
   { id: "people", label: "People", icon: icons.people, group: "You" },
   { id: "mail", label: "Mail & connectors", icon: icons.mail, group: "You" },
+  { id: "calendar", label: "Calendar", icon: icons.event, group: "You" },
   { id: "messages", label: "Messages", icon: icons.message, group: "You" },
   { id: "automations", label: "Automations", icon: icons.automation, group: "You" },
   { id: "privacy", label: "Privacy", icon: icons.locked, group: "Phaethon" },
@@ -212,6 +214,8 @@ function Body({ section }: { section: SettingsSection }) {
       return <PrivacySection />;
     case "general":
       return <GeneralSection />;
+    case "calendar":
+      return <Suspense fallback={null}><CalendarSection /></Suspense>;
     case "models":
     case "providers":
     case "agents":

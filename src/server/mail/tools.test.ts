@@ -303,12 +303,18 @@ describe("draft_email", () => {
     expect(sent()).toEqual([]);
   });
 
-  it("a send is only a countdown the person can stop: never sent by the tool call", async () => {
+  it("a send waits for approval, then starts a countdown the person can stop", async () => {
     const r = await run("draft_email", { to: ["dana@corp.com"], subject: "Out sick", body: "Out sick today.", intent: "send" });
     const d = readDraft("work", (r.records[0] as { id: string }).id);
-    expect(d.status).toBe("scheduled");
-    expect(d.sendAt! - d.created).toBe(60_000);
-    expect(r.text).toMatch(/It will send in 60 seconds unless they stop or edit it\. Don't say it was sent/);
+    expect(d.status).toBe("draft");
+    expect(d.sendAt).toBeUndefined();
+    expect(r.text).toContain("review it and press Send");
+    const before = Date.now();
+    await call("mail_draft_send", { space: "work", id: d.id, revision: d.updated });
+    const approved = readDraft("work", d.id);
+    expect(approved.status).toBe("scheduled");
+    expect(approved.sendAt!).toBeGreaterThanOrEqual(before + 60_000);
+    expect(approved.sendAt!).toBeLessThanOrEqual(Date.now() + 60_000);
     expect(sent()).toEqual([]);
     await call("mail_draft_stop", { space: "work", id: d.id });
     expect(readDraft("work", d.id).status).toBe("draft");

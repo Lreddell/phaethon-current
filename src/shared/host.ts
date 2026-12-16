@@ -35,6 +35,9 @@ export type HostOp =
   | { op: "openExternal"; url: string }
   /** Opens a sign-in window with its own cookie partition. Resolves with a window id. */
   | { op: "windowOpen"; url: string; title: string; partition: string; width?: number; height?: number; show?: boolean }
+  | { op: "knownAppIcon"; app: "outlook-win" }
+  | { op: "mailCredentialAvailable" }
+  | { op: "mailCredential"; user: string; server: string; method: "IMAP" | "SMTP"; ticket: string }
   /** Cookies the window's session holds for `url`, or every cookie it holds when `url` is left out. */
   | { op: "windowCookies"; window: number; url?: string }
   /** Reads a single `localStorage` key from the sign-in window, only when its current origin matches `origin`. */
