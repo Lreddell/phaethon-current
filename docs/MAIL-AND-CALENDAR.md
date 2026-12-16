@@ -49,3 +49,7 @@ Choose an account, a calendar and a date range to see events, search the results
 - Graph uses browser-based authorization with PKCE, state validation, and a loopback callback. Tokens stay in the OS credential store. The local metadata file records connection identifiers, display fields and granted scopes. Its namespace is scoped to the vault path and app channel. The Graph API client constrains request destinations and refuses redirects.
 - Gmail and Google Calendar also use desktop PKCE and independent scopes. IMAP/SMTP binds app passwords to the reviewed account and host in the keychain. The native prompt uses a short-lived keychain entry to pass the password to the core. The desktop message channel receives only a ticket and completion status. Connections pin a public address and verify TLS against the server hostname.
 - Space assignments are checked before mailbox reads and again at send time. Draft approval is tied to the displayed revision. Phaethon stages the reviewed attachment contents for delivery and detects edits since approval. Timers created by earlier builds without recorded approval revert to drafts. Ambiguous send attempts remain locked and direct the user to Sent Items. Existing connector IDs and mail settings files remain readable.
+
+## Verification scope
+
+The automated checks use test accounts and scripted provider responses. Live sign-in and delivery require credentials and consent for each provider. Use a test mailbox to verify sending. See [Connected apps](CONNECTED-APPS.md) for per-space access and connector discovery.
