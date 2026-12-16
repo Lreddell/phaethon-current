@@ -212,7 +212,7 @@ function fold(s: string) {
 }
 
 export default {
-  core_info: () => ({ version: "0.2.0", platform: "darwin", desktop: false }),
+  core_info: () => ({ version: "0.2.0", platform: "darwin", desktop: false, messages: true }),
 
   settings_get: () => ({ ...settings }),
   appearance_set: (args: { appearance: unknown }) => {

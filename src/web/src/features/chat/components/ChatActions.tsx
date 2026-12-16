@@ -1,4 +1,5 @@
 import { api } from "@/app/api";
+import { useMessagesHere } from "@/app/core-info";
 import { useNav, type SettingsSection } from "@/app/store";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
@@ -45,7 +46,9 @@ function icon(id: ChatActionId) {
 
 /** Buttons the assistant offered (a `phaethon-actions` block): at most three, known ones only. */
 export function ChatActions({ code, space }: { code: string; space: string }) {
-  const ids = readActions(code);
+  // Settings › Messages is there only where Messages can be read (a Mac).
+  const messages = useMessagesHere();
+  const ids = readActions(code).filter((id) => id !== "settings-messages" || messages);
   const nav = useNav.getState;
   if (ids.length === 0) return null;
   const run = (id: ChatActionId) => {
