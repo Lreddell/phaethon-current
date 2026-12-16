@@ -6,6 +6,7 @@ import { host } from "../host.ts";
 import { messageOf, Refusal } from "../rpc/registry.ts";
 import { readSettings, updateSettings } from "../settings/settings.ts";
 import { telemetry } from "../telemetry/client.ts";
+import { canvasSynced } from "./sync-notification.ts";
 import { renewSession } from "./renewal.ts";
 import { connections, importCourses, markSignedIn, setSiteResolverForTests, SIGNED_OUT, type ImportEvent } from "./service.ts";
 import type { Site } from "./types.ts";
@@ -230,6 +231,12 @@ async function syncCanvas(key: number, signal: AbortSignal, request: { notify: b
     count: Math.min(10_000, totalUpdatedCourses),
     outcome: integrationOutcome === "succeeded" ? "succeeded" : integrationOutcome === "cancelled" ? "cancelled" : "failed",
   });
+
+  // Only a complete pass qualifies. Sign-in prompts use the separate job
+  // setting, so a manual check can stay quiet about sign-in as before.
+  if (integrationOutcome === "succeeded") {
+    canvasSynced(totalUpdatedCourses, canvasConnections.reduce((n, c) => n + c.courses.length, 0));
+  }
 
   const signInPhrase = needsDuoSignIn ? "Canvas needs Duo sign-in." : "Canvas needs sign-in.";
   if (signal.aborted) return endText(run);
