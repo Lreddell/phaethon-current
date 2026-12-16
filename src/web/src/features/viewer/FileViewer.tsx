@@ -234,6 +234,7 @@ function FileTabs({ files, active, gone }: { files: ViewerFile[]; active: Viewer
   return (
     <PageTabList
       variant="floating"
+      onReorder={(from, to) => useNav.getState().reorderFile(active.space, from, to)}
       ref={listRef}
       aria-label={files.some((f) => personOfTab(f.path)) ? "Open tabs" : "Open files"}
       onKeyDown={(e) => {

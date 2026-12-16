@@ -107,6 +107,8 @@ type Nav = {
 
   /** Shows `tab`: in its existing tab, else in the preview tab, else in a new one. `fresh` always opens a new tab; `keep` marks it kept (pages always are). */
   openTab(tab: Tab, opts?: { fresh?: boolean; keep?: boolean }): void;
+  reorderTab(from: number, to: number): void;
+  reorderFile(space: string, from: number, to: number): void;
   activateTab(id: string): void;
   closeTab(id: string): void;
   keepTab(id: string): void;
@@ -348,6 +350,24 @@ export const useNav = create<Nav>((set, get) => {
         next.splice(at >= 0 ? at + 1 : tabs.length, 0, open);
         commit(next, id);
       }
+    },
+
+    reorderTab(from, to) {
+      const tabs = [...get().tabs];
+      const tab = tabs[from];
+      if (!tab || !tabs[to] || from === to) return;
+      tabs.splice(from, 1);
+      tabs.splice(to, 0, { ...tab, kept: true });
+      set({ tabs });
+      saveTabs();
+    },
+    reorderFile(space, from, to) {
+      setSpaceTabs(space, (tabs) => {
+        const files = [...tabs.files];
+        if (!files[from] || !files[to] || from === to) return tabs;
+        files.splice(to, 0, ...files.splice(from, 1));
+        return { ...tabs, files };
+      });
     },
 
     activateTab(id) {

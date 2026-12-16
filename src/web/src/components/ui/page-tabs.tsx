@@ -2,6 +2,7 @@ import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import * as React from "react";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
+import { useTabReorder } from "./use-tab-reorder";
 import { cn } from "@/lib/utils";
 import { ContextMenu, ContextMenuPopup, ContextMenuTrigger } from "./context-menu";
 
@@ -49,11 +50,13 @@ const StripContext = React.createContext<{ strip: string; variant: PageTabVarian
 /** The tabs along a strip; scrolls sideways without a scrollbar when they don't fit. */
 export function PageTabList({
   variant = "attached",
+  onReorder,
   className,
   children,
   ref,
   ...props
-}: React.ComponentProps<"div"> & { variant?: PageTabVariant }) {
+}: React.ComponentProps<"div"> & { variant?: PageTabVariant; onReorder?: (from: number, to: number) => void }) {
+  const drag = useTabReorder(onReorder);
   const own = React.useRef<HTMLDivElement | null>(null);
   const strip = React.useId();
   // When the strip narrows (a window or sidebar resize, a tab opening), the active tab stays in view.
@@ -84,6 +87,7 @@ export function PageTabList({
   return (
     <div
       role="tablist"
+      {...drag}
       {...props}
       ref={(el) => {
         own.current = el;
@@ -140,6 +144,7 @@ export function PageTab({
         }}
         {...props}
         className={cn(
+          "touch-pan-y data-reordering:z-10 data-reordering:cursor-grabbing data-reordering:bg-tab-strip data-reordering:shadow-sm",
           // Attached: up to 200 px each, with 28 px label row centred on --titlebar-line.
           // Floating: vertically centred rounded pill tabs inside their own bar.
           floating
