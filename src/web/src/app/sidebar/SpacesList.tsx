@@ -7,7 +7,7 @@ import { ContextMenu, ContextMenuItem, ContextMenuPopup, ContextMenuSeparator, C
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { RowHighlight } from "@/components/ui/row-highlight";
 import { useChatDrag } from "./use-chat-drag";
-import { expand, expandOnly, folderKey, foldersKey, foldFolders, openPanel, useFiling } from "@/features/folders/folders";
+import { expand, expandOnly, folderKey, foldersKey, foldFolders, useFiling } from "@/features/folders/folders";
 import { useCourses } from "@/features/courses/store";
 import { invalidate } from "@/lib/query";
 import { Icon } from "@/components/icon";
@@ -19,7 +19,7 @@ import { DRAFT, THREAD_PAGE, useNav, type ThreadList, type ThreadRow } from "../
 import type { ThreadFilter } from "./filter";
 import { foldTitle, LABEL, layoutSpaces, revealOffset, ROW, STICKY, STICKY_SINGLE, threadKey, type FolderBlock, type Item, type Layout, type SpaceInput } from "./layout";
 import { ListContext, type ListContextValue } from "./list-context";
-import { FolderMenuItems, FolderRow, LoaderRow, NESTED_INDENT, RowSlot, ThreadMenuItems, useSpaceFolders, type LoaderMode } from "./rows";
+import { AllFoldersRow, FolderMenuItems, FolderRow, LoaderRow, NESTED_INDENT, openFolder, RowSlot, ThreadMenuItems, useSpaceFolders, type LoaderMode } from "./rows";
 import { SpaceHeader, SpaceMenuItems } from "./space-header";
 
 /**
@@ -824,11 +824,18 @@ export function SpacesList({
                                         data-nav-row=""
                                         aria-expanded={!input.folders?.folded}
                                         onClick={() => foldFolders(sec.space, !input.folders?.folded)}
-                                        className="pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 outline-none transition-colors hover:bg-accent hover:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                                        className="group/fold pointer-events-auto flex h-7 items-center gap-1 rounded-md px-2 outline-none transition-colors hover:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
                                       >
                                         <span data-slot="sidebar-group-sticky-text" className="flex items-center gap-1">
                                           {b.label}
-                                          <Icon icon={icons.chevronRight} className={cn("size-3 transition-transform duration-150 ease-out-soft", !input.folders?.folded && "rotate-90")} />
+                                          {/* The fold chevron shows on hover and focus, and stays while the block is folded so a folded block reads as one. */}
+                                          <Icon
+                                            icon={icons.chevronRight}
+                                            className={cn(
+                                              "size-3 transition-[rotate,opacity] duration-150 ease-out-soft",
+                                              input.folders?.folded ? "" : "rotate-90 opacity-0 group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100",
+                                            )}
+                                          />
                                         </span>
                                       </button>
                                     ) : (
@@ -873,19 +880,35 @@ export function SpacesList({
                                           </li>
                                         );
                                       }
-                                      if (it.kind === "allChats" || it.kind === "allFolders") return (
+                                      if (it.kind === "allChats") return (
+                                        // The rest of a folder's conversations are on its page: a row like its siblings, at their indent.
                                         <li
                                           key={it.key}
                                           data-slide=""
                                           data-enter=""
                                           data-item-key={it.key}
-                                          data-chat-folder={it.kind === "allChats" ? it.folder!.id : undefined}
-                                          className={cn("absolute inset-x-0 top-0 h-7", it.kind === "allChats" && "pl-5")}
+                                          data-chat-folder={it.folder!.id}
+                                          className="absolute inset-x-0 top-0 h-7 pl-5"
                                           style={{ transform: `translateY(${y}px)`, "--i": enterStep(it.start) } as CSSProperties}
                                         >
-                                          <SidebarMenuButton data-nav-row="" tone="muted" className="pl-8" onClick={() => openPanel(it.space, it.folder?.id)}>
-                                            <span className="min-w-0 flex-1 truncate type-meta">{it.kind === "allChats" ? `All ${it.count} conversations` : `All folders (${it.count})`}</span>
+                                          <SidebarMenuButton data-nav-row="" tone="muted" className="relative pl-8" onClick={() => openFolder(it.space, it.folder!.id, true)}>
+                                            <span className="pointer-events-none absolute inset-y-0 left-2 flex w-4 items-center justify-center">
+                                              <Icon icon={icons.more} className="size-3.5 text-icon-muted" />
+                                            </span>
+                                            <span className="min-w-0 flex-1 truncate">Show all {it.count} conversations</span>
                                           </SidebarMenuButton>
+                                        </li>
+                                      );
+                                      if (it.kind === "allFolders") return (
+                                        <li
+                                          key={it.key}
+                                          data-slide=""
+                                          data-enter=""
+                                          data-item-key={it.key}
+                                          className="absolute inset-x-0 top-0 h-7"
+                                          style={{ transform: `translateY(${y}px)`, "--i": enterStep(it.start) } as CSSProperties}
+                                        >
+                                          <AllFoldersRow space={it.space} count={it.count!} />
                                         </li>
                                       );
                                       if (it.kind === "row") {

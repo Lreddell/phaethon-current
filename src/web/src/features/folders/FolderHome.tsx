@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Notebook } from "#shared/notebooks.ts";
 import type { SpaceView } from "@/app/api";
 import { Header } from "@/app/Header";
@@ -13,7 +13,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/compone
 import { ChatView } from "@/features/chat/ChatView";
 import { Composer } from "@/features/chat/components/Composer";
 import { FolderMark } from "@/features/folders/FolderControls";
-import { folderName, useFiling } from "@/features/folders/folders";
+import { folderKey, folderName, useFiling } from "@/features/folders/folders";
 import { relativeTime } from "@/lib/platform";
 
 /**
@@ -24,20 +24,30 @@ export function ChatPane({ space }: { space: SpaceView }) {
   const folderId = useFiling((s) => s.drafts[space.id]);
   const draft = useNav((s) => s.open[space.id] === DRAFT);
   const folder = useSpaceFolders(draft && folderId ? space.id : null).items.find((f) => f.id === folderId);
-  return draft && folder ? <FolderHome space={space} folder={folder} /> : <ChatView space={space} />;
+  return draft && folder ? <FolderHome key={folder.id} space={space} folder={folder} /> : <ChatView space={space} />;
 }
 
 const noop = () => {};
 
+/** How many of a folder's conversations its page lists until "Show all". */
+const RECENT = 3;
+
 /**
- * A chat folder's page: its name (a course folder's course under it), the
- * composer, whose first message starts a conversation filed in the folder,
- * and every conversation in it, newest first. The sidebar lists only a few of
- * them; this is where they all are. Its actions are in the title bar's "…".
+ * A chat folder's page, laid out as the new chat is: the folder's mark and
+ * name a little above centre, the composer under them (its first message
+ * starts a conversation filed in the folder), and the folder's newest
+ * conversations under that. "Show all" (here, or in the sidebar) lists every
+ * one. Its actions are in the title bar's "…".
  */
 export function FolderHome({ space, folder }: { space: SpaceView; folder: Notebook }) {
   const folders = useSpaceFolders(space.id);
   const loaded = useNav((s) => s.threads[space.id]?.data);
+  const listAll = useFiling((s) => s.listAll === folderKey(space.id, folder.id));
+  const [all, setAll] = useState(listAll);
+  // "Show all" in the sidebar while the page is already open.
+  useEffect(() => {
+    if (listAll) setAll(true);
+  }, [listAll]);
   const rows = useMemo(() => {
     const chats = folders.chats ?? {};
     const seen = new Set<string>();
@@ -51,6 +61,7 @@ export function FolderHome({ space, folder }: { space: SpaceView; folder: Notebo
     return out.sort(byRecency);
   }, [folders, loaded, folder.id]);
   const name = folderName(folder);
+  const shown = all ? rows : rows.slice(0, RECENT);
   const open = (t: ThreadRow, fresh = false) => {
     useNav.getState().ensureThread(space.id, t);
     void useNav.getState().openThread(space.id, t.id, { fresh });
@@ -69,23 +80,22 @@ export function FolderHome({ space, folder }: { space: SpaceView; folder: Notebo
           </Menu>
         }
       />
-      <div className="page-scroll scroll-fade-top min-h-0 flex-1">
-        <div className="@container/page mx-auto flex min-h-full w-full max-w-(--page-max-width) flex-col gap-6 px-8 pt-10 pb-16 @max-3xl/page:px-6">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <FolderMark folder={folder} className="mt-0.5 size-5" />
-            <div className="flex min-w-0 flex-col gap-1">
-              <h1 className="type-title [overflow-wrap:anywhere]">{name}</h1>
-              {folder.course ? <p className="type-meta [overflow-wrap:anywhere]">{folder.name}</p> : null}
-            </div>
+      <div className="page-scroll scroll-fade-top flex min-h-0 flex-1 flex-col">
+        {/* The new chat's welcome (ChatView): the heading and the composer are one group a little above centre. */}
+        <div className="flex shrink-0 grow-2 flex-col items-center justify-end px-8 pt-10">
+          <div className="mb-5 flex max-w-(--chat-max-width) flex-col items-center gap-3 text-center">
+            <FolderMark folder={folder} className="size-5" />
+            <h1 className="type-display [overflow-wrap:anywhere]">{name}</h1>
           </div>
+        </div>
+        <div className="relative z-10 shrink-0 px-8">
           <Composer key={folder.id} draftKey={chatKey(space.id, DRAFT)} space={space} edit={null} onEditDone={noop} hero />
+        </div>
+        <div className="flex shrink-0 grow-3 flex-col items-center px-8 pb-6">
           {rows.length ? (
-            <section aria-labelledby="folder-conversations" className="flex flex-col gap-2">
-              <h2 id="folder-conversations" className="type-heading">
-                Conversations
-              </h2>
+            <section aria-label={`Conversations in ${name}`} className="mt-5 flex w-full max-w-(--chat-max-width) flex-col">
               <ul className="flex flex-col gap-px">
-                {rows.map((t) => (
+                {shown.map((t) => (
                   <li key={t.id}>
                     <button
                       type="button"
@@ -99,6 +109,19 @@ export function FolderHome({ space, folder }: { space: SpaceView; folder: Notebo
                     </button>
                   </li>
                 ))}
+                {rows.length > RECENT ? (
+                  <li>
+                    <button
+                      type="button"
+                      aria-expanded={all}
+                      onClick={() => setAll(!all)}
+                      className="flex h-9 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-muted-foreground text-sm outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Icon icon={all ? icons.chevronUp : icons.more} className="shrink-0 text-icon-muted" />
+                      {all ? "Show fewer" : `Show all ${rows.length} conversations`}
+                    </button>
+                  </li>
+                ) : null}
               </ul>
             </section>
           ) : null}

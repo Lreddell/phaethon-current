@@ -100,7 +100,7 @@ export function foldTitle(s: string): string {
 
 // ---- Layout ----------------------------------------------------------------------
 
-/** The most folders the sidebar lists, and the most conversations it lists under an open one; the folder panel has the rest. */
+/** The most folders the sidebar lists, and the most conversations it lists under an open one; "Show all" rows lead to the rest. */
 export const FOLDER_CAP = 3;
 export const CHAT_CAP = 3;
 
@@ -167,7 +167,7 @@ export type Item = {
   folder?: Notebook;
   thread?: ThreadRow;
   text?: string;
-  /** How many there are in all ("All 12 conversations", "All folders (5)"). */
+  /** How many there are in all ("Show all 12 conversations", "Show all 5 folders"). */
   count?: number;
 };
 

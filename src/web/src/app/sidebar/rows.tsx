@@ -1,16 +1,17 @@
-import { memo, useEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { Notebook } from "#shared/notebooks.ts";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { RowError } from "@/components/errors";
 import { toast } from "@/components/toast";
 import { Truncate } from "@/components/truncate";
+import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger } from "@/components/ui/combobox";
 import { MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger } from "@/components/ui/menu";
 import { SidebarMenuAction, SidebarMenuButton, SidebarMenuSkeleton, SidebarMenuTrail } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { useChats, useConvState, type ConvState } from "@/features/chat/store";
 import { FolderMark } from "@/features/folders/FolderControls";
-import { destination, EMPTY, expand, folderName, moveChat, showDialog, useFolders } from "@/features/folders/folders";
+import { destination, EMPTY, expand, folderKey, folderName, moveChat, showDialog, useFiling, useFolders } from "@/features/folders/folders";
 import { useRecording } from "@/features/record/session";
 import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
@@ -161,6 +162,12 @@ export function useSpaceFolders(space: string | null) {
   return useMemo(() => ({ items: (list?.items ?? EMPTY).filter((f) => !f.course || edu), chats: list?.chats, rows: list?.rows }), [list, edu]);
 }
 
+/** Opens a folder's page; with `all`, the page lists every conversation in it, not only the recent few. */
+export function openFolder(space: string, id: string, all = false) {
+  useFiling.setState({ listAll: all ? folderKey(space, id) : null });
+  void useNav.getState().newChat(space, id);
+}
+
 /** "Move to folder ›" with every folder (the conversation's own ticked), or a new folder to put it in when there are none yet. */
 function FolderItems({ space, thread, Item, Separator }: { space: string; thread: ThreadRow; Item: typeof MenuItem; Separator: typeof MenuSeparator }) {
   const folders = useSpaceFolders(space);
@@ -218,7 +225,7 @@ export function FolderMenuItems({ space, folder, home = false, Item, Separator }
   return (
     <>
       {home ? null : (
-        <Item onClick={() => void useNav.getState().newChat(space, folder.id)}>
+        <Item onClick={() => openFolder(space, folder.id)}>
           <Icon icon={icons.folderOpen} />
           Open
         </Item>
@@ -399,7 +406,7 @@ function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen, can
 
 /**
  * A chat folder's row: its name opens the folder's page, the chevron (or ← and →) opens and closes it
- * in place. The chevron sits at the row's end like other rows' trailing marks; on hover the "…" joins it.
+ * in place. The "…" and the chevron sit at the row's end on hover and focus, like a conversation's "…".
  */
 export function FolderRow({ itemKey, space, folder, open, active, page, menuOpen }: { itemKey: string; space: string; folder: Notebook; open: boolean; active: boolean; page: boolean; menuOpen: boolean }) {
   const list = useList();
@@ -413,37 +420,86 @@ export function FolderRow({ itemKey, space, folder, open, active, page, menuOpen
         aria-current={page ? "page" : undefined}
         aria-expanded={open}
         data-nav-row=""
-        onClick={() => void useNav.getState().newChat(space, folder.id)}
+        onClick={() => openFolder(space, folder.id)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
           e.preventDefault();
           expand(space, folder.id, e.key === "ArrowRight");
         }}
-        className="pr-7 group-hover/menu-item:pr-12 group-has-focus-visible/menu-item:pr-12 group-data-[keep=true]/menu-item:pr-12"
+        className="group-hover/menu-item:pr-12 group-has-focus-visible/menu-item:pr-12 group-data-[keep=true]/menu-item:pr-12"
       >
         <FolderMark folder={folder} />
         <Truncate lazy side="right" className="flex-1">
           {name}
         </Truncate>
       </SidebarMenuButton>
-      <div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
-        <MenuTrigger
-          handle={list.rowMenu}
-          payload={itemKey}
-          render={
-            <SidebarMenuAction
-              aria-label={`${name} actions`}
-              className="hidden group-hover/menu-item:inline-flex group-has-focus-visible/menu-item:inline-flex group-data-[keep=true]/menu-item:inline-flex"
-            />
-          }
-        >
+      {/* The "…" and the chevron show on hover and focus only, as other rows' actions do; at rest a folder row is its mark and name. */}
+      <SidebarMenuTrail keep={menuOpen}>
+        <MenuTrigger handle={list.rowMenu} payload={itemKey} render={<SidebarMenuAction aria-label={`${name} actions`} />}>
           <Icon icon={icons.more} />
         </MenuTrigger>
         <SidebarMenuAction tabIndex={-1} aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${name}`} onClick={() => expand(space, folder.id, !open)}>
-          <Icon icon={icons.chevronRight} className={cn("size-3 text-icon-muted transition-transform duration-150 ease-out-soft", open && "rotate-90")} />
+          <Icon icon={icons.chevronRight} className={cn("transition-transform duration-150 ease-out-soft", open && "rotate-90")} />
         </SidebarMenuAction>
-      </div>
+      </SidebarMenuTrail>
     </div>
+  );
+}
+
+/**
+ * "Show all 5 folders": the row under the folders the sidebar lists. It opens a searchable list of every
+ * folder beside it; choosing one opens that folder's page.
+ */
+export function AllFoldersRow({ space, count }: { space: string; count: number }) {
+  const folders = useSpaceFolders(space).items;
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <Combobox
+      items={folders}
+      autoHighlight
+      open={open}
+      onOpenChange={setOpen}
+      value={null}
+      itemToStringLabel={(f: Notebook) => folderName(f)}
+      isItemEqualToValue={(a: Notebook, b: Notebook) => a.id === b.id}
+      onValueChange={(f: Notebook | null) => {
+        if (!f) return;
+        setOpen(false);
+        openFolder(space, f.id);
+      }}
+    >
+      <ComboboxTrigger
+        ref={anchor}
+        // A combobox takes its name from a label, not its text.
+        aria-label={`Show all ${count} folders`}
+        // ↑/↓ move through the sidebar's rows, as on every other row; Enter and Space open the list.
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") e.preventBaseUIHandler();
+          else if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.preventBaseUIHandler();
+            setOpen(true);
+          }
+        }}
+        render={<SidebarMenuButton data-nav-row="" tone="muted" className="data-popup-open:bg-accent data-popup-open:text-foreground" />}
+      >
+        <Icon icon={icons.more} />
+        <span className="min-w-0 flex-1 truncate">Show all {count} folders</span>
+      </ComboboxTrigger>
+      <ComboboxPopup anchor={anchor} side="right" align="start" sideOffset={8} className="w-64">
+        <ComboboxSearchInput placeholder="Search folders" aria-label="Search folders" />
+        <ComboboxEmpty>No folders match</ComboboxEmpty>
+        <ComboboxList>
+          {(f: Notebook) => (
+            <ComboboxItem key={f.id} value={f} selectedFill={false}>
+              <FolderMark folder={f} />
+              <Truncate className="min-w-0 flex-1">{folderName(f)}</Truncate>
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
   );
 }
 

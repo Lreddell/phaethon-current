@@ -130,7 +130,7 @@ export function HeaderIconButton({ label, keys, onClick, children }: { label: st
 }
 
 /** What a tab shows: its glyph and name. A conversation's name is its title once the list has it; a new chat in a folder is the folder's page. */
-function useTabLabel(tab: OpenTab): { icon: ReactNode; label: string; space?: string } {
+function useTabLabel(tab: OpenTab): { icon: ReactNode; label: string; space?: string; page?: boolean } {
   const spaceName = useNav((s) => s.spaces.data?.find((x) => x.id === tab.space)?.name);
   const title = useNav((s) => (tab.kind === "chat" && tab.thread !== DRAFT ? s.threads[tab.space]?.data?.find((t) => t.id === tab.thread)?.title : undefined));
   const folderId = useFiling((s) => (tab.kind === "chat" && tab.thread === DRAFT ? s.drafts[tab.space] : undefined));
@@ -139,7 +139,7 @@ function useTabLabel(tab: OpenTab): { icon: ReactNode; label: string; space?: st
     const view = VIEWS.find((v) => v.id === tab.view)!;
     return { icon: <Icon icon={view.icon} />, label: view.label, space: spaceName };
   }
-  if (folder) return { icon: <FolderMark folder={folder} className="text-current" />, label: folderName(folder), space: spaceName };
+  if (folder) return { icon: <FolderMark folder={folder} className="text-current" />, label: folderName(folder), space: spaceName, page: true };
   return { icon: <Icon icon={tab.thread === DRAFT ? icons.newChat : icons.chat} />, label: tab.thread === DRAFT ? "New chat" : (title ?? "Conversation"), space: spaceName };
 }
 
@@ -187,7 +187,7 @@ function RecordTabIcon({ space, icon }: { space: string; icon: ReactNode }) {
 }
 
 function TabButton({ tab, active, last, only, closable }: { tab: OpenTab; active: boolean; last: boolean; only: boolean; closable: boolean }) {
-  const { icon, label, space } = useTabLabel(tab);
+  const { icon, label, space, page } = useTabLabel(tab);
   const activate = useNav((s) => s.activateTab);
   const close = useNav((s) => s.closeTab);
   const keep = useNav((s) => s.keepTab);
@@ -214,7 +214,8 @@ function TabButton({ tab, active, last, only, closable }: { tab: OpenTab; active
       }}
       icon={tab.kind === "view" && tab.view === "record" ? <RecordTabIcon space={tab.space} icon={icon} /> : icon}
       label={
-        <Truncate tooltip={space && space !== label ? `${label} · ${space}` : label} side="bottom" className={cn("min-w-0 flex-1", !tab.kept && "italic")}>
+        // A preview tab is in italics; a folder's page is a page, never a preview.
+        <Truncate tooltip={space && space !== label ? `${label} · ${space}` : label} side="bottom" className={cn("min-w-0 flex-1", !tab.kept && !page && "italic")}>
           {label}
         </Truncate>
       }

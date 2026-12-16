@@ -164,7 +164,7 @@ describe("folders", () => {
     expect(kinds(one(undefined))).toEqual(["label", "row:u"]);
   });
 
-  it("lists at most three folders: the current one, then the most recently used, in their own order, then All folders", () => {
+  it("lists at most three folders: the current one, then the most recently used, in their own order, then Show all folders", () => {
     const items = [folder("a", [], { used: 1 }), folder("b", [], { used: 5 }), folder("c", [], { used: 4 }), folder("d", [], { used: 3 }), folder("e", [], { used: 2 })];
     const l = one({ items, folded: false });
     expect(kinds(l)).toEqual(["label", "folder:b", "folder:c", "folder:d", "allFolders", "label", "row:u"]);
@@ -177,7 +177,7 @@ describe("folders", () => {
     expect(FOLDER_CAP).toBe(3);
   });
 
-  it("lists at most three conversations under an open folder, the open one among them, then All N conversations", () => {
+  it("lists at most three conversations under an open folder, the open one among them, then Show all N conversations", () => {
     const rows = Array.from({ length: 6 }, (_, i) => row(`c${i}`, NOW - i * 60_000));
     const l = one({ items: [folder("a", rows, { open: true, count: 9 })], folded: false });
     expect(kinds(l)).toEqual(["label", "folder:a", "row:c0", "row:c1", "row:c2", "allChats", "label", "row:u"]);

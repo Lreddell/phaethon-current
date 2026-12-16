@@ -5,9 +5,10 @@ import { expect, startCore, test, type Core } from "./core";
 
 /**
  * Chat folders in the sidebar: at most three folders and three conversations
- * each, the rest in the folder panel with search; a folder opens its home page,
- * where a new chat files into it; folders fold away again when you go
- * elsewhere, and the list holds still when you choose one.
+ * each, then a "Show all" row (every folder in a searchable list; every
+ * conversation on the folder's page); a folder opens its page, laid out as a
+ * new chat, where a new chat files into it; folders fold away again when you
+ * go elsewhere, and the list holds still when you choose one.
  */
 
 let core: Core | undefined;
@@ -55,6 +56,12 @@ function seed(home: string) {
 const nav = (page: Page) => page.getByRole("navigation", { name: "Spaces and conversations" });
 const folder = (page: Page, name: string) => nav(page).getByRole("button", { name, exact: true });
 const chat = (page: Page, i: number) => nav(page).getByRole("button", { name: new RegExp(`^${titles[i]} ${i}\\b`) });
+const allFolders = (page: Page, n: number) => nav(page).getByRole("combobox", { name: `Show all ${n} folders` });
+/** A folder's chevron shows on hover; this is the one to fold or unfold it with the pointer. */
+async function toggle(page: Page, name: string) {
+  await folder(page, name).hover();
+  await nav(page).getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${name}$`) }).click();
+}
 
 async function boot(page: Page, script?: object) {
   core = await startCore({ setup: seed, script });
@@ -71,22 +78,28 @@ test("the sidebar shows three folders and three conversations each; a folder ope
   await expect(folder(page, "Essays")).toBeVisible();
   await expect(folder(page, "Meetings")).toBeVisible();
   await expect(folder(page, "Trips")).toHaveCount(0);
-  await expect(n.getByRole("button", { name: "All folders (5)" })).toBeVisible();
+  await expect(allFolders(page, 5)).toBeVisible();
 
   // The open conversation's folder is open, three conversations in it, the open one included.
-  await expect(n.getByRole("button", { name: "Collapse Biology lab" })).toBeVisible();
+  await expect(folder(page, "Biology lab")).toHaveAttribute("aria-expanded", "true");
   await expect(chat(page, 0)).toBeVisible();
   await expect(chat(page, 3)).toBeVisible();
   await expect(chat(page, 6)).toBeVisible();
   await expect(chat(page, 9)).toHaveCount(0);
-  await expect(n.getByRole("button", { name: "All 4 conversations" })).toBeVisible();
+  await expect(n.getByRole("button", { name: "Show all 4 conversations" })).toBeVisible();
 
-  // The folder's name opens its home page; the chevron alone folds it.
+  // The folder's name opens its page: the folder as the heading, the composer, its three newest conversations.
   await folder(page, "Biology lab").click();
   await expect(page.getByRole("heading", { level: 1, name: "Biology lab" })).toBeVisible();
   await expect(folder(page, "Biology lab")).toHaveAttribute("aria-current", "page");
-  const list = page.getByRole("region", { name: "Conversations" });
-  await expect(list.getByRole("button")).toHaveCount(4);
+  // The folder's row is what is selected, not New chat, and its tab is a page, not an italic preview.
+  await expect(n.getByRole("button", { name: "New chat" })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("[data-tab] .italic")).toHaveCount(0);
+  const list = page.getByRole("region", { name: "Conversations in Biology lab" });
+  await expect(list.getByRole("button", { name: /^Cell respiration notes 0/ })).toBeVisible();
+  await expect(list.getByRole("button", { name: /^Sources to check 9/ })).toHaveCount(0);
+  await list.getByRole("button", { name: "Show all 4 conversations" }).click();
+  await expect(list.getByRole("button", { name: /^Sources to check 9/ })).toBeVisible();
 
   // A chat started here is filed into the folder.
   await page.getByRole("textbox", { name: "Message" }).fill("plan the next lab");
@@ -99,61 +112,75 @@ test("the sidebar shows three folders and three conversations each; a folder ope
     })
     .toBe(5);
   await expect(n.getByRole("button", { name: /^plan the next lab/ })).toBeVisible();
-  await expect(n.getByRole("button", { name: "All 5 conversations" })).toBeVisible();
+  await expect(n.getByRole("button", { name: "Show all 5 conversations" })).toBeVisible();
 });
 
-test("the folder panel searches folders and conversations, and closes back to where it opened", async ({ page }) => {
+test("show all opens a searchable list of every folder, and a folder's page with every conversation", async ({ page }) => {
   await boot(page);
   const n = nav(page);
-  const opener = n.getByRole("button", { name: "All folders (5)" });
-  await opener.click();
-  const panel = page.getByRole("region", { name: "All folders" });
-  await expect(panel).toBeVisible();
-  await expect(panel.getByRole("button", { name: /^Archive/ })).toBeVisible();
+  await allFolders(page, 5).click();
+  const search = page.getByRole("combobox", { name: "Search folders" });
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("option", { name: "Archive" })).toBeVisible();
+  await search.fill("tri");
+  await expect(page.getByRole("option", { name: "Trips" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Essays" })).toHaveCount(0);
+  await search.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Trips" })).toBeVisible();
+  // The folder just opened is listed, as the current one.
+  await expect(folder(page, "Trips")).toHaveAttribute("aria-current", "page");
 
-  const search = panel.getByRole("searchbox", { name: "Search folders and conversations" });
-  await search.fill("weekly");
-  await expect(panel.getByRole("button", { name: /^Weekly schedule 6/ })).toBeVisible();
-  await expect(panel.getByRole("button", { name: /^Essay feedback 1/ })).toHaveCount(0);
-  await search.fill("essays");
-  await expect(panel.getByRole("button", { name: /^Essay feedback 1/ })).toBeVisible();
-  await expect(panel.getByRole("button", { name: /^Weekly schedule 6/ })).toHaveCount(0);
-
-  // Escape clears the search first, then closes the panel.
+  // From the keyboard: ↑/↓ pass over the row like any other, Enter opens the list.
+  await folder(page, "Essays").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(allFolders(page, 5)).toBeFocused();
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await page.keyboard.press("ArrowUp");
+  await expect(allFolders(page, 5)).not.toBeFocused();
+  await allFolders(page, 5).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: "Archive" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(search).toHaveValue("");
-  await expect(panel).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
-  await expect(opener).toBeFocused();
 
-  // A folder's own "All" row opens the panel on that folder; choosing a conversation closes it.
-  await n.getByRole("button", { name: "All 4 conversations" }).click();
-  await expect(panel).toBeVisible();
-  await panel.getByRole("button", { name: /^Sources to check 9/ }).click();
-  await expect(panel).toHaveCount(0);
+  // Escape puts the list away and leaves focus on the row.
+  await allFolders(page, 5).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("option", { name: "Archive" })).toHaveCount(0);
+  await expect(allFolders(page, 5)).toBeFocused();
+
+  // A folder's own "Show all" lists every conversation on its page, the page already open or not.
+  await folder(page, "Biology lab").click();
+  const list = page.getByRole("region", { name: "Conversations in Biology lab" });
+  await expect(list.getByRole("button", { name: /^Sources to check 9/ })).toHaveCount(0);
+  await n.getByRole("button", { name: "Show all 4 conversations" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Biology lab" })).toBeVisible();
+  await expect(list.getByRole("button", { name: /^Sources to check 9/ })).toBeVisible();
+  await list.getByRole("button", { name: /^Sources to check 9/ }).click();
   await expect(page.locator("[data-slot=app-header]")).toContainText("Sources to check 9");
 });
 
 test("folders fold away when you go elsewhere, the top folder holds still, and the block folds", async ({ page }) => {
   await boot(page);
   const n = nav(page);
+  const expanded = (name: string) => expect(folder(page, name)).toHaveAttribute("aria-expanded", "true");
+  const folded = (name: string) => expect(folder(page, name)).toHaveAttribute("aria-expanded", "false");
   // The newest conversation is open, so its folder is open.
-  await expect(n.getByRole("button", { name: "Collapse Biology lab" })).toBeVisible();
+  await expanded("Biology lab");
 
   // Somewhere outside it: it folds.
   await chat(page, 2).click();
-  await expect(n.getByRole("button", { name: "Expand Biology lab" })).toBeVisible();
+  await folded("Biology lab");
 
   // Opened by hand, a folder stays open while you work inside it.
-  await n.getByRole("button", { name: "Expand Essays" }).click();
+  await toggle(page, "Essays");
   await chat(page, 1).click();
-  await expect(n.getByRole("button", { name: "Collapse Essays" })).toBeVisible();
+  await expanded("Essays");
   await chat(page, 5).click();
-  await expect(n.getByRole("button", { name: "Expand Essays" })).toBeVisible();
+  await folded("Essays");
 
   // With the second folder open, choosing the top one leaves it where it was.
-  await n.getByRole("button", { name: "Expand Essays" }).click();
+  await toggle(page, "Essays");
   const top = folder(page, "Biology lab");
   const before = await top.boundingBox();
   await top.click();

@@ -23,8 +23,8 @@ type State = {
   used: Record<string, number>;
   /** A folder (by `folderKey`) to scroll into view once the sidebar lists it. */
   reveal: string | null;
-  /** The panel of every folder beside the sidebar, and the folder it opened on. */
-  panel: { space: string; folder?: string } | null;
+  /** A folder (by `folderKey`) whose page lists every conversation, not only the recent few ("Show all" in the sidebar). */
+  listAll: string | null;
   drafts: Record<string, string>;
   destinations: Record<string, string>;
   recordRequests: Record<string, number>;
@@ -48,7 +48,7 @@ export const useFiling = create<State>(() => ({
   ask: {},
   ...readSaved(),
   reveal: null,
-  panel: null,
+  listAll: null,
   drafts: {},
   destinations: {},
   recordRequests: {},
@@ -92,8 +92,6 @@ export function destination(space: string, id: string) {
 export function draftFolder(space: string, id: string) {
   useFiling.setState((s) => ({ drafts: { ...s.drafts, [space]: id } }));
 }
-export const openPanel = (space: string, folder?: string) => useFiling.setState({ panel: { space, folder } });
-export const closePanel = () => useFiling.setState({ panel: null });
 
 /** Files a conversation in a folder ("" takes it out of its folder); the folder opens to show it. */
 export function moveChat(space: string, thread: string, folder: string): Promise<void> {

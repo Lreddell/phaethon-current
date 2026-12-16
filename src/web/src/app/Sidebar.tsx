@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { FolderDialogs } from "@/features/folders/FolderControls";
-import { closePanel, useFiling } from "@/features/folders/folders";
+import { useFiling } from "@/features/folders/folders";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { cleanMessage, FieldError, RowError } from "@/components/errors";
@@ -20,14 +20,12 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { errorText } from "@/lib/core";
-import { cn } from "@/lib/utils";
 import type { SpaceView } from "./api";
 import { keysFor, viewKeys } from "./shortcuts";
 import { NewSpaceDialog } from "./NewSpaceDialog";
 import { UpdatePill } from "./UpdatePill";
 import { FilterField, useThreadFilter } from "./sidebar/filter";
 import { foldTitle } from "./sidebar/layout";
-import { FolderPanel } from "./sidebar/folder-panel";
 import { RecordingMark, useRecordingPhase } from "./sidebar/rows";
 import { SpacesList, type SpacesListHandle } from "./sidebar/SpacesList";
 import { SpaceSwitcher } from "./sidebar/space-switcher";
@@ -144,6 +142,8 @@ function NewChatButton() {
   const newChat = useNav((s) => s.newChat);
   // A new chat that hasn't been sent yet lives here, not as a row under its space.
   const drafting = useNav((s) => !!s.activeSpace && s.open[s.activeSpace] === DRAFT && s.view === "chat" && s.settings === null);
+  // A new chat started in a folder is that folder's page, and its row in the sidebar is the one selected.
+  const inFolder = useFiling((s) => !!space && !!s.drafts[space]);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -151,7 +151,7 @@ function NewChatButton() {
           <button
             type="button"
             aria-label="New chat"
-            aria-pressed={drafting}
+            aria-pressed={drafting && !inFolder}
             aria-keyshortcuts={keysFor("newChat").aria}
             disabled={!space}
             onClick={() => space && void newChat(space).catch((e) => toast.error("Couldn’t start a new chat", errorText(e)))}
@@ -229,19 +229,10 @@ export function Sidebar() {
   const filterRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const onDelete = useCallback((space: string, thread: ThreadRow) => setDeleting({ space, thread }), []);
-  // The folder panel belongs to the space on show and to the sidebar being out.
-  const compact = useNav((s) => s.compact);
-  const out = useNav((s) => (s.compact ? s.peek : s.sidebarOpen));
-  const folderPanel = useFiling((s) => (s.panel && s.panel.space === active?.id ? s.panel.space : null));
-  useEffect(() => {
-    if (!out || !active) closePanel();
-  }, [out, active]);
   return (
     <Panel aria-label="Spaces and conversations" role="navigation">
       <SidebarRail />
-      {/* In a compact window the panel takes the floating sidebar's place; otherwise it slides out beside it. */}
-      {folderPanel ? <FolderPanel key={folderPanel} space={folderPanel} inline={compact} /> : null}
-      <div className={cn("flex min-h-0 flex-1 flex-col", folderPanel && compact && "hidden")}>
+      <div className="flex min-h-0 flex-1 flex-col">
       <div ref={panelRef} className="flex shrink-0 flex-col gap-(--pane-row-gap) px-2 pt-(--pane-top)">
         {list.length ? (
           <SpaceSwitcher onNewSpace={() => setCreating(true)} onDown={() => filterRef.current?.focus()} />
