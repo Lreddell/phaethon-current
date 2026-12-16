@@ -29,8 +29,9 @@ test("the theme is saved in the vault and applied", async ({ page }) => {
   await page.getByRole("button", { name: "Appearance" }).click();
   await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: /Dark/ }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
-  const settings = JSON.parse(fs.readFileSync(path.join(core.home, "Phaethon", "default", ".phaethon", "settings.json"), "utf8"));
-  expect(settings.appearance.theme).toBe("dark");
+  // The renderer applies the theme before the core finishes writing the vault.
+  const settings = path.join(core.home, "Phaethon", "default", ".phaethon", "settings.json");
+  await expect.poll(() => fs.existsSync(settings) && JSON.parse(fs.readFileSync(settings, "utf8")).appearance?.theme).toBe("dark");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("navigation", { name: "Spaces and conversations" })).toBeVisible();
 });
