@@ -17,6 +17,7 @@ import { isTest } from "../env.ts";
 
 export const SHORTCUTS_BIN = "/usr/bin/shortcuts";
 const MAX_OUTPUT = 20_000;
+const validName = (name: string) => name.length > 0 && name.length <= 200 && !/^-|[\x00-\x1f\x7f]/.test(name);
 
 export type ShortcutsSettings = { allowed: Record<string, string[]> };
 
@@ -44,7 +45,7 @@ export function setAllowedShortcuts(space: string, names: string[]): ShortcutsSe
 }
 
 export function allowedShortcuts(space: string): string[] {
-  return readShortcutsSettings().allowed[space] ?? [];
+  return shortcutsAvailable() ? (readShortcutsSettings().allowed[space] ?? []).filter(validName) : [];
 }
 
 const MAX_STREAM = 1024 * 1024;
@@ -96,14 +97,17 @@ const fake: Runner = async (args) => {
 
 let runner: Runner | undefined;
 const current = (): Runner => runner ?? (isTest() ? fake : run);
+export function shortcutsAvailable(): boolean {
+  return Boolean(runner) || isTest() || (process.platform === "darwin" && fs.existsSync(SHORTCUTS_BIN));
+}
 export function setShortcutsRunner(r: Runner | undefined): void {
   runner = r;
 }
 
-export async function listShortcuts(): Promise<string[]> {
-  const r = await current()(["list"], 20_000);
-  if (r.code !== 0) throw new Refusal(`Shortcuts couldn’t list your shortcuts: ${r.err.trim() || `exit ${r.code}`}`);
-  return r.out.split("\n").map((s) => s.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+export async function listShortcuts(signal?: AbortSignal): Promise<string[]> {
+  const r = await current()(["list"], 20_000, signal);
+  if (r.code !== 0) throw new Refusal("Phaethon couldn’t list shortcuts. Check the Shortcuts app and its permissions.");
+  return r.out.split("\n").map((s) => s.trim()).filter(validName).sort((a, b) => a.localeCompare(b));
 }
 
 export async function runShortcut(space: string, name: string, input: string, signal?: AbortSignal): Promise<string> {
