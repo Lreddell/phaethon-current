@@ -11,8 +11,15 @@ const setup = "Manage Claude connectors at " + PROVIDER_CONNECTOR_LINKS.claude +
 const definitions: ToolDef[] = [
   {
     name: "list_claude_connectors",
-    description: "List the provider-connected Claude services enabled for this space and their available read-only tools. Call this before using a Claude connector.",
-    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    description: "List the provider-connected Claude services enabled for this space and their available read-only tools. Call this before using a Claude connector. Pass nextOffset as offset for more connectors. For more tools, pass the connector ID and its nextToolOffset as toolOffset.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        connector: { type: "string", description: "Limit the result to this connector ID." },
+        offset: { type: "integer", minimum: 0, description: "Connector list offset." },
+        toolOffset: { type: "integer", minimum: 0, description: "Tool offset within the selected connector." },
+      },
+    },
   },
   {
     name: "read_claude_connector",
@@ -24,11 +31,13 @@ const definitions: ToolDef[] = [
   },
 ];
 
+const offset = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
 type Server = Awaited<ReturnType<typeof waitForClaudeServers>>[number];
 const readTools = (server: Server) => server.tools.filter((tool) => {
   const hints = connectorRecord(tool.annotations);
   return typeof tool.name === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)
-    && hints.readOnly === true && hints.destructive !== true;
+    && hints.readOnly === true && hints.destructive !== true && hints.destructiveHint !== true;
 });
 
 function qualifiedName(server: Server, toolName: string) {
@@ -46,12 +55,22 @@ export function claudeConnectorTools(ids: readonly string[], signal: AbortSignal
       const find = async (request: ConnectorRpc) =>
         (await waitForClaudeServers(request, deadline)).filter((server) => ids.includes(server.id) && server.status === "connected");
       const servers = await withProviderConnectors("claude", deadline, find, configDir);
-      if (name === "list_claude_connectors") return JSON.stringify({
-        connectors: servers.slice(0, 30).map((server) => ({
-          id: server.id, name: server.name,
-          tools: readTools(server).slice(0, 20).map((tool) => ({ name: tool.name, description: connectorLabel(tool.description, "") })),
-        })), setup,
-      });
+      if (name === "list_claude_connectors") {
+        const single = input.connector !== undefined;
+        const all = single ? servers.filter((server) => server.id === input.connector) : servers;
+        const start = single ? 0 : offset(input.offset);
+        const from = single ? offset(input.toolOffset) : 0;
+        const connectors = all.slice(start, start + 30).map((server) => {
+          const tools = readTools(server);
+          return {
+            id: server.id, name: server.name,
+            tools: tools.slice(from, from + 20).map((tool) => ({ name: tool.name, description: connectorLabel(tool.description, "") })),
+            nextToolOffset: from + 20 < tools.length ? from + 20 : undefined,
+          };
+        });
+        return JSON.stringify({ connectors, nextOffset: start + 30 < all.length ? start + 30 : undefined, setup });
+      }
+      if (name !== "read_claude_connector") throw new Error("Unknown Claude connector operation.");
       const chosen = servers.find((server) => server.id === input.connector);
       const tool = chosen && readTools(chosen).find((entry) => entry.name === input.tool);
       if (!chosen || typeof tool?.name !== "string") throw new Error("That read tool isn’t available in this space. " + setup);

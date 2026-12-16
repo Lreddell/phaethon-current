@@ -32,7 +32,7 @@ export async function codexCatalog(
   try {
     const runtime = connectorRecord(await request("app/installed", { forceRefresh: true }));
     if (!Array.isArray(runtime.apps)) throw new Error("Codex didn’t return its connected apps.");
-    const connectors = connectorRows(runtime.apps).flatMap((app) => app.callable === true && isCodexConnectorId(app.id)
+    const connectors = connectorRows(runtime.apps).flatMap((app) => app.callable === true && app.enabled !== false && isCodexConnectorId(app.id)
       ? [{ id: app.id, name: connectorLabel(app.runtimeName, app.id), available: true }] : []);
     return { connectors: connectors.sort((a, b) => a.name.localeCompare(b.name)) };
   } catch (error) {

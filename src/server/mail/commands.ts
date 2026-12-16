@@ -1,4 +1,4 @@
-import { commands, Refusal } from "../rpc/registry.ts";
+import { commands, messageOf, Refusal } from "../rpc/registry.ts";
 import { isValidSpaceId } from "../core/vault.ts";
 import { onStart, onStop } from "../lifecycle.ts";
 import { log } from "../log.ts";
@@ -21,7 +21,7 @@ import { cancelGraphSignIn, connectGraph, disconnectGraph, graphAccounts } from 
 import { gmailAuth } from "./google-auth.ts";
 import { standardsAuth, standardsPromptAvailable } from "./standards-auth.ts";
 import { standardsMailAccounts } from "./standards.ts";
-import { shortcutsAvailable } from "../shortcuts/shortcuts.ts";
+import { allowedShortcuts, listShortcuts, readShortcutsSettings, setAllowedShortcuts, shortcutsAvailable } from "../shortcuts/shortcuts.ts";
 import { host } from "../host.ts";
 import { IntegrationFailure, type Health } from "../integrations/registry.ts";
 import { authorizeIntegration } from "../integrations/policy.ts";
@@ -289,6 +289,15 @@ commands({
     return updateDraft(space, id, { body });
   },
 
+  shortcuts_get: async ({ space }: { space?: string }, ctx) => {
+    try { return { names: [...new Set(await listShortcuts(ctx.signal))], allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed }; }
+    catch (error) { return { names: [], error: messageOf(error), allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed }; }
+  },
+  shortcuts_allowed_set: ({ space, names }: { space: string; names: string[] }) => {
+    authorizeIntegration(shortcutsAvailable());
+    if (!isValidSpaceId(space)) throw new Refusal("That isn’t a space.");
+    return setAllowedShortcuts(space, Array.isArray(names) ? names.filter((name) => typeof name === "string") : []);
+  },
 });
 
 onStart("recover the outbox", () => {

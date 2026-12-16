@@ -24,6 +24,7 @@ import { type Crumb, CrumbContext } from "./ui";
 
 const CourseSettings = lazy(() => import("@/features/courses/CourseSettings").then((m) => ({ default: m.CourseSettings })));
 const NotificationsSection = lazy(() => import("./NotificationsSection").then((m) => ({ default: m.NotificationsSection })));
+const ConnectedApps = lazy(() => import("./life/ProviderConnectors").then((m) => ({ default: m.ConnectedApps })));
 const MemorySection = lazy(() => import("./life/MemorySection").then((m) => ({ default: m.MemorySection })));
 const PeopleSection = lazy(() => import("./life/PeopleSection").then((m) => ({ default: m.PeopleSection })));
 const MailSection = lazy(() => import("./life/MailSection").then((m) => ({ default: m.MailSection })));
@@ -214,12 +215,12 @@ function Body({ section }: { section: SettingsSection }) {
   switch (section) {
     case "privacy":
       return <PrivacySection />;
+    case "desktop":
+      return <Suspense fallback={null}><DesktopSection /></Suspense>;
     case "general":
       return <GeneralSection />;
     case "calendar":
       return <Suspense fallback={null}><CalendarSection /></Suspense>;
-    case "desktop":
-      return <Suspense fallback={null}><DesktopSection /></Suspense>;
     case "models":
     case "providers":
     case "agents":
@@ -252,6 +253,7 @@ function Body({ section }: { section: SettingsSection }) {
       const S = { memory: MemorySection, people: PeopleSection, mail: MailSection, messages: MessagesSection, automations: AutomationsSection }[section];
       return (
         <Suspense fallback={null}>
+          {section === "mail" && <ConnectedApps />}
           <S />
         </Suspense>
       );

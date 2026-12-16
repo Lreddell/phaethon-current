@@ -11,7 +11,7 @@ import { AccessPicker } from "@/features/courses/components/AccessPicker";
 import { Channel, invoke } from "@/lib/core";
 import { ServiceHeader, ServicePanel, type ServiceStatus } from "../ServiceDisclosure";
 import { EmptyRow, Loader, Row, SettingsGroup, useLoad } from "../ui";
-import { SpaceSelect, type SpaceLite } from "./shared";
+import { SpaceSelect, useSpaceList, type SpaceLite } from "./shared";
 
 const providers = [
   { id: "codex", name: "ChatGPT", agent: "Codex", manage: "Manage ChatGPT apps in Codex", action: "Open ChatGPT apps" },
@@ -119,7 +119,7 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
                 description={loading ? "Checking " + provider.name + "…" : provider.id === "claude" ? "Allow tools the connector reports as read-only in this Space." : "Choose what " + provider.agent + " can read in this Space."}>
                 {items.length ? (
                   <AccessPicker items={items} all={ids} some={[]} onToggle={(id, on) => void update(id, on)} search="Search connected apps" empty="No connected apps match."
-                    trigger={<Button size="xs" variant="ghost" disabled={loading || !!error} aria-label="Choose connected apps">
+                    trigger={<Button size="xs" variant="ghost" disabled={loading || saving || !!error} aria-label="Choose connected apps">
                       {chosen[0]?.icon}
                       <span className="max-w-32 truncate">{chosen.length === 1 ? chosen[0].label : chosen.length ? chosen.length + " allowed" : "Choose apps"}</span>
                       <Icon icon={icons.chevronsUpDown} />
@@ -167,6 +167,11 @@ function GeminiService({ open, onToggle }: { open: boolean; onToggle: () => void
       </ServicePanel>
     </div>
   );
+}
+
+export function ConnectedApps() {
+  const spaces = useSpaceList();
+  return <ProviderConnectors spaces={spaces} />;
 }
 
 export function ProviderConnectors({ spaces, calendarOnly = false }: { spaces: SpaceLite[]; calendarOnly?: boolean }) {

@@ -12,13 +12,13 @@ import { SHORTCUT_INPUT_LIMIT } from "../shared/workflows.ts";
 import { BackgroundLauncher } from "./background-launcher.ts";
 import { explorerArguments, forwardedExplorerArguments } from "./explorer-arguments.ts";
 import { ExplorerLink } from "./explorer-link.ts";
-import { askMailCredential, mailPromptAvailable } from "./mail-credential.ts";
 import { createTray } from "./tray.ts";
 import { desktopStatus, describeStatus, windowsOverlay } from "./windows-status.ts";
 import { startCore, type CoreProcess } from "./core-process.ts";
 import { loadSignInPage } from "./sign-in-load.ts";
 import { inspectSignInPage, keepSessionCookies } from "./sign-in-session.ts";
 import { updateCheck, updateDownload, updateInstall } from "./updater.ts";
+import { askMailCredential, mailPromptAvailable } from "./mail-credential.ts";
 import { knownAppIcon } from "./app-icons.ts";
 import { keepWindowState, loadWindowState } from "./window-state.ts";
 
@@ -469,13 +469,14 @@ async function handle(op: HostOp): Promise<unknown> {
   switch (op.op) {
     case "backgroundLauncher":
       return launcher.configure(op.action);
+    case "desktopFlowAvailable":
+      return process.platform === "win32" && !!app.getApplicationNameForProtocol("ms-powerautomate://");
+    case "desktopFlowLaunch":
+      if (process.platform !== "win32") throw new Error("Power Automate for desktop requires Windows.");
+      await shell.openExternal(desktopFlowRunUrl(op.environmentId, op.workflowId, op.runId));
+      return null;
     case "explorerLink":
       return explorer.change(op.action);
-    case "mailCredentialAvailable":
-      return !captureTo && mailPromptAvailable();
-    case "mailCredential":
-      if (!mainWindow?.isVisible() || captureTo) throw new Error("Open the Phaethon window to connect a mail account.");
-      return askMailCredential(op.user, op.server, op.method, op.ticket, mainWindow.getNativeWindowHandle());
     case "confirmShortcut": {
       if (process.platform !== "darwin" || captureTo || !mainWindow?.isVisible() || mainWindow.isMinimized())
         throw new Error("Open Phaethon to review this shortcut.");
@@ -521,14 +522,6 @@ async function handle(op: HostOp): Promise<unknown> {
     case "revealPath":
       shell.showItemInFolder(op.path);
       return null;
-    case "knownAppIcon":
-      return knownAppIcon(op.app);
-    case "desktopFlowAvailable":
-      return process.platform === "win32" && !!app.getApplicationNameForProtocol("ms-powerautomate://");
-    case "desktopFlowLaunch":
-      if (process.platform !== "win32") throw new Error("Power Automate for desktop requires Windows.");
-      await shell.openExternal(desktopFlowRunUrl(op.environmentId, op.workflowId, op.runId));
-      return null;
     case "microphoneGrant":
       if (!mainWindow?.isFocused() || !mainWindow.isVisible() || captureTo || !/^[0-9a-f-]{36}$/i.test(op.id))
         throw new Error("Bring Phaethon to the front before recording.");
@@ -541,6 +534,13 @@ async function handle(op: HostOp): Promise<unknown> {
       if (!isSafeExternal(op.url)) throw new Error("Only web and mail links open outside Phaethon.");
       await shell.openExternal(op.url);
       return null;
+    case "mailCredentialAvailable":
+      return !captureTo && mailPromptAvailable();
+    case "mailCredential":
+      if (!mainWindow?.isVisible() || captureTo) throw new Error("Open the Phaethon window to connect a mail account.");
+      return askMailCredential(op.user, op.server, op.method, op.ticket, mainWindow.getNativeWindowHandle());
+    case "knownAppIcon":
+      return knownAppIcon(op.app);
     case "windowOpen": {
       const visible = op.show !== false;
       const window = new BrowserWindow({
@@ -843,7 +843,9 @@ async function acceptExplorerSelection(selection: NonNullable<ReturnType<typeof 
   core.emit({ kind: "explorerSelection", ...selection });
 }
 
-if (hasSingleInstanceLock) {
+if (hasSingleInstanceLock && scheduledLaunch && !launcher.optedIn()) {
+  app.quit();
+} else if (hasSingleInstanceLock) {
   // The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
   // window's own frame may ask.
   ipcMain.on("phaethon:recording", (event, active: unknown) => {
@@ -875,7 +877,6 @@ if (hasSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    if (scheduledLaunch && !launcher.optedIn()) { app.quit(); return; }
     lockPermissions(session.defaultSession, APP_PERMISSIONS, true);
     core = await startCore({
       entry: path.join(distDir, "server", "main.mjs"),

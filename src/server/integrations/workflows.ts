@@ -4,9 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { WorkflowPlatform, WorkflowRegistration, WorkflowRun, WorkflowSelection, WorkflowView } from "../../shared/workflows.ts";
 import { realpath } from "../core/fsx.ts";
 import { host } from "../host.ts";
-import { commands, messageOf, Refusal } from "../rpc/registry.ts";
-import { isValidSpaceId } from "../core/vault.ts";
-import { allowedShortcuts, listShortcuts, readShortcutsSettings, setAllowedShortcuts, shortcutsAvailable } from "../shortcuts/shortcuts.ts";
+import { commands, Refusal } from "../rpc/registry.ts";
+import { shortcutsAvailable } from "../shortcuts/shortcuts.ts";
 import { authorizeIntegration } from "./policy.ts";
 import { nativeEnvironment, runNative, windowsPowerShell } from "./native-process.ts";
 import { Providers } from "./registry.ts";
@@ -104,15 +103,6 @@ async function run(id: string, digest: string, raw: unknown, requester: AbortSig
 }
 
 commands({
-  shortcuts_get: async ({ space }: { space?: string }, ctx) => {
-    try { return { names: [...new Set(await listShortcuts(ctx.signal))], allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed }; }
-    catch (error) { return { names: [], error: messageOf(error), allowed: space ? allowedShortcuts(space) : readShortcutsSettings().allowed }; }
-  },
-  shortcuts_allowed_set: ({ space, names }: { space: string; names: string[] }) => {
-    authorizeIntegration(shortcutsAvailable());
-    if (!isValidSpaceId(space)) throw new Refusal("That isn’t a space.");
-    return setAllowedShortcuts(space, Array.isArray(names) ? names.filter((name) => typeof name === "string") : []);
-  },
   workflows_get: view,
   workflow_choose: (_, ctx) => choose(ctx.signal),
   workflow_register: ({ token }: { token: unknown }) => register(token),

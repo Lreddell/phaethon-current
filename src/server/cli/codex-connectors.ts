@@ -25,7 +25,7 @@ export async function codexConnectorConfig(request: ConnectorRpc, ids: readonly 
     const id = app.id;
     if (typeof id !== "string" || !ids.includes(id)) continue;
     const old = connectorRecord(existing[id]);
-    if (old.enabled === false || (existing[id] === undefined && defaults.enabled === false)) continue;
+    if (app.enabled === false || app.callable === false || (old.enabled ?? defaults.enabled) === false) continue;
     const oldTools = connectorRecord(old.tools);
     const promptsByLink = Object.values(connectorRecord(old.links))
       .some((link) => connectorRecord(link).default_tools_approval_mode === "prompt");
@@ -34,10 +34,10 @@ export async function codexConnectorConfig(request: ConnectorRpc, ids: readonly 
     );
     for (const tool of connectorRows(app.toolSummaries)) {
       if (typeof tool.name !== "string" || !tool.name || tool.name.length > 512
-        || tool.isReadOnly !== true || tool.isEnabled === false) continue;
+        || tool.isReadOnly !== true || tool.isDestructive === true || tool.isEnabled === false) continue;
       const titleSetting = typeof tool.title === "string" ? oldTools[tool.title] : undefined;
       const oldTool = connectorRecord(oldTools[tool.name] ?? titleSetting);
-      if (oldTool.enabled === false || (oldTool.enabled !== true && old.default_tools_enabled === false)) continue;
+      if (oldTool.enabled === false || (oldTool.enabled !== true && (old.default_tools_enabled ?? defaults.default_tools_enabled) === false)) continue;
       const prompt = oldTool.approval_mode === "prompt" || promptsByLink
         || old.default_tools_approval_mode === "prompt" || defaults.default_tools_approval_mode === "prompt";
       tools.set(tool.name, { enabled: true, approval_mode: prompt ? "prompt" : "writes" });

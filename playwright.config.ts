@@ -10,8 +10,8 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
-  // Windows CI can exhaust Chromium's network buffers; on macOS, a second browser
-  // competes with the sidebar's frame-timing check. Keep those CI runs isolated.
+  // Avoid concurrent Electron downloads on fresh macOS workers and Chromium
+  // network buffer exhaustion on Windows. Keep both CI shards on each OS.
   workers: process.env.CI && (process.platform === "win32" || process.platform === "darwin") ? 1 : 2,
   reporter: [["list"]],
   use: {

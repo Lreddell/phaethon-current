@@ -36,7 +36,6 @@ import { cn } from "@/lib/utils";
 import { ServiceHeader, ServicePanel } from "../ServiceDisclosure";
 import { EmptyRow, Field, Loader, Row, RowDetail, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
 import { SmallSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
-import { ProviderConnectors } from "./ProviderConnectors";
 import { ShortcutsGroup } from "./ShortcutsGroup";
 
 /**
@@ -379,7 +378,6 @@ export function MailSection() {
   const accounts = state.data?.settings.known.filter((account) => enabled.has(account.app)) ?? [];
   return (
     <>
-      <ProviderConnectors spaces={spaces} />
       <MailApps state={state} />
 
       {state.data && enabled.size > 0 ? <AccountsGroup view={state.data} accounts={accounts} state={state} spaces={spaces} /> : null}
