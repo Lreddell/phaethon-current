@@ -11,6 +11,8 @@ import { startCore, type CoreProcess } from "./core-process.ts";
 import { loadSignInPage } from "./sign-in-load.ts";
 import { inspectSignInPage, keepSessionCookies } from "./sign-in-session.ts";
 import { updateCheck, updateDownload, updateInstall } from "./updater.ts";
+import { askMailCredential, mailPromptAvailable } from "./mail-credential.ts";
+import { knownAppIcon } from "./app-icons.ts";
 import { keepWindowState, loadWindowState } from "./window-state.ts";
 
 /**
@@ -492,6 +494,13 @@ async function handle(op: HostOp): Promise<unknown> {
       if (!isSafeExternal(op.url)) throw new Error("Only web and mail links open outside Phaethon.");
       await shell.openExternal(op.url);
       return null;
+    case "mailCredentialAvailable":
+      return !captureTo && mailPromptAvailable();
+    case "mailCredential":
+      if (!mainWindow?.isVisible() || captureTo) throw new Error("Open the Phaethon window to connect a mail account.");
+      return askMailCredential(op.user, op.server, op.method, op.ticket, mainWindow.getNativeWindowHandle());
+    case "knownAppIcon":
+      return knownAppIcon(op.app);
     case "windowOpen": {
       const visible = op.show !== false;
       const window = new BrowserWindow({
