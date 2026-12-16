@@ -6,6 +6,7 @@ import { Refusal } from "../rpc/registry.ts";
 import { canSee, findByHandle, findPeople, handleKey, type Person } from "../people/people.ts";
 import { contactName } from "./contacts.ts";
 import { listChats, MessagesAccessError, openMessagesDb, type ChatRow } from "./db.ts";
+import { messagesHere } from "./here.ts";
 
 /**
  * Who may read and text whom: `<vault>/.phaethon/messages.json`.
@@ -71,7 +72,7 @@ export function updateMessagesSettings(f: (s: MessagesSettings) => void): Messag
 
 /** Whether Messages can be read on this computer at all, and why not. */
 export function messagesStatus(): { ok: boolean; reason?: string; fullDiskAccess?: boolean } {
-  if (process.platform !== "darwin" && !process.env.PHAETHON_MESSAGES_DB) return { ok: false, reason: "Messages can only be read on a Mac." };
+  if (!messagesHere()) return { ok: false, reason: "Messages can only be read on a Mac." };
   try {
     openMessagesDb().close();
     return { ok: true };

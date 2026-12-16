@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { api } from "@/app/api";
+import { useMessagesHere } from "@/app/core-info";
 import { HeaderTitle } from "@/app/Header";
 import { type SettingsSection, useNav } from "@/app/store";
 import { Icon, type IconData } from "@/components/icon";
@@ -61,6 +62,12 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "about", label: "About", icon: icons.info, group: "Phaethon" },
 ];
 
+/** The sections this computer has: Messages only where the core can read the Messages app (a Mac). */
+function useSections(): typeof SECTIONS {
+  const messages = useMessagesHere();
+  return messages ? SECTIONS : SECTIONS.filter((s) => s.id !== "messages");
+}
+
 type Marker = { kind: "dot"; tone: "success" | "warning" | "info"; label: string } | { kind: "count"; text: string };
 
 /**
@@ -118,7 +125,8 @@ function MarkerView({ m }: { m: Marker | undefined }) {
 function Nav({ section, markers, onReset }: { section: SettingsSection; markers: Partial<Record<SettingsSection, Marker>>; onReset: () => void }) {
   const close = useNav((s) => s.closeSettings);
   const open = useNav((s) => s.openSettings);
-  const groups = [...new Set(SECTIONS.map((s) => s.group))];
+  const sections = useSections();
+  const groups = [...new Set(sections.map((s) => s.group))];
   return (
     <nav aria-label="Settings" className="hidden w-52 shrink-0 flex-col overflow-y-auto border-r px-3 pt-(--pane-top) pb-3 @2xl/settings:flex @5xl/settings:w-64">
       <button
@@ -140,7 +148,7 @@ function Nav({ section, markers, onReset }: { section: SettingsSection; markers:
               <h2 id={groupId} className="flex h-7 items-center px-2 type-label">
                 {g}
               </h2>
-              {SECTIONS.filter((s) => s.group === g).map((s) => {
+              {sections.filter((s) => s.group === g).map((s) => {
                 const active = s.id === section;
                 return (
                   <button
@@ -176,8 +184,9 @@ function Nav({ section, markers, onReset }: { section: SettingsSection; markers:
 function SectionBar({ section, markers, onReset }: { section: SettingsSection; markers: Partial<Record<SettingsSection, Marker>>; onReset: () => void }) {
   const close = useNav((s) => s.closeSettings);
   const open = useNav((s) => s.openSettings);
-  const groups = [...new Set(SECTIONS.map((s) => s.group))];
-  const meta = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]!;
+  const sections = useSections();
+  const groups = [...new Set(sections.map((s) => s.group))];
+  const meta = sections.find((s) => s.id === section) ?? sections[0]!;
   return (
     <nav aria-label="Settings" className="flex items-center gap-1 @2xl/settings:hidden">
       <Button size="icon-sm" variant="ghost-muted" aria-label="Back" onClick={close}>
@@ -195,7 +204,7 @@ function SectionBar({ section, markers, onReset }: { section: SettingsSection; m
               {i > 0 ? <MenuSeparator /> : null}
               <MenuGroup>
                 <MenuGroupLabel>{g}</MenuGroupLabel>
-                {SECTIONS.filter((s) => s.group === g).map((s) => (
+                {sections.filter((s) => s.group === g).map((s) => (
                   <MenuItem key={s.id} aria-current={s.id === section ? "page" : undefined} onClick={() => (s.id === section ? onReset() : open(s.id))}>
                     <Icon icon={s.icon} />
                     <span className={cn("flex-1", s.id === section && "font-medium")}>{s.label}</span>
@@ -267,12 +276,15 @@ function Body({ section }: { section: SettingsSection }) {
 
 export function SettingsView() {
   const rawSection = useNav((s) => s.settings) ?? "general";
-  const section: SettingsSection = rawSection === "providers" || rawSection === "agents" ? "models" : rawSection;
+  const asked: SettingsSection = rawSection === "providers" || rawSection === "agents" ? "models" : rawSection;
+  const sections = useSections();
+  // A section this computer doesn't have (Messages off a Mac) opens General instead.
+  const section: SettingsSection = sections.some((s) => s.id === asked) ? asked : "general";
   const [crumb, setCrumb] = useState<Crumb>(null);
   // Clicking the section you are in brings back its root view (a space's detail closes).
   const [reset, setReset] = useState(0);
   const markers = useMarkers(section);
-  const meta = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]!;
+  const meta = sections.find((s) => s.id === section) ?? sections[0]!;
   const title = (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center">
       <ol className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap">
