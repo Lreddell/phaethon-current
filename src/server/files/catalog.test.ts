@@ -2,11 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tempHome } from "../../../tests/harness.ts";
+import { realpath } from "../core/fsx.ts";
 import { catalogItem, searchFileCatalog, searchNativeFiles, spotlightSearchQuery, windowsSearchQuery, type NativeIndex } from "./catalog.ts";
 
 const env = tempHome("phaethon-file-catalog-");
-const root = path.join(fs.realpathSync(env.home), "space");
-const outside = path.join(fs.realpathSync(env.home), "outside");
+const root = path.join(realpath(env.home), "space");
+const outside = path.join(realpath(env.home), "outside");
 const file = path.join(root, "notes", "Résumé.txt");
 const settings = { dir: root, prefix: "shared/", skipRootCourses: true, skip: (relative: string) => relative === "private" };
 
@@ -40,7 +41,7 @@ describe("file catalog", () => {
   });
 
   it("normalizes the granted root while skipping links inside it", async () => {
-    const alias = path.join(fs.realpathSync(env.home), "space-alias");
+    const alias = path.join(realpath(env.home), "space-alias");
     fs.symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
     await expect(searchFileCatalog(() => [{ ...settings, dir: alias }], "résumé")).resolves.toMatchObject({
       items: [{ path: "shared/notes/Résumé.txt" }],
@@ -68,7 +69,7 @@ describe("file catalog", () => {
     expect(find).not.toHaveBeenCalled();
 
     // Create > 100 matching files to trigger local walk truncation.
-    const big = path.join(fs.realpathSync(env.home), "big-space");
+    const big = path.join(realpath(env.home), "big-space");
     fs.mkdirSync(big, { recursive: true });
     for (let i = 0; i < 105; i++) fs.writeFileSync(path.join(big, `lecture_${String(i).padStart(3, "0")}.txt`), "x");
     const extra = path.join(big, "lecture_newest.txt");
@@ -80,14 +81,14 @@ describe("file catalog", () => {
     const truncatedIndex: NativeIndex = { id: "spotlight", installed: () => true, find: truncatedFind };
     const result = await searchFileCatalog(() => [{ dir: big, prefix: "" }], "lecture_", undefined, truncatedIndex);
     expect(truncatedFind).toHaveBeenCalledTimes(1);
-    expect(truncatedFind.mock.calls[0]![0]).toBe(fs.realpathSync(big));
+    expect(truncatedFind.mock.calls[0]![0]).toBe(realpath(big));
     expect(result.providers).toEqual(["local", "spotlight"]);
     expect(result.truncated).toBe(true);
     expect(result.items[0]!.path).toBe("lecture_newest.txt");
   });
 
   it("canonicalizes symlinked roots in searchNativeFiles and supports underscores for Spotlight", async () => {
-    const alias = path.join(fs.realpathSync(env.home), "space-native-alias");
+    const alias = path.join(realpath(env.home), "space-native-alias");
     fs.symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
     const underFile = path.join(root, "notes", "week_1_notes.txt");
     fs.writeFileSync(underFile, "week 1");
