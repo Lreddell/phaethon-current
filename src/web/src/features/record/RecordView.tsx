@@ -78,6 +78,7 @@ export function RecordView({ space }: { space: SpaceView }) {
   const folder = chosen?.id ?? "";
   const setup = useQuery(SPEECH_STATUS, speechStatus);
   const phase = useRecording((s) => s.phase);
+  const dictating = useRecording((s) => !!s.dictation);
   const info = useRecording((s) => s.info);
   const elapsed = useRecording((s) => s.elapsed);
   const progress = useRecording((s) => s.progress);
@@ -125,7 +126,9 @@ export function RecordView({ space }: { space: SpaceView }) {
             <Button size="icon-sm" variant="ghost-muted" aria-label="New recording folder" title="New folder" onClick={() => showDialog({ type: "edit", space: id, select: true })}><Icon icon={icons.folderAdd} /></Button>
           </div>}
         </div>
-        {other ? (
+        {dictating ? (
+          <p role="status" className="py-8 text-center text-muted-foreground">Finishing chat dictation…</p>
+        ) : other ? (
           <div className="flex flex-col items-center gap-4 py-8"><p className="type-heading">A recording is open in another space.</p>
             <Button onClick={() => useNav.getState().selectSpace(info.space, "record")}>Return to recording</Button>
           </div>

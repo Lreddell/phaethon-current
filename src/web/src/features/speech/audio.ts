@@ -1,4 +1,4 @@
-import { SPEECH_SAMPLE_RATE, SPEECH_MAX_SECONDS } from "#shared/speech";
+import { SPEECH_SAMPLE_RATE } from "#shared/speech";
 
 export function pcmWav(samples: Float32Array): Blob {
   const data = new DataView(new ArrayBuffer(44 + samples.length * 2));
@@ -20,20 +20,4 @@ export function pcmWav(samples: Float32Array): Blob {
     data.setInt16(44 + i * 2, sample < 0 ? sample * 32768 : sample * 32767, true);
   }
   return new Blob([data.buffer], { type: "audio/wav" });
-}
-
-export async function speechWav(recording: Blob): Promise<Blob> {
-  if (!recording.size) throw new Error("The recording was empty. Try speaking after the recording indicator appears.");
-  const decode = new AudioContext();
-  try {
-    const input = await decode.decodeAudioData(await recording.arrayBuffer());
-    const length = Math.min(SPEECH_SAMPLE_RATE * SPEECH_MAX_SECONDS, Math.ceil(input.duration * SPEECH_SAMPLE_RATE));
-    const sampler = new OfflineAudioContext(1, length, SPEECH_SAMPLE_RATE);
-    const source = sampler.createBufferSource();
-    source.buffer = input;
-    source.connect(sampler.destination);
-    source.start();
-    const mono = await sampler.startRendering();
-    return pcmWav(mono.getChannelData(0));
-  } finally { await decode.close().catch(() => {}); }
 }
