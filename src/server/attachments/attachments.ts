@@ -7,6 +7,7 @@ import { components, lstatOrNull } from "../core/fsx.ts";
 import { cleanRel, resolveIn } from "../core/resolve.ts";
 import { ATTACHMENT_TYPE, LEGACY_ATTACHMENT_TYPE, type Block, type Role } from "../core/thread.ts";
 import { spaceDir } from "../core/vault.ts";
+import { zipPreview } from "./zip-preview.ts";
 import { docxText } from "./docx.ts";
 
 /**
@@ -147,8 +148,9 @@ function prepare(u: Upload): Ready {
       return ready(DOCX_TYPE, bytes);
     }
     default:
-      if (!isText(bytes)) throw new Error("it isn’t a kind of file Phaethon can read. Attach images, PDFs, Word documents (.docx) or text files");
-      if (bytes.length > MAX_TEXT) throw tooBig("1 MB for text files");
+      if (bytes.length > MAX_TOTAL) throw tooBig("30 MB per message");
+      if (extension(u.name) === "zip" || u.mediaType === "application/zip") return ready("application/zip", bytes);
+      if (bytes.length > MAX_TEXT || !isText(bytes)) return ready("application/octet-stream", bytes);
       return ready("text/plain", bytes);
   }
 }
@@ -397,6 +399,13 @@ function expandOne(dir: string, b: Block, sees: Sight): Block {
   let real: string;
   try {
     real = resolveIn(dir, p, true);
+    if (mediaType === "application/octet-stream" || mediaType === "application/zip") {
+      const stat = fs.statSync(real);
+      if (!stat.isFile()) return missing();
+      const label = "Attached file " + JSON.stringify(p) + " (" + stat.size + " bytes).";
+      const preview = mediaType === "application/zip" && stat.size <= MAX_TOTAL ? zipPreview(fs.readFileSync(real)) : "";
+      return { type: "text", text: label + (preview ? "\n" + preview : " Stored in the space. Contents were not sent to the model.") };
+    }
     bytes = fs.readFileSync(real);
   } catch {
     return missing();
