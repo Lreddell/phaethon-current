@@ -3,7 +3,7 @@ import { commands, Refusal, type CallContext } from "../rpc/registry.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { host } from "../host.ts";
 import { onStart, onStop } from "../lifecycle.ts";
-import { runCount } from "../core/runs.ts";
+import { onRunCountChange, runCount } from "../core/runs.ts";
 import { listSpaces } from "../spaces/meta.ts";
 import { listDrafts, onDraftChange, stopSend } from "../mail/outbox.ts";
 import { formatWhen, mutateItems } from "../memory/items.ts";
@@ -156,6 +156,7 @@ commands({
 });
 
 let tick: NodeJS.Timeout | undefined;
+let stopWatchingRuns: (() => void) | undefined;
 
 onStart("background: menu bar and notifications", () => {
   host().on((event) => {
@@ -177,6 +178,8 @@ onStart("background: menu bar and notifications", () => {
       pushTray();
     }
   });
+  // The window close handler needs current counts even for replies shorter than a tick.
+  stopWatchingRuns = onRunCountChange(pushTray);
   onDraftChange(() => pushTray());
   pushTray();
   // Fast refresh while replies/sends/jobs are active; lightweight 60 s cadence while idle.
@@ -191,5 +194,6 @@ onStart("background: menu bar and notifications", () => {
 });
 
 onStop("background: stop the menu's clock", () => {
+  stopWatchingRuns?.();
   if (tick) clearInterval(tick);
 });
