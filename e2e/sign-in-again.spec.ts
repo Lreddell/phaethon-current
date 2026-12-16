@@ -203,9 +203,17 @@ test("a course site's session is renewed in a hidden window, and the school's si
     await expect(core(page, "lms_courses", { connection: connection.id })).rejects.toThrow(/signed ?out/i);
     await openCourseSettings(page);
     const restarted = await windowCounts(app);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    // Out of sight while it signs in by itself: the dialog says so, and no window comes up.
-    await expect(page.getByRole("dialog").getByText(/^Signing in to /)).toBeVisible();
+    // A remembered login can complete between Playwright polls. Let the school
+    // return its ticket only after we have observed the pending dialog.
+    let release!: () => void;
+    sso.beforeReturn = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await expect(page.getByRole("dialog").getByText(/^Signing in to /)).toBeVisible();
+    } finally {
+      release();
+      delete sso.beforeReturn;
+    }
     await expect(page.getByText(/^Connected to /)).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(sso.passwords).toBe(passwords);

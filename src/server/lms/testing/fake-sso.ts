@@ -28,6 +28,8 @@ export type FakeSso = {
   consent: boolean;
   /** The school's login page never answers. */
   hang: boolean;
+  /** Hold a remembered login until the UI has shown its pending state. */
+  beforeReturn?: Promise<void>;
   /** Canvas says who is signed in, then answers every other API request as signed out. */
   alwaysSignedOut: boolean;
   /** Who Canvas says is signed in. */
@@ -116,6 +118,7 @@ export async function serveSso(): Promise<FakeSso> {
           );
         }
         if (sso.consent) return page("Before you continue", `<p>Canvas wants to know who you are.</p><a id="continue" href="/cas/continue?${q}">Continue</a>`);
+        if (sso.beforeReturn) return sso.beforeReturn.then(() => back(service));
         return back(service);
       }
       case "/duo/approve": {
