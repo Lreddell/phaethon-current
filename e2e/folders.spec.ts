@@ -119,6 +119,9 @@ test("the sidebar shows all folders and three conversations each; a folder opens
 test("folder search opens any folder, and Show all opens its page with every conversation", async ({ page }) => {
   await boot(page);
   const n = nav(page);
+  const heading = n.getByRole("button", { name: "Folders", exact: true });
+  await heading.click();
+  await expect(heading).toHaveAttribute("aria-expanded", "false");
   await findFolder(page).click();
   const search = page.getByRole("combobox", { name: "Search folders" });
   await expect(search).toBeFocused();
@@ -128,7 +131,8 @@ test("folder search opens any folder, and Show all opens its page with every con
   await expect(page.getByRole("option", { name: "Essays" })).toHaveCount(0);
   await search.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Trips" })).toBeVisible();
-  // The folder just opened is listed, as the current one.
+  // Search unfolds the block and reveals the result.
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
   await expect(folder(page, "Trips")).toHaveAttribute("aria-current", "page");
 
   // Arrows traverse the folders. Tab from the heading reaches search and Enter opens it.
@@ -137,7 +141,7 @@ test("folder search opens any folder, and Show all opens its page with every con
   await expect(folder(page, "Trips")).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(folder(page, "Meetings")).toBeFocused();
-  await n.getByRole("button", { name: "Folders", exact: true }).focus();
+  await heading.focus();
   await page.keyboard.press("Tab");
   await expect(findFolder(page)).toBeFocused();
   await expect(page.getByRole("option")).toHaveCount(0);
