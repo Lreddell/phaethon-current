@@ -11,3 +11,7 @@ You can also focus the message box and use `Win+H` for Windows voice typing. The
 ## Record lectures and meetings
 
 Open **Record** in a space, choose a folder, enter a title and date, and start recording. Pause when needed. Stop and save waits for the last audio samples. Phaethon saves notes and a dated Markdown transcript in the selected folder’s Transcripts directory. The audio stays in memory on this device. Interrupted sessions keep their last checkpoint and are marked incomplete. If the speech engine falls ten sections behind, recording stops with a warning.
+
+## Find a transcript
+
+Select **Transcripts** to search by title, folder or date. Click a result to open the saved file, or choose **Ask** to prepare a draft. While recording, use **Add timestamp** to mark a note. Select the running timer to return from the library without interrupting capture.

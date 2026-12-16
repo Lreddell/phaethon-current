@@ -10,11 +10,12 @@ import { pcmWav } from "@/features/speech/audio";
 import worklet from "./microphone.js?url&no-inline";
 
 type Phase = "idle" | "starting" | "recording" | "paused" | "saving" | "failed";
+export type Note = { at: number; body: string };
 type State = {
   phase: Phase; info?: RecordingInfo; dictation?: string; elapsed: number; level: number; pending: number;
-  notes: string; text: string; error: string; progress: number; saved?: string;
+  marks: Note[]; draft: string; notes: string; text: string; error: string; progress: number; saved?: string;
 };
-const initial: State = { phase: "idle", elapsed: 0, level: 0, pending: 0, notes: "", text: "", error: "", progress: 0 };
+const initial: State = { phase: "idle", elapsed: 0, level: 0, pending: 0, marks: [], draft: "", notes: "", text: "", error: "", progress: 0 };
 export const useRecording = create<State>(() => initial);
 const state = useRecording.getState;
 const update = useRecording.setState;
@@ -122,10 +123,11 @@ export function stopRecording() {
 
 // Preserve notes even during silence or a long pause. Serialize these writes
 // with audio processing so a late partial save can never replace the final file.
-export function changeNotes(notes: string) {
+export function changeNotes(draft: string, marks = state().marks) {
   const run = current;
   if (!run || run.stopping) return;
-  update({ notes });
+  const notes = [...marks.map((m) => `**${clock(m.at)}**  ${m.body}`), draft].filter(Boolean).join("\n\n");
+  update({ notes, marks, draft });
   clearTimeout(run.notesTimer);
   run.notesTimer = setTimeout(() => {
     run.checkpoint = true;
@@ -157,7 +159,7 @@ async function drain(run: Session) {
           continue;
         }
         if (text || notes.trim() || state().saved) {
-          const saved = await invoke<string>("speech_checkpoint", { id: run.id, text, notes, finished: finished && !run.interruption });
+          const saved = await invoke<string>("speech_checkpoint", { id: run.id, text, notes, seconds: state().elapsed, finished: finished && !run.interruption });
           if (run !== current) return;
           update({ saved });
           invalidate(transcriptsKey(run.info.space));
@@ -235,7 +237,10 @@ export async function startRecording(info: RecordingInfo, dictation?: string) {
     run.stream.getAudioTracks()[0]!.onended = interrupted;
     node.port.onmessage = ({ data }) => {
       if (current !== run) return;
-      if (data.done) return finishAudio(run);
+      if (data.done) {
+        update({ elapsed: Math.round(data.seconds) });
+        return finishAudio(run);
+      }
       if (data.samples) {
         run.queue.push(data);
         update({ pending: run.queue.length });
