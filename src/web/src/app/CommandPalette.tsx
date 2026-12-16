@@ -102,7 +102,7 @@ export function CommandPalette() {
     if (!open) return [];
     const matchedActions = actions.filter((a) => !q || a.label.toLowerCase().includes(q));
     const matchedSpaces = spaces.filter((s) => !q || s.name.toLowerCase().includes(q));
-    const availableViews = edu ? VIEWS : VIEWS.filter((v) => !v.edu);
+    const availableViews = VIEWS.filter((v) => !v.edu || edu);
     const views: Item[] = availableViews
       .map((v, i) => ({ id: `view:${v.id}`, label: `Go to ${v.label}`, keys: viewKeys(i).keys, icon: <Icon icon={v.icon} />, run: () => nav().setView(v.id as View) }))
       .filter((v) => !q || v.label.toLowerCase().includes(q));

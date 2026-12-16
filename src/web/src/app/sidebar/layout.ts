@@ -1,3 +1,4 @@
+import type { Notebook } from "#shared/notebooks.ts";
 import type { ThreadRow } from "../store";
 
 /**
@@ -100,6 +101,7 @@ export function foldTitle(s: string): string {
 // ---- Layout ----------------------------------------------------------------------
 
 export type SpaceInput = {
+  folders?: { folder: Notebook; open: boolean; rows: ThreadRow[] }[];
   id: string;
   /** Header only: the space is folded away. */
   collapsed: boolean;
@@ -113,7 +115,7 @@ export type SpaceInput = {
   empty: string;
 };
 
-export type ItemKind = "space" | "label" | "row" | "loader" | "skeleton" | "note" | "error";
+export type ItemKind = "newChat" | "folder" | "space" | "label" | "row" | "loader" | "skeleton" | "note" | "error";
 
 export type Item = {
   key: string;
@@ -124,6 +126,7 @@ export type Item = {
   section: number;
   /** The group it sits in (-1 for the space row). */
   group: number;
+  folder?: Notebook;
   thread?: ThreadRow;
   text?: string;
 };
@@ -181,6 +184,14 @@ export function layoutSpaces(spaces: readonly SpaceInput[], now: number, locale?
       b.to = items.length;
     };
     if (!sp.collapsed) {
+      if (sp.folders) block("Folders", "folders", () => {
+        const group = section.blocks.length - 1;
+        for (const { folder, rows, open } of sp.folders!) {
+          push({ key: "folder:" + folder.id, kind: "folder", size: ROW, group, folder });
+          if (open && !rows.length) push({ key: "newChat:" + folder.id, kind: "newChat", size: ROW, group, folder });
+          for (const thread of rows) push({ key: threadKey(sp.id, thread.id), kind: "row", size: ROW, group, thread, folder });
+        }
+      });
       if (sp.status === "loading" && !sp.rows.length) {
         block(undefined, "loading", () => {
           for (let i = 0; i < 3; i++) push({ key: `skeleton:${sp.id}:${i}`, kind: "skeleton", size: ROW, group: section.blocks.length - 1 });
@@ -189,7 +200,7 @@ export function layoutSpaces(spaces: readonly SpaceInput[], now: number, locale?
         block(undefined, "error", () => push({ key: `error:${sp.id}`, kind: "error", size: ROW, group: section.blocks.length - 1 }));
       } else if (!sp.rows.length) {
         if (sp.hasMore) block(undefined, "more", () => push({ key: `loader:${sp.id}`, kind: "loader", size: ROW, group: section.blocks.length - 1 }));
-        else block(undefined, "empty", () => push({ key: `note:${sp.id}`, kind: "note", size: ROW, group: section.blocks.length - 1, text: sp.empty }));
+        else if (!sp.folders?.length) block(undefined, "empty", () => push({ key: `note:${sp.id}`, kind: "note", size: ROW, group: section.blocks.length - 1, text: sp.empty }));
       } else {
         const groups = groupThreads(sp.rows, now, locale);
         // The loader goes after the last conversation inside the loaded run.

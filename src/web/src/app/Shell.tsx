@@ -28,10 +28,12 @@ const CoursesView = lazy(() => import("@/features/courses/CoursesView").then((m)
 const SettingsView = lazy(() => import("@/features/settings/SettingsView").then((m) => ({ default: m.SettingsView })));
 const FileViewer = lazy(() => import("@/features/viewer/FileViewer").then((m) => ({ default: m.FileViewer })));
 
+const RecordView = lazy(() => import("@/features/record/RecordView").then((m) => ({ default: m.RecordView })));
 const FilesView = lazy(() => import("@/features/files/FilesView").then((m) => ({ default: m.FilesView })));
 
 const PAGES: Record<Exclude<View, "chat">, ComponentType<{ space: SpaceView }>> = {
   files: FilesView,
+  record: RecordView,
   study: StudyView,
   grades: GradesView,
   plan: PlanView,

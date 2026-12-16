@@ -10,7 +10,7 @@ export type Upload = { name: string; mediaType: string; data: string };
 
 export const threadLoad = (space: string, thread: string) => invoke<UiMessage[]>("thread_load", { space, thread });
 /** A new conversation's id; nothing is saved until its first message. */
-export const threadCreate = (space: string) => invoke<string>("thread_create", { space });
+export const threadCreate = (space: string, folder?: string) => invoke<string>("thread_create", { space, folder });
 
 export function agentSend(args: {
   space: string;

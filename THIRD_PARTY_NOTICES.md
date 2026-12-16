@@ -449,6 +449,12 @@ SOFTWARE.
    END OF TERMS AND CONDITIONS
 ```
 
+## Local voice input
+
+The desktop packages include platform-specific whisper.node bindings
+(`@fugood/node-whisper-*`, MIT), which use whisper.cpp (MIT).
+The packages include their license files.
+
 ## Brand marks
 
 `src/web/src/assets/providers/` holds provider and coding-agent marks vendored

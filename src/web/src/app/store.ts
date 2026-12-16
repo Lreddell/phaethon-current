@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { errorText } from "@/lib/core";
 import { api, type SpaceView, type ThreadListed } from "./api";
 import { closeIn, closeOthersIn, type FileTabs, NO_TABS, openIn, parseTabs, personOfTab, personTab, showIn, type SpaceTabs, withSpace } from "@/features/viewer/tabs";
+import { draftFolder, foldersKey } from "@/features/record/folders";
+import { invalidate } from "@/lib/query";
 import { fileViewPath } from "@/features/viewer/api";
 import { mergeRefresh } from "./sidebar/paging";
 
@@ -14,8 +16,14 @@ import { mergeRefresh } from "./sidebar/paging";
  * when it is first sent (features/chat/store.ts).
  */
 
-export type View = "chat" | "files" | "study" | "grades" | "plan" | "courses";
-export type SettingsSection = "privacy" | "general" | "notifications" | "models" | "providers" | "agents" | "mcp" | "spaces" | "courses" | "memory" | "people" | "mail" | "messages" | "automations" | "appearance" | "about";
+export type View = "chat" | "files" | "study" | "grades" | "plan" | "courses" | "record";
+
+export type SettingsSection =
+  | "privacy" | "general" | "notifications"
+  | "models" | "providers" | "agents" | "mcp"
+  | "spaces" | "courses" | "memory" | "people"
+  | "mail" | "messages"
+  | "automations" | "appearance" | "about";
 /** Where in a section Settings opens: a model brand and mode, or one person's card in People. */
 export type SettingsTarget = { brand?: string; mode?: "subscription" | "api"; person?: string };
 
@@ -133,7 +141,7 @@ type Nav = {
   /** Reads one conversation's row again (a reply finished, or its title went back to the automatic one). */
   refreshThread(space: string, id: string): Promise<void>;
   /** Shows the space's new chat. Nothing is created until it is sent. */
-  newChat(space: string): Promise<void>;
+  newChat(space: string, folder?: string): Promise<void>;
   /** Opens a conversation; one older than the loaded pages (opened from search) is read on its own so the sidebar can show it. `fresh` opens it in a new tab. */
   openThread(space: string, id: string, opts?: { fresh?: boolean }): Promise<void>;
   /** Adds a conversation the sidebar found elsewhere (a filter's search) to the space's list, if it isn't there. */
@@ -455,7 +463,7 @@ export const useNav = create<Nav>((set, get) => {
         if (!get().tabs.length) {
           const saved = readJson<{ tabs: OpenTab[]; active: string | null }>(TABS, { tabs: [], active: null });
           // A settings tab saved by an older version is dropped: Settings is no longer a tab.
-          const ok = (t: OpenTab) => (t.kind === "chat" || t.kind === "view") && list.some((s) => s.id === t.space && (t.kind === "chat" || t.view === "files" || s.educationEnabled));
+          const ok = (t: OpenTab) => (t.kind === "chat" || t.kind === "view") && list.some((s) => s.id === t.space && (t.kind === "chat" || t.view === "files" || t.view === "record" || s.educationEnabled));
           const tabs = saved.tabs.filter(ok);
           const active = tabs.find((t) => t.id === saved.active)?.id ?? tabs[0]?.id;
           if (tabs.length && active) commit(tabs, active);
@@ -506,7 +514,7 @@ export const useNav = create<Nav>((set, get) => {
       const space = get().spaces.data?.find((s) => s.id === id);
       // Files is in every space; the study views only where study tools are on.
       const was = get().view;
-      const next = view ?? (was === "chat" || was === "files" || space?.educationEnabled ? was : "chat");
+      const next = view ?? (was === "chat" || was === "files" || was === "record" || space?.educationEnabled ? was : "chat");
       get().openTab(next === "chat" ? chatTab(id) : { kind: "view", space: id, view: next });
     },
 
@@ -594,7 +602,8 @@ export const useNav = create<Nav>((set, get) => {
       });
     },
 
-    async newChat(space) {
+    async newChat(space, folder = "") {
+      draftFolder(space, folder);
       setOpen(space, DRAFT);
       get().openTab({ kind: "chat", space, thread: DRAFT });
     },
@@ -613,6 +622,8 @@ export const useNav = create<Nav>((set, get) => {
     },
 
     adoptDraft(space, id, title) {
+      draftFolder(space, "");
+      invalidate(foldersKey(space));
       const now = Date.now();
       setRows(space, (rows) => sortRows([{ id, title, updated: now, messages: 1, running: true, optimistic: true }, ...rows.filter((t) => t.id !== id)]));
       if (get().open[space] === DRAFT) setOpen(space, id);
@@ -641,6 +652,7 @@ export const useNav = create<Nav>((set, get) => {
       }
       try {
         await api.deleteThread(space, id);
+        invalidate(foldersKey(space));
       } catch (e) {
         setList(space, (cur) =>
           (cur.data ?? []).some((t) => t.id === id)

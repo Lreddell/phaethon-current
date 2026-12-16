@@ -134,14 +134,33 @@ function hardenContents(window: BrowserWindow, allowedOrigin: string): void {
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
 }
 
-/**
- * Web permissions are denied unless listed: the app's own pages only copy to
- * the clipboard and show video full screen, and course-site sign-in pages need nothing (no
- * camera, microphone, location, notifications or devices).
- */
-function lockPermissions(target: Electron.Session, allowed: ReadonlySet<string>): void {
-  target.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
-  target.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+let recording = false;
+function protectRecording(event: Electron.Event) {
+  if (!recording || !mainWindow) return false;
+  event.preventDefault();
+  bringBack();
+  dialog.showMessageBoxSync(mainWindow, { type: "info", message: "Finish your recording first", detail: "Open Record to save your transcript before closing Phaethon." });
+  return true;
+}
+
+let microphone: { id: string; contents: number; expires: number } | undefined;
+
+function mayCapture(contents: Electron.WebContents | null, url: string, mainFrame: boolean): boolean {
+  if (!mainFrame || !contents || contents !== mainWindow?.webContents || !microphone || microphone.contents !== contents.id || microphone.expires <= Date.now()) return false;
+  try {
+    const page = new URL(url);
+    return page.protocol === `${SCHEME}:` && page.host === "phaethon" && !page.username && !page.password;
+  } catch { return false; }
+}
+
+/** The main composer can request audio under a short grant created by the core. Sign-in partitions get no media permissions. */
+function lockPermissions(target: Electron.Session, allowed: ReadonlySet<string>, appSession = false): void {
+  target.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission !== "media") return callback(allowed.has(permission));
+    callback(appSession && "mediaTypes" in details && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio" && mayCapture(wc, details.requestingUrl, details.isMainFrame));
+  });
+  target.setPermissionCheckHandler((wc, permission, origin, details) => permission === "media"
+    ? appSession && details.mediaType === "audio" && mayCapture(wc, origin, details.isMainFrame) : allowed.has(permission));
   target.setDevicePermissionHandler(() => false);
 }
 const APP_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
@@ -461,6 +480,14 @@ async function handle(op: HostOp): Promise<unknown> {
     case "revealPath":
       shell.showItemInFolder(op.path);
       return null;
+    case "microphoneGrant":
+      if (!mainWindow?.isFocused() || !mainWindow.isVisible() || captureTo || !/^[0-9a-f-]{36}$/i.test(op.id))
+        throw new Error("Bring Phaethon to the front before recording.");
+      microphone = { id: op.id, contents: mainWindow.webContents.id, expires: Date.now() + 30_000 };
+      return null;
+    case "microphoneRelease":
+      if (microphone?.id === op.id) microphone = undefined;
+      return null;
     case "openExternal":
       if (!isSafeExternal(op.url)) throw new Error("Only web and mail links open outside Phaethon.");
       await shell.openExternal(op.url);
@@ -724,7 +751,7 @@ function openApp(target?: AppTarget): void {
  */
 function watchMainWindow(window: BrowserWindow): void {
   window.on("close", (event) => {
-    if (quitting || !keepRunning()) return;
+    if (protectRecording(event) || quitting || !keepRunning()) return;
     if ((trayState?.running ?? 0) > 0 || (trayState?.queued ?? 0) > 0) {
       event.preventDefault();
       hiddenForReply = true;
@@ -734,7 +761,9 @@ function watchMainWindow(window: BrowserWindow): void {
       if (process.platform === "darwin") app.dock?.hide();
     }
   });
+  window.webContents.on("render-process-gone", () => { recording = false; });
   window.on("closed", () => {
+    recording = false;
     if (mainWindow === window) mainWindow = undefined;
   });
 }
@@ -743,7 +772,7 @@ function bringBack(): void {
   if (captureTo) return;
   if (!mainWindow) return openApp();
   hiddenForReply = false;
-  mainWindow.webContents.setBackgroundThrottling(true);
+  mainWindow.webContents.setBackgroundThrottling(!recording);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -752,6 +781,11 @@ function bringBack(): void {
 if (hasSingleInstanceLock) {
   // The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
   // window's own frame may ask.
+  ipcMain.on("phaethon:recording", (event, active: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
+    recording = active === true;
+    mainWindow.webContents.setBackgroundThrottling(!recording && !hiddenForReply);
+  });
   ipcMain.on("phaethon:connect", (event) => {
     if (!core || event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return;
     event.sender.postMessage("phaethon:port", null, [core.connect()]);
@@ -766,7 +800,7 @@ if (hasSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    lockPermissions(session.defaultSession, APP_PERMISSIONS);
+    lockPermissions(session.defaultSession, APP_PERMISSIONS, true);
     core = await startCore({
       entry: path.join(distDir, "server", "main.mjs"),
       appVersion: app.getVersion(),
@@ -808,7 +842,7 @@ if (hasSingleInstanceLock) {
   });
 
   app.on("before-quit", (event) => {
-    if (quitting || !core) return;
+    if (protectRecording(event) || quitting || !core) return;
     event.preventDefault();
     quitting = true;
     core.emit({ kind: "quitting" });
