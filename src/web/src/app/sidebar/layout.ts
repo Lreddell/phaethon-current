@@ -100,34 +100,19 @@ export function foldTitle(s: string): string {
 
 // ---- Layout ----------------------------------------------------------------------
 
-/** The most folders the sidebar lists, and the most conversations it lists under an open one; "Show all" rows lead to the rest. */
-export const FOLDER_CAP = 3;
+/** Only conversation previews are capped. Every folder is part of the windowed list. */
 export const CHAT_CAP = 3;
 
-export type FolderInput = { folder: Notebook; open: boolean; rows: readonly ThreadRow[]; count: number; used: number };
+export type FolderInput = { folder: Notebook; open: boolean; rows: readonly ThreadRow[]; count: number };
 
 /** A space's chat folders, every one in its stored order. */
 export type FolderBlock = {
   items: readonly FolderInput[];
-  /** The folder holding what is on show: the open conversation, or the folder's own page. */
-  current?: string;
   /** The open conversation, which its folder always lists. */
   openThread?: string;
   /** The block is folded to its label. */
   folded: boolean;
 };
-
-/** When a folder was last used: made, filed into, or one of its conversations active. */
-const lastUsed = (f: FolderInput) => f.rows.reduce((t, r) => Math.max(t, r.updated), f.used);
-
-/** The folders the sidebar lists, in their stored order: the current one, then the most recently used, at most `FOLDER_CAP`. */
-function shownFolders(block: FolderBlock): FolderInput[] {
-  const ranked = block.items
-    .map((f, i) => ({ f, i, rank: f.folder.id === block.current ? Infinity : lastUsed(f) }))
-    .sort((a, b) => b.rank - a.rank || a.i - b.i)
-    .slice(0, FOLDER_CAP);
-  return ranked.sort((a, b) => a.i - b.i).map((x) => x.f);
-}
 
 /** The conversations an open folder lists, newest first: the open one, then the newest, at most `CHAT_CAP`. */
 export function shownChats(rows: readonly ThreadRow[], openThread?: string): ThreadRow[] {
@@ -153,7 +138,7 @@ export type SpaceInput = {
   empty: string;
 };
 
-export type ItemKind = "folder" | "allChats" | "allFolders" | "space" | "label" | "row" | "loader" | "skeleton" | "note" | "error";
+export type ItemKind = "folder" | "allChats" | "space" | "label" | "row" | "loader" | "skeleton" | "note" | "error";
 
 export type Item = {
   key: string;
@@ -167,7 +152,7 @@ export type Item = {
   folder?: Notebook;
   thread?: ThreadRow;
   text?: string;
-  /** How many there are in all ("Show all 12 conversations", "Show all 5 folders"). */
+  /** How many there are in all ("Show all 12 conversations"). */
   count?: number;
 };
 
@@ -224,12 +209,12 @@ export function layoutSpaces(spaces: readonly SpaceInput[], now: number, locale?
       b.to = items.length;
     };
     if (!sp.collapsed) {
-      // A space with folders lists a few of them first, each open one with a few of its conversations.
+      // List every folder in stored order, with a preview of the conversations in open folders.
       const fb = sp.folders;
       if (fb?.items.length) block("Folders", "folders", () => {
         if (fb.folded) return;
         const group = section.blocks.length - 1;
-        for (const { folder, rows, open, count } of shownFolders(fb)) {
+        for (const { folder, rows, open, count } of fb.items) {
           push({ key: "folder:" + folder.id, kind: "folder", size: ROW, group, folder });
           if (!open) continue;
           const shown = shownChats(rows, fb.openThread);
@@ -237,7 +222,6 @@ export function layoutSpaces(spaces: readonly SpaceInput[], now: number, locale?
           const all = Math.max(count, rows.length);
           if (all > shown.length) push({ key: "allChats:" + folder.id, kind: "allChats", size: ROW, group, folder, count: all });
         }
-        if (fb.items.length > FOLDER_CAP) push({ key: "allFolders:" + sp.id, kind: "allFolders", size: ROW, group, count: fb.items.length });
       });
       if (sp.status === "loading" && !sp.rows.length) {
         block(undefined, "loading", () => {

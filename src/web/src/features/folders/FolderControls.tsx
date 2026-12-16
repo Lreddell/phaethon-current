@@ -13,7 +13,7 @@ import { toast } from "@/components/toast";
 import { errorText, invoke } from "@/lib/core";
 import { invalidate } from "@/lib/query";
 import { cn } from "@/lib/utils";
-import { destination, draftFolder, expand, foldFolders, folderKey, foldersKey, markUsed, moveChat, showDialog, useFiling } from "./folders";
+import { destination, draftFolder, expand, foldFolders, folderKey, foldersKey, moveChat, showDialog, useFiling } from "./folders";
 
 /** The icon choices' names, which are also the picker buttons' accessible names. */
 const ICON_NAMES: Record<FolderIcon, string> = {
@@ -58,7 +58,6 @@ function FolderDialog({ request }: { request: NonNullable<ReturnType<typeof useF
       if (request.type === "edit" && request.select) destination(space, id);
       if (request.type === "edit" && !initial) {
         // A new folder shows in the sidebar (its block unfolded) and is scrolled into view there.
-        markUsed(space, id);
         foldFolders(space, false);
         useFiling.setState({ reveal: folderKey(space, id) });
         if (request.thread) await moveChat(space, request.thread, id);

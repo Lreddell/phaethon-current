@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Notebook } from "#shared/notebooks.ts";
-import { CHAT_CAP, cursorPosition, FOLDER_CAP, foldTitle, groupThreads, LABEL, LABEL_GAP, layoutSpaces, revealOffset, ROW, shownChats, SPACE_GAP, STICKY, STICKY_SINGLE, type FolderBlock, type SpaceInput } from "./layout";
+import { CHAT_CAP, cursorPosition, foldTitle, groupThreads, LABEL, LABEL_GAP, layoutSpaces, revealOffset, ROW, shownChats, SPACE_GAP, STICKY, STICKY_SINGLE, type FolderBlock, type SpaceInput } from "./layout";
 import type { ThreadRow } from "../store";
 
 // Wednesday 12 November 2025, 15:00 local time.
@@ -153,7 +153,7 @@ describe("layoutSpaces", () => {
 
 describe("folders", () => {
   const nb = (id: string): Notebook => ({ id, name: `Folder ${id}`, hue: 150, icon: "folder" });
-  const folder = (id: string, rows: ThreadRow[] = [], extra: Partial<FolderBlock["items"][number]> = {}) => ({ folder: nb(id), open: false, rows, count: rows.length, used: 0, ...extra });
+  const folder = (id: string, rows: ThreadRow[] = [], extra: Partial<FolderBlock["items"][number]> = {}) => ({ folder: nb(id), open: false, rows, count: rows.length, ...extra });
   const one = (folders: FolderBlock | undefined, rows: ThreadRow[] = [row("u", at(2025, 10, 12))]) =>
     layoutSpaces([{ id: "s", collapsed: false, status: "ready", rows, hasMore: false, cursor: null, empty: "No conversations yet", folders }], NOW, "en-US", { headers: false });
   const kinds = (l: ReturnType<typeof one>) => l.items.map((i) => i.kind + (i.folder && i.kind === "folder" ? `:${i.folder.id}` : i.thread ? `:${i.thread.id}` : ""));
@@ -164,17 +164,10 @@ describe("folders", () => {
     expect(kinds(one(undefined))).toEqual(["label", "row:u"]);
   });
 
-  it("lists at most three folders: the current one, then the most recently used, in their own order, then Show all folders", () => {
-    const items = [folder("a", [], { used: 1 }), folder("b", [], { used: 5 }), folder("c", [], { used: 4 }), folder("d", [], { used: 3 }), folder("e", [], { used: 2 })];
-    const l = one({ items, folded: false });
-    expect(kinds(l)).toEqual(["label", "folder:b", "folder:c", "folder:d", "allFolders", "label", "row:u"]);
-    expect(l.items.find((i) => i.kind === "allFolders")!.count).toBe(5);
-    // The folder holding what is on show always makes it in, in its own place.
-    expect(kinds(one({ items, current: "a", folded: false })).slice(0, 4)).toEqual(["label", "folder:a", "folder:b", "folder:c"]);
-    // A folder's newest conversation counts as using it.
-    const active = items.map((f) => (f.folder.id === "e" ? { ...f, rows: [row("x", NOW)] } : f));
-    expect(kinds(one({ items: active, folded: false })).slice(1, 4)).toEqual(["folder:b", "folder:c", "folder:e"]);
-    expect(FOLDER_CAP).toBe(3);
+  it("lists every folder in stored order, even when a later folder has the newest conversation", () => {
+    const items = [folder("a"), folder("b"), folder("c"), folder("d"), folder("e", [row("x", NOW)])];
+    const l = one({ items, openThread: "x", folded: false });
+    expect(kinds(l)).toEqual(["label", "folder:a", "folder:b", "folder:c", "folder:d", "folder:e", "label", "row:u"]);
   });
 
   it("lists at most three conversations under an open folder, the open one among them, then Show all N conversations", () => {

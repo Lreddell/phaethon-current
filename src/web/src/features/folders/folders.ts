@@ -19,8 +19,6 @@ type State = {
   expanded: Record<string, boolean>;
   /** Spaces whose Folders block is folded away. */
   folded: Record<string, boolean>;
-  /** When each folder (by `folderKey`) was made or last had a conversation moved in, for choosing which folders the sidebar shows. */
-  used: Record<string, number>;
   /** A folder (by `folderKey`) to scroll into view once the sidebar lists it. */
   reveal: string | null;
   /** A folder (by `folderKey`) whose page lists every conversation, not only the recent few ("Show all" in the sidebar). */
@@ -30,16 +28,16 @@ type State = {
   recordRequests: Record<string, number>;
 };
 
-/** Open folders, folded blocks and use times last across launches, as the sidebar's other folds do. */
+/** Open folders and folded blocks last across launches, as the sidebar's other folds do. */
 const SAVED = "phaethon.chatFolders";
-type Saved = Pick<State, "expanded" | "folded" | "used">;
+type Saved = Pick<State, "expanded" | "folded">;
 function readSaved(): Saved {
   try {
     const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(SAVED);
     const v = raw ? (JSON.parse(raw) as Partial<Saved>) : {};
-    return { expanded: v.expanded ?? {}, folded: v.folded ?? {}, used: v.used ?? {} };
+    return { expanded: v.expanded ?? {}, folded: v.folded ?? {} };
   } catch {
-    return { expanded: {}, folded: {}, used: {} };
+    return { expanded: {}, folded: {} };
   }
 }
 
@@ -54,9 +52,9 @@ export const useFiling = create<State>(() => ({
   recordRequests: {},
 }));
 useFiling.subscribe((s, prev) => {
-  if (s.expanded === prev.expanded && s.folded === prev.folded && s.used === prev.used) return;
+  if (s.expanded === prev.expanded && s.folded === prev.folded) return;
   try {
-    localStorage.setItem(SAVED, JSON.stringify({ expanded: s.expanded, folded: s.folded, used: s.used }));
+    localStorage.setItem(SAVED, JSON.stringify({ expanded: s.expanded, folded: s.folded }));
   } catch {
     // Private window: folders stay as they are for the session.
   }
@@ -80,9 +78,6 @@ export function expandOnly(space: string, keep: string | undefined) {
 export function foldFolders(space: string, folded: boolean) {
   useFiling.setState((s) => ({ folded: { ...s.folded, [space]: folded } }));
 }
-export function markUsed(space: string, id: string) {
-  useFiling.setState((s) => ({ used: { ...s.used, [folderKey(space, id)]: Date.now() } }));
-}
 export function destination(space: string, id: string) {
   useFiling.setState((s) => ({
     destinations: { ...s.destinations, [space]: id },
@@ -97,10 +92,7 @@ export function draftFolder(space: string, id: string) {
 export function moveChat(space: string, thread: string, folder: string): Promise<void> {
   return invoke("folder_move_chat", { space, thread, folder }).then(
     () => {
-      if (folder) {
-        expand(space, folder);
-        markUsed(space, folder);
-      }
+      if (folder) expand(space, folder);
       invalidate(foldersKey(space));
     },
     (e) => {

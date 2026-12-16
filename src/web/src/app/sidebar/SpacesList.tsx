@@ -19,7 +19,7 @@ import { DRAFT, THREAD_PAGE, useNav, type ThreadList, type ThreadRow } from "../
 import type { ThreadFilter } from "./filter";
 import { foldTitle, LABEL, layoutSpaces, revealOffset, ROW, STICKY, STICKY_SINGLE, threadKey, type FolderBlock, type Item, type Layout, type SpaceInput } from "./layout";
 import { ListContext, type ListContextValue } from "./list-context";
-import { AllFoldersRow, FolderMenuItems, FolderRow, LoaderRow, NESTED_INDENT, openFolder, RowSlot, ThreadMenuItems, useSpaceFolders, type LoaderMode } from "./rows";
+import { FolderSearch, FolderMenuItems, FolderRow, LoaderRow, NESTED_INDENT, openFolder, RowSlot, ThreadMenuItems, useSpaceFolders, type LoaderMode } from "./rows";
 import { SpaceHeader, SpaceMenuItems } from "./space-header";
 
 /**
@@ -151,7 +151,6 @@ export function SpacesList({
   const drop = useChatDrag(scrollRef, singleSpaceId);
   const expanded = useFiling((s) => s.expanded);
   const foldedFolders = useFiling((s) => s.folded);
-  const used = useFiling((s) => s.used);
   const draftIn = useFiling((s) => (singleSpaceId ? s.drafts[singleSpaceId] || undefined : undefined));
   const spaceFolders = useSpaceFolders(singleSpaceId);
   const access = useCourses((s) => s.access.data);
@@ -173,7 +172,7 @@ export function SpacesList({
   const loadMoreThreads = useNav((s) => s.loadMoreThreads);
   const today = useToday();
 
-  // ---- Folders: what the space has on show decides which folder is current (listed first, kept open).
+  // ---- Folders: what the space has on show decides which folder is current (kept open).
   const openHere = singleSpaceId ? open[singleSpaceId] : undefined;
   /** The folder of the last draft, for its conversation while the core's folder list catches up after the first message. */
   const lastDraftIn = useRef<string | undefined>(undefined);
@@ -236,9 +235,7 @@ export function SpacesList({
               open: !!expanded[folderKey(sp.id, f.id)],
               rows: filed.get(f.id)!,
               count: counts.get(f.id) ?? 0,
-              used: used[folderKey(sp.id, f.id)] ?? 0,
             })),
-            current: currentFolder,
             openThread: openHere !== DRAFT ? openHere : undefined,
             folded: !!foldedFolders[sp.id],
           };
@@ -284,7 +281,7 @@ export function SpacesList({
       });
     }
     return out;
-  }, [spaces, threads, collapsed, filtering, query, filter.results, single, spaceFolders, expanded, used, foldedFolders, currentFolder, openHere]);
+  }, [spaces, threads, collapsed, filtering, query, filter.results, single, spaceFolders, expanded, foldedFolders, openHere]);
   useEffect(() => {
     shownRef.current = new Set(inputs.map((i) => i.id));
   }, [inputs]);
@@ -486,7 +483,7 @@ export function SpacesList({
     if (off !== null) el.scrollTop = off;
   }, [target, layout, items, chatSpace, collapsed, filtering, sticky, currentFolder]);
 
-  // ---- A folder just made scrolls into view once it is listed.
+  // ---- A folder just made or chosen from search scrolls into view once it is listed.
   const reveal = useFiling((s) => s.reveal);
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -537,7 +534,6 @@ export function SpacesList({
     (it?.kind === "label" && it.key.endsWith(":folders")) ||
     it?.kind === "folder" ||
     it?.kind === "allChats" ||
-    it?.kind === "allFolders" ||
     it?.kind === "row" ||
     (it?.kind === "loader" && loaderMode(it.section) === "more");
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -841,6 +837,7 @@ export function SpacesList({
                                     ) : (
                                       <span data-slot="sidebar-group-sticky-text">{b.label}</span>
                                     )}
+                                    {b.key === "folders" && input.folders && input.folders.items.length > 1 && <FolderSearch space={sec.space} />}
                                     {/* Stuck over rows, a short masked edge hides the cut-off text under it. */}
                                     <span data-slot="sidebar-group-sticky-edge" className="pointer-events-none absolute inset-x-0 top-full h-3 bg-sidebar mask-b-from-40%" />
                                   </div>
@@ -897,18 +894,6 @@ export function SpacesList({
                                             </span>
                                             <span className="min-w-0 flex-1 truncate">Show all {it.count} conversations</span>
                                           </SidebarMenuButton>
-                                        </li>
-                                      );
-                                      if (it.kind === "allFolders") return (
-                                        <li
-                                          key={it.key}
-                                          data-slide=""
-                                          data-enter=""
-                                          data-item-key={it.key}
-                                          className="absolute inset-x-0 top-0 h-7"
-                                          style={{ transform: `translateY(${y}px)`, "--i": enterStep(it.start) } as CSSProperties}
-                                        >
-                                          <AllFoldersRow space={it.space} count={it.count!} />
                                         </li>
                                       );
                                       if (it.kind === "row") {

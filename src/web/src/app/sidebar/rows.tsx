@@ -8,10 +8,11 @@ import { Truncate } from "@/components/truncate";
 import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxList, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger } from "@/components/ui/combobox";
 import { MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger } from "@/components/ui/menu";
 import { SidebarMenuAction, SidebarMenuButton, SidebarMenuSkeleton, SidebarMenuTrail } from "@/components/ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { Spinner } from "@/components/ui/spinner";
 import { useChats, useConvState, type ConvState } from "@/features/chat/store";
 import { FolderMark } from "@/features/folders/FolderControls";
-import { destination, EMPTY, expand, folderKey, folderName, moveChat, showDialog, useFiling, useFolders } from "@/features/folders/folders";
+import { destination, EMPTY, expand, foldFolders, folderKey, folderName, moveChat, showDialog, useFiling, useFolders } from "@/features/folders/folders";
 import { useRecording } from "@/features/record/session";
 import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
@@ -446,11 +447,8 @@ export function FolderRow({ itemKey, space, folder, open, active, page, menuOpen
   );
 }
 
-/**
- * "Show all 5 folders": the row under the folders the sidebar lists. It opens a searchable list of every
- * folder beside it; choosing one opens that folder's page.
- */
-export function AllFoldersRow({ space, count }: { space: string; count: number }) {
+/** Jump to any folder from the sticky heading, even while the list is folded. */
+export function FolderSearch({ space }: { space: string }) {
   const folders = useSpaceFolders(space).items;
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -466,31 +464,34 @@ export function AllFoldersRow({ space, count }: { space: string; count: number }
       onValueChange={(f: Notebook | null) => {
         if (!f) return;
         setOpen(false);
+        foldFolders(space, false);
+        useFiling.setState({ reveal: folderKey(space, f.id) });
         openFolder(space, f.id);
       }}
     >
-      <ComboboxTrigger
-        ref={anchor}
-        // A combobox takes its name from a label, not its text.
-        aria-label={`Show all ${count} folders`}
-        // ↑/↓ move through the sidebar's rows, as on every other row; Enter and Space open the list.
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") e.preventBaseUIHandler();
-          // Open, but focus not yet moved into the search: Escape still puts it away.
-          else if (e.key === "Escape" && open) {
-            e.preventDefault();
-            setOpen(false);
-          } else if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            e.preventBaseUIHandler();
-            setOpen(true);
-          }
-        }}
-        render={<SidebarMenuButton data-nav-row="" tone="muted" className="data-popup-open:bg-accent data-popup-open:text-foreground" />}
-      >
-        <Icon icon={icons.more} />
-        <span className="min-w-0 flex-1 truncate">Show all {count} folders</span>
-      </ComboboxTrigger>
+      <Tooltip>
+        <ComboboxTrigger
+          ref={anchor}
+          aria-label="Find a folder"
+          // ↑/↓ move through the sidebar's rows, as on every other row; Enter and Space open the list.
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") e.preventBaseUIHandler();
+            // Open, but focus not yet moved into the search: Escape still puts it away.
+            else if (e.key === "Escape" && open) {
+              e.preventDefault();
+              setOpen(false);
+            } else if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.preventBaseUIHandler();
+              setOpen(true);
+            }
+          }}
+          render={<TooltipTrigger render={<SidebarMenuAction className="pointer-events-auto mr-1 ml-auto data-popup-open:bg-accent data-popup-open:text-foreground" />} />}
+        >
+          <Icon icon={icons.search} />
+        </ComboboxTrigger>
+        <TooltipPopup>Find a folder</TooltipPopup>
+      </Tooltip>
       <ComboboxPopup anchor={anchor} side="right" align="start" sideOffset={8} className="w-64">
         <ComboboxSearchInput placeholder="Search folders" aria-label="Search folders" />
         <ComboboxEmpty>No folders match</ComboboxEmpty>
