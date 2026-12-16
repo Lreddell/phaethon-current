@@ -76,7 +76,9 @@ const downloads = new Map<string, Promise<void>>();
 async function download(model: SpeechModel, signal: AbortSignal, progress: (bytes: number) => void): Promise<void> {
   const file = speechModelPath(model);
   if (downloads.has(file)) throw new Refusal("The speech model is already downloading. Try again when it finishes.");
-  const run = installSpeechModel(model, AbortSignal.any([signal, AbortSignal.timeout(Math.max(300_000, model.bytes / 100))]), progress);
+  // AbortSignal.timeout requires whole milliseconds, even for odd-sized model files.
+  const timeoutMs = Math.max(300_000, Math.ceil(model.bytes / 100));
+  const run = installSpeechModel(model, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), progress);
   downloads.set(file, run);
   try { await run; } finally { downloads.delete(file); }
   await verifyModel(model, signal);
