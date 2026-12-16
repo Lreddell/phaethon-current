@@ -27,7 +27,12 @@ type Stored = Folders & { roots?: Record<string, string> };
 function read(space: string): Stored {
   const target = file(space);
   if (!lstatOrNull(target)) return { items: [], chats: {} };
-  const data: Stored = JSON.parse(fs.readFileSync(target, "utf8"));
+  let data: Stored;
+  try {
+    data = JSON.parse(fs.readFileSync(target, "utf8"));
+  } catch {
+    throw new Refusal("Couldn’t read this space’s chat folders.");
+  }
   if (!Array.isArray(data?.items) || !data.items.every((f) => valid(f) && /^(f|c)-[a-f0-9]{16}$/.test(f.id)) ||
       !data.chats || typeof data.chats !== "object" || Array.isArray(data.chats))
     throw new Refusal("Couldn’t read this space’s chat folders.");
@@ -60,7 +65,7 @@ function ensureRoot(space: string, notebook: Notebook, data: Stored) {
   }
   let label = Array.from(notebook.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").replace(/^[. ]+/, "").replace(/\s+/g, " "))
     .slice(0, 60).join("").replace(/[. ]+$/, "") || "Folder";
-  if (/^(?:con|nul|aux|prn|com[0-9]|lpt[0-9]|transcripts)(?:\.|$)/i.test(label)) label = "_" + label;
+  if (/^(?:con|nul|aux|prn|com[0-9]|lpt[0-9]|transcripts|files|notes|study|courses|attachments)(?:\.|$)/i.test(label)) label = "_" + label;
   const name = freeName(root, label, true);
   fs.mkdirSync(path.join(root, name), { mode: 0o700 });
   roots[notebook.id] = name;

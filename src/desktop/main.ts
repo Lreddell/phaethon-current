@@ -163,8 +163,9 @@ let microphone: { id: string; contents: number; expires: number } | undefined;
 function mayCapture(contents: Electron.WebContents | null, url: string, mainFrame: boolean): boolean {
   if (!mainFrame || !contents || contents !== mainWindow?.webContents || !microphone || microphone.contents !== contents.id || microphone.expires <= Date.now()) return false;
   try {
+    const allowed = new URL(devUrl ?? APP_ORIGIN);
     const page = new URL(url);
-    return page.protocol === `${SCHEME}:` && page.host === "phaethon" && !page.username && !page.password;
+    return page.protocol === allowed.protocol && page.host === allowed.host && !page.username && !page.password;
   } catch { return false; }
 }
 

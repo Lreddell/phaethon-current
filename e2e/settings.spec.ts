@@ -187,13 +187,15 @@ test("provider connector setup links and space access are available in Settings"
   await expect(page.getByRole("link", { name: "Open Gemini apps" })).toBeVisible();
   await page.getByRole("button", { name: "Manage ChatGPT apps in Codex" }).click();
   await expect(page.getByRole("link", { name: "Open ChatGPT apps" })).toHaveAttribute("href", "https://chatgpt.com/apps");
-  const apps = page.getByLabel("Choose connected apps", { exact: true });
+  const apps = page.getByRole("combobox", { name: /^ChatGPT apps for / });
   await expect(apps).toBeEnabled();
+  await expect(apps).toHaveAccessibleName(/Choose apps$/);
   await apps.click();
   const calendar = page.getByRole("option", { name: "Fixture Calendar" });
   await expect(calendar).toHaveAttribute("aria-selected", "false");
   await calendar.click();
   await expect(calendar).toHaveAttribute("aria-selected", "true");
+  await expect(apps).toHaveAccessibleName(/Fixture Calendar$/);
   await expect(page.getByRole("option", { name: "Fixture Slack" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("combobox", { name: "Space for provider connectors" }).click();

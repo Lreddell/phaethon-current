@@ -54,9 +54,11 @@ export function PageTabList({
   className,
   children,
   ref,
+  onPointerDownCapture,
+  onKeyDownCapture,
   ...props
 }: React.ComponentProps<"div"> & { variant?: PageTabVariant; onReorder?: (from: number, to: number) => void }) {
-  const drag = useTabReorder(onReorder);
+  const { onPointerDownCapture: dragPointerDown, onKeyDownCapture: dragKeyDown, announcement } = useTabReorder(onReorder);
   const own = React.useRef<HTMLDivElement | null>(null);
   const strip = React.useId();
   // When the strip narrows (a window or sidebar resize, a tab opening), the active tab stays in view.
@@ -87,8 +89,15 @@ export function PageTabList({
   return (
     <div
       role="tablist"
-      {...drag}
       {...props}
+      onPointerDownCapture={(e) => {
+        onPointerDownCapture?.(e);
+        if (!e.defaultPrevented) dragPointerDown(e);
+      }}
+      onKeyDownCapture={(e) => {
+        onKeyDownCapture?.(e);
+        if (!e.defaultPrevented) dragKeyDown(e);
+      }}
       ref={(el) => {
         own.current = el;
         if (typeof ref === "function") ref(el);
@@ -105,6 +114,9 @@ export function PageTabList({
       <StripContext value={{ strip, variant }}>
         <LayoutGroup id={strip}>{children}</LayoutGroup>
       </StripContext>
+      <span className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </span>
     </div>
   );
 }
@@ -144,12 +156,12 @@ export function PageTab({
         }}
         {...props}
         className={cn(
-          "touch-pan-y data-reordering:z-10 data-reordering:cursor-grabbing data-reordering:bg-tab-strip data-reordering:shadow-sm",
+          "touch-pan-y data-reordering:z-10 data-reordering:cursor-grabbing data-reordering:shadow-sm",
           // Attached: up to 200 px each, with 28 px label row centred on --titlebar-line.
           // Floating: vertically centred rounded pill tabs inside their own bar.
           floating
-            ? "group/tab relative flex h-7 w-40 min-w-28 shrink cursor-default select-none items-center outline-none"
-            : "group/tab relative flex h-full w-50 min-w-28 shrink cursor-default select-none flex-col pt-[calc(var(--titlebar-line)-0.875rem)] outline-none",
+            ? "group/tab relative flex h-7 w-40 min-w-28 shrink cursor-default select-none items-center rounded-full outline-none data-reordering:bg-background"
+            : "group/tab relative flex h-full w-50 min-w-28 shrink cursor-default select-none flex-col pt-[calc(var(--titlebar-line)-0.875rem)] outline-none data-reordering:bg-tab-strip",
           className,
         )}
       >

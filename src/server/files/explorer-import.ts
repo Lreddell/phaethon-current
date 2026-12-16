@@ -14,8 +14,10 @@ import { onStart } from "../lifecycle.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { addToSpace } from "./add.ts";
 
-type Source = { file: string; name: string; size: number; stamp: string };
-type Pending = { view: ExplorerSelection; sources: Source[]; vault: string; expires: number };
+type Source = { file: string; dir: string; name: string; size: number; stamp: string };
+type ReviewedExplorerFile = ExplorerSelection["files"][number] & { dir: string };
+type ReviewedExplorerSelection = Omit<ExplorerSelection, "files"> & { files: ReviewedExplorerFile[] };
+type Pending = { view: ReviewedExplorerSelection; sources: Source[]; vault: string; expires: number };
 const maximumBytes = 256 * 1024 * 1024;
 let pending: Pending | undefined;
 
@@ -27,17 +29,16 @@ function snapshot(file: string, vault: string): Source | undefined {
     const st = fs.lstatSync(file, { bigint: true });
     if (!name || name.startsWith(".") || /[\x00-\x1f]/.test(name) || !st.isFile() || st.size > maximumBytes ||
       path.relative(file, realpath(file)) || isWithin(file, vault)) return undefined;
-    return { file, name, size: Number(st.size), stamp: fileStamp(st) };
+    return { file, dir: path.dirname(file), name, size: Number(st.size), stamp: fileStamp(st) };
   } catch { return undefined; }
 }
 
-export function receiveExplorerSelection(paths: string[], skipped: number): ExplorerSelection {
-  const previous = current();
+export function receiveExplorerSelection(paths: string[], skipped: number): ReviewedExplorerSelection {
   const vault = realpath(vaultRoot());
-  const sources = previous?.vault === vault ? [...previous.sources] : [];
-  let size = sources.reduce((total, item) => total + item.size, 0);
-  const seen = new Set(sources.map((source) => source.file.toLowerCase()));
-  skipped += (previous?.view.skipped ?? 0) + Math.max(0, paths.length - EXPLORER_MAX_FILES);
+  const sources: Source[] = [];
+  let size = 0;
+  const seen = new Set<string>();
+  skipped += Math.max(0, paths.length - EXPLORER_MAX_FILES);
   for (const file of paths.slice(0, EXPLORER_MAX_FILES)) {
     const source = snapshot(file, vault);
     if (!source || sources.length >= EXPLORER_MAX_FILES || size + source.size > maximumBytes) { skipped++; continue; }
@@ -46,8 +47,8 @@ export function receiveExplorerSelection(paths: string[], skipped: number): Expl
     size += source.size;
     sources.push(source);
   }
-  const view: ExplorerSelection = {
-    id: randomUUID(), files: sources.map(({ name, size }) => ({ name, size })), skipped,
+  const view: ReviewedExplorerSelection = {
+    id: randomUUID(), files: sources.map(({ name, dir, size }) => ({ name, dir, size })), skipped,
     ...(!sources.length ? { reason: "No regular local files were available to import." } : {}),
   };
   pending = { view, sources, vault, expires: Date.now() + 5 * 60_000 };

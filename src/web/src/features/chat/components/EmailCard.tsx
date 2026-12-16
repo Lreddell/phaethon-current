@@ -422,16 +422,16 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
             </>
           ) : editable ? (
             <>
-              <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy || (cloud && account?.canSend !== true)} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a.toLowerCase())?.name ?? a).join(", ")}` : "Send (add a recipient first)"}>
+              <Button size="sm" pending={busy === "send"} disabled={!d.to.length || !!busy || account?.canSend === false || (cloud && account?.canSend !== true)} onClick={() => void send()} aria-label={d.to.length ? `Send to ${d.to.map((a) => names.get(a.toLowerCase())?.name ?? a).join(", ")}` : "Send (add a recipient first)"}>
                 <Icon icon={icons.mailSend} />
                 {d.status === "failed" ? "Try again" : "Send"}
               </Button>
-              {!cloud || account?.canOpen ? (
+              {account?.canOpen !== false && (!cloud || account?.canOpen === true) ? (
                 <Button size="sm" variant="ghost" pending={busy === "open"} onClick={() => void run("open", async () => (await flush(), openDraft(space, draftId)), "Couldn’t hand the draft to the provider")}>
                   {cloud ? "Save to mailbox drafts" : "Open in Mail"}
                 </Button>
               ) : null}
-              {cloud && !account?.canSend && <Button size="sm" variant="link" onClick={() => openSettings("mail")}>Enable sending in Settings</Button>}
+              {account?.canSend === false && <Button size="sm" variant="link" onClick={() => openSettings("mail")}>Enable sending in Settings</Button>}
               {custom === null ? (
                 <Menu>
                   <MenuTrigger render={<Button size="sm" variant="ghost-muted" pending={busy === "review" || busy === "tone"} />}>
@@ -480,7 +480,7 @@ export function EmailCard({ space, initial, id, intent }: { space: string; initi
               {d.acceptedByProvider ? `${acceptanceProvider} accepted the request. Check the mailbox’s Sent folder for the message.` : `Sent from ${fromAddress} via ${appLabel(d.account.split(":")[0] as Parameters<typeof appLabel>[0])}`}
             </span>
           ) : d.status === "sending" ? (
-            <span className="text-muted-foreground text-xs">Handing it to Mail…</span>
+            <span className="text-muted-foreground text-xs">Sending…</span>
           ) : null}
           {account === undefined && accounts.length === 0 && editable ? (
             <Button size="sm" variant="link" className="ml-1" onClick={() => openSettings("mail")}>

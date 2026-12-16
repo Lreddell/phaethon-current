@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Notebook, Transcript } from "#shared/notebooks.ts";
 import { useViewActive } from "@/app/Header";
 import { useNav } from "@/app/store";
@@ -75,16 +75,30 @@ export function TranscriptLibrary({ space, visible }: { space: string; visible: 
   const folders = useItems(space);
   const q = useQuery(active && visible ? transcriptsKey(space) : null, () => invoke<Transcript[]>("transcripts_list", { space }));
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState("all");
   const [limit, setLimit] = useState(30);
   const writing = useRecording((s) => s.phase !== "idle" && s.info?.space === space ? s.saved : undefined);
   const byId = new Map(folders.map((f) => [f.id, f]));
-  const chosen = byId.get(filter);
-  useEffect(() => { if (active && visible) void q.reload(); }, [active, visible]);
+  const unfiled = filter === "unfiled";
+  const chosen = unfiled || filter === "all" ? undefined : byId.get(filter);
+  const activeFilter = unfiled ? "unfiled" : chosen?.id ?? "all";
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!active || !visible) return;
+    if (!opened.current) {
+      opened.current = true;
+      return;
+    }
+    void q.reload();
+  }, [active, visible, q.reload]);
   if (!visible || !active) return null;
   const query = search.trim().toLowerCase();
-  const entries = (q.data ?? []).filter((t) => t.path !== writing && (!chosen || t.folder === chosen.id) &&
-    [t.title, t.day, byId.get(t.folder)?.name].join(" ").toLowerCase().includes(query));
+  const entries = (q.data ?? []).filter((t) => {
+    if (t.path === writing) return false;
+    const rowFolder = byId.get(t.folder);
+    if (unfiled ? !!rowFolder : chosen && t.folder !== chosen.id) return false;
+    return [t.title, t.day, rowFolder?.name ?? "Transcripts"].join(" ").toLowerCase().includes(query);
+  });
   const groups = new Map<string, Transcript[]>();
   const now = new Date();
   for (const entry of entries.slice(0, limit)) {
@@ -102,19 +116,20 @@ export function TranscriptLibrary({ space, visible }: { space: string; visible: 
             <Input type="search" className="[&_input]:pl-9" placeholder="Search transcripts" aria-label="Search transcripts"
               value={search} onChange={(e) => { setSearch(e.target.value); setLimit(30); }} />
           </div>
-          <Select value={chosen?.id ?? "all"} onValueChange={(v) => { setFilter(v ?? ""); setLimit(30); }}>
+          <Select value={activeFilter} onValueChange={(v) => { setFilter(v ?? "all"); setLimit(30); }}>
             <SelectTrigger aria-label="Filter by folder" className="w-auto max-w-48">
-              {chosen && <FolderDot folder={chosen} />}<SelectValue>{() => chosen?.name ?? "All folders"}</SelectValue>
+              {chosen && <FolderDot folder={chosen} />}<SelectValue>{() => unfiled ? "Unfiled" : chosen?.name ?? "All folders"}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
               <SelectItem value="all">All folders</SelectItem>
+              <SelectItem value="unfiled">Unfiled</SelectItem>
               {folders.map((f) => <SelectItem key={f.id} value={f.id}><FolderDot folder={f} /><span className="truncate">{f.name}</span></SelectItem>)}
             </SelectPopup>
           </Select>
         </div>
         {q.error ? <FieldError>{errorText(q.error)}</FieldError> : !entries.length ?
           <p role="status" className="py-12 text-center text-sm text-muted-foreground">
-            {q.loading ? "Loading transcripts…" : query || chosen ? "No matching transcripts." : "Saved transcripts will appear here."}
+            {q.loading ? "Loading transcripts…" : query || chosen || unfiled ? "No matching transcripts." : "Saved transcripts will appear here."}
           </p> : [...groups].map(([label, rows]) => (
             <section key={label} className="space-y-2">
               <h2 className="px-1 text-sm font-medium text-muted-foreground">{label}</h2>

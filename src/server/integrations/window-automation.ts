@@ -13,17 +13,23 @@ let adapter: NativeWindowAutomation = windowsAutomation;
 let listed: { candidates: Map<string, NativeWindow>; expires: number; signal: AbortSignal } | undefined;
 let selected: Selection | undefined;
 let review: ActionReview | undefined;
+let activeOperation: AbortController | undefined;
 let busy = false;
 let proof = 0;
 
 function available(): boolean { return host().available && adapter.available(); }
 function requireAccess() { authorizeIntegration(available()); }
 
-function clear(): void {
+function resetSelection(): void {
   selected?.signal.removeEventListener("abort", clear);
   selected = undefined;
   review = undefined;
   proof++;
+}
+
+function clear(): void {
+  activeOperation?.abort();
+  resetSelection();
 }
 
 export function setWindowAutomationForTest(test: NativeWindowAutomation | undefined): void {
@@ -40,18 +46,24 @@ function selection(signal: AbortSignal): Selection {
   return selected;
 }
 
-async function exclusively<T>(task: () => Promise<T>) {
+async function exclusively<T>(requester: AbortSignal, task: (signal: AbortSignal) => Promise<T>) {
   if (busy) throw new Refusal("Wait for the current Windows accessibility operation to finish.");
+  const operation = new AbortController();
+  const signal = AbortSignal.any([requester, operation.signal]);
   busy = true;
-  try { return await task(); }
-  finally { busy = false; }
+  activeOperation = operation;
+  try { return await task(signal); }
+  finally {
+    if (activeOperation === operation) activeOperation = undefined;
+    busy = false;
+  }
 }
 
-async function inspect(current: Selection, signal: AbortSignal): Promise<WindowInspection> {
+async function inspect(current: Selection, owner: AbortSignal, operation: AbortSignal): Promise<WindowInspection> {
   review = undefined;
   const generation = proof;
-  const view = await adapter.inspect(current.window, signal);
-  if (proof !== generation || selection(signal) !== current) throw new Refusal("The window selection is no longer active.");
+  const view = await adapter.inspect(current.window, operation);
+  if (proof !== generation || selection(owner) !== current) throw new Refusal("The window selection is no longer active.");
   const controls: AccessibleControl[] = [];
   current.controls.clear();
   for (const control of view.controls.slice(0, 240)) {
@@ -64,10 +76,10 @@ async function inspect(current: Selection, signal: AbortSignal): Promise<WindowI
 
 commands({
   window_automation_status: () => ({ available: available() }),
-  window_automation_list: (_, ctx) => exclusively(async () => {
+  window_automation_list: (_, ctx) => exclusively(ctx.signal, async (signal) => {
     requireAccess();
     const generation = proof;
-    const found = await adapter.list(ctx.signal);
+    const found = await adapter.list(signal);
     if (proof !== generation) throw new Refusal("The operation was cancelled.");
     const candidates = new Map<string, NativeWindow>();
     const windows: AccessibleWindow[] = [];
@@ -79,19 +91,19 @@ commands({
     listed = { candidates, expires: Date.now() + lifetime, signal: ctx.signal };
     return windows;
   }),
-  window_automation_inspect: ({ id }: { id: unknown }, ctx) => exclusively(async () => {
+  window_automation_inspect: ({ id }: { id: unknown }, ctx) => exclusively(ctx.signal, async (signal) => {
     requireAccess();
     const window = listed?.signal === ctx.signal && listed.expires > Date.now() && typeof id === "string" ? listed.candidates.get(id) : undefined;
     if (!window) throw new Refusal("Refresh the window list and select a window.");
-    clear();
+    resetSelection();
     selected = { window, expires: Date.now() + lifetime, controls: new Map(), signal: ctx.signal };
     ctx.signal.addEventListener("abort", clear, { once: true });
-    try { return await inspect(selected, ctx.signal); }
-    catch (error) { clear(); throw error; }
+    try { return await inspect(selected, ctx.signal, signal); }
+    catch (error) { resetSelection(); throw error; }
   }),
-  window_automation_refresh: (_, ctx) => exclusively(async () => {
+  window_automation_refresh: (_, ctx) => exclusively(ctx.signal, async (signal) => {
     requireAccess();
-    return inspect(selection(ctx.signal), ctx.signal);
+    return inspect(selection(ctx.signal), ctx.signal, signal);
   }),
   window_automation_close: () => clear(),
   window_automation_review: ({ id, action, value }: { id: unknown; action: unknown; value?: unknown }, ctx) => {
@@ -107,14 +119,14 @@ commands({
     return { id: review.id, title: current.window.title, name: control.name, role: control.role, action: review.action, value: input };
   },
   window_automation_cancel: ({ id }: { id: unknown }) => { if (review?.id === id) review = undefined; },
-  window_automation_apply: ({ id }: { id: unknown }, ctx) => exclusively(async () => {
+  window_automation_apply: ({ id }: { id: unknown }, ctx) => exclusively(ctx.signal, async (signal) => {
     authorizeIntegration(available());
     const confirmed = review;
     review = undefined;
     if (!confirmed || confirmed.id !== id || confirmed.expires <= Date.now() || selection(ctx.signal) !== confirmed.selection)
       throw new Refusal("Review the control action again before applying it.");
     try {
-      await adapter.apply({ kind: "apply", window: confirmed.selection.window, control: confirmed.control, action: confirmed.action, value: confirmed.value }, ctx.signal);
+      await adapter.apply({ kind: "apply", window: confirmed.selection.window, control: confirmed.control, action: confirmed.action, value: confirmed.value }, signal);
     } finally {
       // The action may have changed this window or opened another one.
       confirmed.selection.controls.clear();

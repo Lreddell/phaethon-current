@@ -46,8 +46,8 @@ export function DesktopFlowsGroup() {
               {!view.available ? <EmptyRow>Install and sign in to Power Automate for desktop to use desktop flows.</EmptyRow> : null}
               {view.flows.map((flow) => (
                 <Row key={flow.id} label={flow.name} description={flow.lastRequest ? `Launch requested ${new Date(flow.lastRequest.at).toLocaleString()}. Check status in Power Automate.` : undefined}>
-                  <Button size="xs" variant="outline" disabled={pending || !view.available} onClick={() => setConfirm({ flow, action: "open" })}>Open flow</Button>
-                  <Button size="xs" variant="ghost-muted" disabled={pending} onClick={() => setConfirm({ flow, action: "remove" })}>Remove</Button>
+                  <Button size="xs" variant="outline" aria-label={`Open flow ${flow.name}`} disabled={pending || !view.available} onClick={() => setConfirm({ flow, action: "open" })}>Open flow</Button>
+                  <Button size="xs" variant="ghost-muted" aria-label={`Remove ${flow.name}`} disabled={pending} onClick={() => setConfirm({ flow, action: "remove" })}>Remove</Button>
                 </Row>
               ))}
               {!adding && error ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
@@ -55,7 +55,7 @@ export function DesktopFlowsGroup() {
           )}
         </Loader>
       </SettingsGroup>
-      <Dialog open={adding} onOpenChange={(open) => { if (!pending) setAdding(open); }}>
+      <Dialog open={adding} onOpenChange={(open) => { if (!pending) { setAdding(open); if (!open) setError(null); } }}>
         <DialogPopup>
           <DialogHeader><DialogTitle>Add a Power Automate flow</DialogTitle></DialogHeader>
           <DialogPanel className="space-y-3">
@@ -67,7 +67,7 @@ export function DesktopFlowsGroup() {
             <FieldError>{error}</FieldError>
           </DialogPanel>
           <DialogFooter>
-            <Button size="sm" variant="outline" disabled={pending} onClick={() => setAdding(false)}>Cancel</Button>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => { setAdding(false); setError(null); }}>Cancel</Button>
             <Button size="sm" pending={pending} disabled={!name.trim() || !url.trim()} onClick={() => void change(() => invoke("desktop_flow_register", { name, url }))}>Add flow</Button>
           </DialogFooter>
         </DialogPopup>

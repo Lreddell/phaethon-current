@@ -477,8 +477,9 @@ export function SpacesList({
     if (el) el.focus({ preventScroll: true });
     setFocusTo(null);
   }, [focusTo]);
-  /** Space rows, conversations, and a "Show older" row. */
-  const focusable = (it: Item | undefined) => it?.kind === "space" || it?.kind === "row" || (it?.kind === "loader" && loaderMode(it.section) === "more");
+  /** Space rows, folders, folder new-chat rows, conversations, and a "Show older" row. */
+  const focusable = (it: Item | undefined) =>
+    it?.kind === "space" || it?.kind === "folder" || it?.kind === "newChat" || it?.kind === "row" || (it?.kind === "loader" && loaderMode(it.section) === "more");
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     if ((e.target as HTMLElement).tagName === "INPUT") return;
@@ -501,7 +502,7 @@ export function SpacesList({
       return items.some((x) => x.kind === "row");
     },
     focusFirst(rowsOnly) {
-      const i = items.findIndex((it) => (rowsOnly ? it.kind === "row" : it.kind === "row" || it.kind === "space"));
+      const i = items.findIndex((it) => (rowsOnly ? it.kind === "row" : it.kind === "row" || it.kind === "space" || it.kind === "folder" || it.kind === "newChat"));
       if (i !== -1) focusItem(i);
     },
     openFirst() {
@@ -670,9 +671,9 @@ export function SpacesList({
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(null);
         }}
       >
-        {drag.dragging && (
-          <div className="sticky top-0 z-30 h-0">
-            <div data-chat-folder="" className={cn("flex h-7 items-center justify-center rounded-md border bg-sidebar text-xs transition-colors motion-safe:animate-in motion-safe:fade-in",
+        {drag.canUnfile && (
+          <div className="sticky top-0 z-30 mb-1.5 bg-sidebar pt-0.5 pb-1">
+            <div data-chat-folder="" data-chat-unfile="" className={cn("flex h-7 items-center justify-center rounded-md border bg-sidebar text-xs transition-colors motion-safe:animate-in motion-safe:fade-in",
               drag.target === "" ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground")}>
               Move to chat history
             </div>
@@ -761,14 +762,14 @@ export function SpacesList({
                                     {blocks.get(bi)!.map((it) => {
                                       const y = it.start - b.start;
                                       if (it.kind === "newChat") return (
-                                        <li key={it.key} data-chat-folder={it.folder!.id} className="absolute inset-x-0 top-0 pl-5" style={{ transform: `translateY(${y}px)` }}>
-                                          <SidebarMenuButton tone="muted" onClick={() => void useNav.getState().newChat(it.space, it.folder!.id)}>
+                                        <li key={it.key} data-item-key={it.key} data-chat-folder={it.folder!.id} className="absolute inset-x-0 top-0 pl-5" style={{ transform: `translateY(${y}px)` }}>
+                                          <SidebarMenuButton data-nav-row="" tone="muted" onClick={() => void useNav.getState().newChat(it.space, it.folder!.id)}>
                                             <Icon icon={icons.newChat} /><span>New chat</span>
                                           </SidebarMenuButton>
                                         </li>
                                       );
                                       if (it.kind === "folder") return (
-                                        <li key={it.key} data-chat-folder={it.folder!.id} className={cn("absolute inset-x-0 top-0 rounded-md transition-colors motion-reduce:transition-none",
+                                        <li key={it.key} data-item-key={it.key} data-chat-folder={it.folder!.id} className={cn("absolute inset-x-0 top-0 rounded-md transition-colors motion-reduce:transition-none",
                                           drag.target === it.folder!.id && "bg-accent text-foreground ring-1 ring-inset ring-primary/50")} style={{ transform: `translateY(${y}px)` }}>
                                           <FolderRow space={it.space} folder={it.folder!} />
                                         </li>
@@ -781,7 +782,7 @@ export function SpacesList({
                                             itemKey={it.key}
                                             y={y}
                                             step={enterStep(it.start)}
-                                            canFile={!!singleSpaceId}
+                                            canFile={!!singleSpaceId && !filtering && !it.thread!.optimistic}
                                             folderId={it.folder?.id}
                                             nested={!!it.folder}
                                             fresh={isFresh(it)}

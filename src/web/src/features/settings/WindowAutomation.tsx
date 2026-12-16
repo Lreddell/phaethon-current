@@ -85,7 +85,7 @@ export function WindowAutomation() {
         {matches.length ? <ul className="max-h-52 overflow-auto px-2 py-1" aria-label="Accessible controls">
           {matches.map((item) => <li key={item.id} className="flex items-center gap-2 px-2 py-1 text-sm">
             <span className="min-w-0 flex-1 break-words">{item.name || item.role} <span className="text-muted-foreground">· {item.role}</span></span>
-            {item.actions.length ? <Button size="xs" aria-pressed={controlId === item.id} variant={controlId === item.id ? "outline" : "ghost-muted"}
+            {item.actions.length ? <Button size="xs" aria-label={`Select ${item.name || item.role}`} aria-pressed={controlId === item.id} variant={controlId === item.id ? "outline" : "ghost-muted"}
               disabled={busy} onClick={() => { setControlId(item.id); setText(""); }}>Select control</Button> : null}
           </li>)}
         </ul> : !notice ? <EmptyRow>No matching accessible controls.</EmptyRow> : null}
@@ -96,7 +96,7 @@ export function WindowAutomation() {
               setConfirmation(await invoke<Confirmation>("window_automation_review", { id: control.id, action, ...(action === "set-value" ? { value: text } : {}) }));
             })}>{ACTIONS[action]}</Button>)}
         </Row> : null}
-        {notice ? <EmptyRow>{notice}</EmptyRow> : null}
+        {notice ? <div role="status" aria-live="polite"><EmptyRow>{notice}</EmptyRow></div> : null}
         {error ? <div className="px-3 py-2"><FieldError>{error}</FieldError></div> : null}
       </SettingsGroup> : null}
       <Dialog open={confirmation !== null} onOpenChange={(open) => { if (!open) dismiss(); }}>
@@ -116,9 +116,12 @@ export function WindowAutomation() {
               setControlId("");
               setText("");
               void run(async () => {
-                await invoke("window_automation_apply", { id });
-                setInspection((value) => value ? { ...value, controls: [] } : value);
-                setNotice("Action applied. Refresh to inspect the current controls.");
+                try {
+                  await invoke("window_automation_apply", { id });
+                  setNotice("Action applied. Refresh to inspect the current controls.");
+                } finally {
+                  setInspection((value) => value ? { ...value, controls: [] } : value);
+                }
               });
             }}>Apply action</Button>
           </DialogFooter>

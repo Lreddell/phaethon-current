@@ -82,7 +82,7 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
                 </Row> : null}
                 {view.workflows.map((workflow) => (
                   <Row key={workflow.id} label={workflow.name}>
-                    <Button size="xs" variant="outline" disabled={pending || !view.canRegister} onClick={() => { setReview(workflow); setInput("{}"); setShowInput(false); setOutput(null); setError(null); }}>Review and run</Button>
+                    <Button size="xs" variant="outline" aria-label={`Review and run ${workflow.name}`} disabled={pending || !view.canRegister} onClick={() => { setReview(workflow); setInput("{}"); setShowInput(false); setOutput(null); setError(null); }}>Review and run</Button>
                     <Menu>
                       <MenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={`Actions for ${workflow.name}`} disabled={pending} />}><Icon icon={icons.more} /></MenuTrigger>
                       <MenuPopup align="end"><MenuItem onClick={() => setRemove(workflow)}>Remove script</MenuItem></MenuPopup>
@@ -105,7 +105,7 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
           ))}
         </SettingsGroup>
       ) : null}
-      <Dialog open={candidate !== null} onOpenChange={(open) => { if (!open && !pending) setCandidate(null); }}>
+      <Dialog open={candidate !== null} onOpenChange={(open) => { if (!open && !pending) { setCandidate(null); setError(null); } }}>
         <DialogPopup>
           <DialogHeader><DialogTitle>Register {candidate?.name}</DialogTitle></DialogHeader>
           <DialogPanel className="space-y-3 text-sm">
@@ -114,12 +114,12 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
             <FieldError>{error}</FieldError>
           </DialogPanel>
           <DialogFooter>
-            <Button size="sm" variant="outline" disabled={pending} onClick={() => setCandidate(null)}>Cancel</Button>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => { setCandidate(null); setError(null); }}>Cancel</Button>
             <Button size="sm" pending={pending} onClick={() => void approve()}>Register</Button>
           </DialogFooter>
         </DialogPopup>
       </Dialog>
-      <Dialog open={review !== null} onOpenChange={(open) => { if (!open && !pending) setReview(null); }}>
+      <Dialog open={review !== null} onOpenChange={(open) => { if (!open && !pending) { setReview(null); setError(null); } }}>
         <DialogPopup>
           <DialogHeader><DialogTitle>Run {review?.name}</DialogTitle></DialogHeader>
           <DialogPanel className="space-y-3">
@@ -135,7 +135,7 @@ export function WorkflowsGroup({ spaces }: { spaces: SpaceLite[] }) {
             {output !== null ? <pre aria-live="polite" className="max-h-56 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">{output}</pre> : null}
           </DialogPanel>
           <DialogFooter>
-            <Button size="sm" variant="outline" onClick={() => pending ? void cancel() : setReview(null)}>{pending ? "Cancel run" : "Close"}</Button>
+            <Button size="sm" variant="outline" onClick={() => { if (pending) { void cancel(); } else { setReview(null); setError(null); } }}>{pending ? "Cancel run" : "Close"}</Button>
             <Button size="sm" pending={pending} onClick={() => void run()}>Run script</Button>
           </DialogFooter>
         </DialogPopup>

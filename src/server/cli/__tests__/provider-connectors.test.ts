@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import path from "node:path";
+import { PassThrough } from "node:stream";
+import { nodeCli } from "../../../../tests/cli.ts";
 import { tempHome } from "../../../../tests/harness.ts";
 import { codexConnectorConfig } from "../codex-connectors.ts";
 import { claudeConnectorTools } from "../claude-connectors.ts";
+import { phaethonTool, presentTool } from "../phaethon-tools.ts";
 import { providerConnectorAccess, setProviderConnectorAccess } from "../provider-connector-access.ts";
-import { claudeServers, codexCatalog, loadProviderCatalog } from "../provider-connector-protocol.ts";
+import { claudePeer, claudeServers, codexCatalog, loadProviderCatalog } from "../provider-connector-protocol.ts";
 import { fakeBin, request, send, setup } from "./helpers.ts";
 import { RpcError } from "../jsonrpc.ts";
 
@@ -94,5 +97,108 @@ describe("provider connectors", () => {
       { name: "claude_ai_Canvas", source: "managed", status: "connected" },
     ] }));
     expect(servers).toEqual([]);
+  });
+
+  it("paginates list_claude_connectors when connector is empty and forwards bounded inputSchema", async () => {
+    const longDescription = "D".repeat(220);
+    const smallSchema = { type: "object", properties: { query: { type: "string" } }, required: ["query"] };
+    const hugeSchema = { type: "object", properties: { blob: { type: "string", description: "x".repeat(5000) } } };
+    const customBin = nodeCli(path.join(testHome.home, "bin-schema"), "claude", `
+      const out = (v) => process.stdout.write(JSON.stringify(v) + "\\n");
+      let buf = "";
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", (chunk) => {
+        buf += chunk;
+        let idx;
+        while ((idx = buf.indexOf("\\n")) >= 0) {
+          const req = JSON.parse(buf.slice(0, idx));
+          buf = buf.slice(idx + 1);
+          if (req.request.subtype === "initialize") {
+            out({ type: "control_response", response: { subtype: "success", request_id: req.request_id, response: { capabilities: ["mcp_call_check_permissions_v1"] } } });
+          } else if (req.request.subtype === "mcp_status") {
+            out({ type: "control_response", response: { subtype: "success", request_id: req.request_id, response: { mcpServers: [
+              { name: "claude.ai Alpha", source: "claudeai", status: "connected", config: { id: "conn-alpha" }, tools: [
+                { name: "search_alpha", annotations: { readOnly: true }, description: ${JSON.stringify(longDescription)}, inputSchema: ${JSON.stringify(smallSchema)} },
+                { name: "huge_alpha", annotations: { readOnly: true }, description: "Huge", inputSchema: ${JSON.stringify(hugeSchema)} },
+              ] },
+              { name: "claude.ai Beta", source: "claudeai", status: "connected", config: { id: "conn-beta" }, tools: [
+                { name: "get_beta", annotations: { readOnly: true }, description: "Beta read" },
+              ] },
+            ] } } });
+          }
+        }
+      });
+    `);
+    const prev = process.env.PHAETHON_CLAUDE_BIN;
+    process.env.PHAETHON_CLAUDE_BIN = customBin;
+    try {
+      const bridge = claudeConnectorTools(["conn-alpha", "conn-beta"], signal, null)!;
+      const firstPage = JSON.parse(await bridge.call("list_claude_connectors", { connector: "", offset: 0 }));
+      expect(firstPage.connectors.map((c: { id: string }) => c.id)).toEqual(["conn-alpha", "conn-beta"]);
+      expect(firstPage.connectors[0].tools[0]).toEqual({
+        name: "search_alpha",
+        description: longDescription,
+        inputSchema: smallSchema,
+      });
+      expect(firstPage.connectors[0].tools[1]).toEqual({ name: "huge_alpha", description: "Huge" });
+
+      const secondPage = JSON.parse(await bridge.call("list_claude_connectors", { connector: "", offset: 1 }));
+      expect(secondPage.connectors.map((c: { id: string }) => c.id)).toEqual(["conn-beta"]);
+    } finally {
+      process.env.PHAETHON_CLAUDE_BIN = prev;
+    }
+  });
+
+  it("rejects immediately in claudePeer after early stream exit and differentiates error messages", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const peer = claudePeer(input, output);
+    output.end();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await expect(peer.request("mcp_status", {})).rejects.toThrow("Claude Code closed its connection.");
+
+    const input2 = new PassThrough();
+    const output2 = new PassThrough();
+    const peer2 = claudePeer(input2, output2);
+    input2.setEncoding("utf8");
+    input2.on("data", (chunk: string) => {
+      for (const line of chunk.split("\n").filter(Boolean)) {
+        const req = JSON.parse(line);
+        output2.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: req.request_id } }) + "\n");
+      }
+    });
+    await expect(peer2.request("mcp_status", {})).rejects.toThrow("Claude Code couldn’t load its connectors.");
+    await expect(peer2.request("mcp_call", { tool: "mcp__a__b" })).rejects.toThrow("Claude’s connector couldn’t complete that read.");
+    peer2.close();
+  });
+
+  it("stops codexCatalog pagination on empty nextCursor and caps excessive pages", async () => {
+    let calls = 0;
+    const catalog = await codexCatalog(async (method) => {
+      if (method === "app/installed") throw new RpcError(-32601, "Method not found");
+      calls++;
+      return {
+        data: [{ id: "calendar", name: "Calendar", isAccessible: true }],
+        nextCursor: "",
+      };
+    });
+    expect(calls).toBe(1);
+    expect(catalog.connectors).toEqual([{ id: "calendar", name: "Calendar", available: true }]);
+
+    let page = 0;
+    await expect(codexCatalog(async (method) => {
+      if (method === "app/installed") throw new RpcError(-32601, "Method not found");
+      return { data: [], nextCursor: `cursor-${++page}` };
+    })).rejects.toThrow("too many app directory pages");
+    expect(page).toBe(50);
+  });
+
+  it("presents Claude connector tool calls with readable labels", () => {
+    expect(phaethonTool("mcp__phaethon__list_claude_connectors")).toBe("list_claude_connectors");
+    expect(phaethonTool("mcp__phaethon__read_claude_connector")).toBe("read_claude_connector");
+    expect(presentTool("list_claude_connectors", {})).toEqual({ hidden: false, category: "list", label: "Listing connected apps" });
+    expect(presentTool("read_claude_connector", { connector: "fixture-canvas", tool: "list_courses" })).toEqual({
+      hidden: false, category: "read", label: "Reading connected app", target: "fixture-canvas · list_courses",
+    });
   });
 });

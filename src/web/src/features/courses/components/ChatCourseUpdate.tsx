@@ -74,7 +74,7 @@ export function useChatCourseUpdate(space: SpaceView) {
           ...run, courses: rows, notes: [], school: "",
           status: busy || run.status === "cancelled" ? run.status : failed ? "failed" : "done",
           error: failed?.failed,
-          signInConnection: rows.some((row) => row.failed && row.id.startsWith(run.signInConnection + "/")) ? run.signInConnection : undefined,
+          signInConnection: run.signInConnection && rows.some((row) => row.failed && row.id.startsWith(run.signInConnection + "/")) ? run.signInConnection : undefined,
         }
       : run.space === space.id && rows.length === run.courses.length ? run : null
     : null;

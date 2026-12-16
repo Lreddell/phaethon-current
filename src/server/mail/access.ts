@@ -138,10 +138,16 @@ export function appOf(accountKey: string): MailApp {
 
 /** The accounts this space may use (connector on, account assigned to the space). */
 export function accountsFor(space: string, s = readMailSettings()): MailAccount[] {
-  const local = new Set([
-    ...(s.connectors.graph ? graphAccounts() : []),
-    ...(s.connectors["google-mail"] ? gmailAuth.accounts() : []),
-  ].map((a) => a.key));
+  const localKeys: string[] = [];
+  if (s.connectors.graph) {
+    try { localKeys.push(...graphAccounts().map((a) => a.key)); }
+    catch { /* Settings reports Graph setup failures separately from the other connections. */ }
+  }
+  if (s.connectors["google-mail"]) {
+    try { localKeys.push(...gmailAuth.accounts().map((a) => a.key)); }
+    catch { /* Settings reports Gmail setup failures separately from the other connections. */ }
+  }
+  const local = new Set(localKeys);
   let standards: MailAccount[] = [];
   if (s.connectors["imap-smtp"]) {
     try { standards = standardsMailAccounts(); }

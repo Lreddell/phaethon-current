@@ -53,9 +53,9 @@ export function windowsTrayImage(status?: DesktopStatus): NativeImage {
     }
     for (let i = 0; i < bitmap.length; i += 4) {
       const alpha = bitmap[i + 3]! / 255;
-      bitmap[i] = Math.round(253 * alpha);
+      bitmap[i] = Math.round(91 * alpha);
       bitmap[i + 1] = Math.round(192 * alpha);
-      bitmap[i + 2] = Math.round(91 * alpha);
+      bitmap[i + 2] = Math.round(253 * alpha);
     }
     const radius = 4 * scaleFactor;
     if (status && 2 * radius < Math.min(width, height)) drawDot(bitmap, width, height, radius, status);

@@ -354,6 +354,22 @@ const PDF_TEXT_MAX = 200_000;
 const pdfTexts = new Map<string, string | null>();
 const pdfKey = (real: string, st: fs.Stats) => `${real}\0${st.size}\0${st.mtimeMs}`;
 
+const ZIP_PREVIEW_CACHE_MAX = 64;
+const zipPreviews = new Map<string, string>();
+
+function cachedZipPreview(real: string, st: fs.Stats): string {
+  const key = pdfKey(real, st);
+  const hit = zipPreviews.get(key);
+  if (hit !== undefined) return hit;
+  const preview = zipPreview(fs.readFileSync(real));
+  if (zipPreviews.size >= ZIP_PREVIEW_CACHE_MAX) {
+    const oldest = zipPreviews.keys().next().value;
+    if (oldest !== undefined) zipPreviews.delete(oldest);
+  }
+  zipPreviews.set(key, preview);
+  return preview;
+}
+
 /** Reads the text of every PDF attached in `msgs` that isn't read yet (failures are remembered as unreadable). */
 export async function preparePdfTexts(space: string, msgs: { content: Block[] }[], signal?: AbortSignal): Promise<void> {
   const dir = spaceDir(space);
@@ -403,7 +419,7 @@ function expandOne(dir: string, b: Block, sees: Sight): Block {
       const stat = fs.statSync(real);
       if (!stat.isFile()) return missing();
       const label = "Attached file " + JSON.stringify(p) + " (" + stat.size + " bytes).";
-      const preview = mediaType === "application/zip" && stat.size <= MAX_TOTAL ? zipPreview(fs.readFileSync(real)) : "";
+      const preview = mediaType === "application/zip" && stat.size <= MAX_TOTAL ? cachedZipPreview(real, stat) : "";
       return { type: "text", text: label + (preview ? "\n" + preview : " Stored in the space. Contents were not sent to the model.") };
     }
     bytes = fs.readFileSync(real);

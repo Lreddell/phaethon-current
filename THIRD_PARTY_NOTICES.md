@@ -453,7 +453,16 @@ SOFTWARE.
 
 The desktop packages include platform-specific whisper.node bindings
 (`@fugood/node-whisper-*`, MIT), which use whisper.cpp (MIT).
-The packages include their license files.
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+these MIT-licensed software packages and associated documentation files, to deal
+in the software without restriction under the terms of the MIT License.
+
+## Cloud mail and standards transport
+
+Phaethon uses `@azure/msal-node` (MIT), `imapflow` (MIT), `mailparser` (MIT),
+and `nodemailer` (MIT-0) for Microsoft Graph, IMAP, MIME parsing, and SMTP
+connections. Their license files are included in the distributed `node_modules`
+packages.
 
 ## Brand marks
 

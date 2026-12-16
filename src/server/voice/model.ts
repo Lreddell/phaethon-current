@@ -12,13 +12,16 @@ export const speechModel = {
 };
 
 const source = "https://huggingface.co/ggerganov/whisper.cpp/resolve/f281eb45af861ab5e5297d23694b7d46e090c02c/ggml-tiny-q5_1.bin";
-const hosts = new Set(["huggingface.co", "cdn-lfs.huggingface.co", "cdn-lfs.hf.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co", "eu.aws.cdn.hf.co"]);
 export const speechModelPath = () => path.join(appDataDir(), "speech", speechModel.filename);
+
+function allowedHost(hostname: string): boolean {
+  return hostname === "huggingface.co" || hostname.endsWith(".huggingface.co") || hostname.endsWith(".hf.co");
+}
 
 async function modelStream(signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
   let url = new URL(source);
   for (let hop = 0; hop < 5; hop++) {
-    if (url.protocol !== "https:" || url.port || !hosts.has(url.hostname) || url.username || url.password) break;
+    if (url.protocol !== "https:" || url.port || !allowedHost(url.hostname) || url.username || url.password) break;
     let response: Response;
     try { response = await fetch(url, { signal, redirect: "manual" }); }
     catch { throw new Refusal("Couldn’t download the speech model. Check your internet connection."); }
@@ -34,6 +37,30 @@ async function modelStream(signal: AbortSignal): Promise<ReadableStream<Uint8Arr
 export async function installSpeechModel(signal: AbortSignal, progress: (bytes: number) => void): Promise<void> {
   const file = speechModelPath();
   await installVerifiedFile(file, await modelStream(signal), speechModel, signal, progress);
+}
+
+async function renameFile(from: string, to: string, signal: AbortSignal): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EBUSY") || attempt >= 5) throw error;
+      signal.throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        }, 100 * (attempt + 1));
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    }
+  }
 }
 
 /** Stream under a strict size cap and rename only after verification. */
@@ -67,7 +94,7 @@ export async function installVerifiedFile(file: string, stream: ReadableStream<U
       await handle.sync();
     } finally { await handle.close(); }
     signal.throwIfAborted();
-    await fs.rename(partial, file);
+    await renameFile(partial, file, signal);
     progress(bytes);
   } finally {
     signal.removeEventListener("abort", cancel);

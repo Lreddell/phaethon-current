@@ -8,6 +8,7 @@ import { SCHEDULER_FLAG, SCHEDULER_INTERVAL, type SchedulerAction } from "../sha
 type Registration = "active" | "missing" | "mismatch";
 type CommandResult = { code: number; out: string };
 const managed = "Phaethon managed scheduler";
+const validAppId = /^[a-z0-9.-]{1,120}$/;
 const intervalSeconds = SCHEDULER_INTERVAL * 60;
 
 function call(program: string, args: string[]): Promise<CommandResult> {
@@ -52,7 +53,7 @@ export function launchAgentPlist(label: string, bundle: string): string {
 <dict>
   <key>Label</key><string>${label}</string>
   <key>ProgramArguments</key><array>
-    <string>/usr/bin/open</string><string>-g</string><string>-n</string><string>-a</string><string>${xml}</string>
+    <string>/usr/bin/open</string><string>-g</string><string>-a</string><string>${xml}</string>
     <string>--args</string><string>${SCHEDULER_FLAG}</string>
   </array>
   <key>LimitLoadToSessionType</key><string>Aqua</string>
@@ -64,6 +65,7 @@ export function launchAgentPlist(label: string, bundle: string): string {
 
 export async function macRegistration(appId: string, executable: string, action: SchedulerAction): Promise<Registration> {
   if (process.platform !== "darwin") throw new Error("LaunchAgents are available on macOS.");
+  if (!validAppId.test(appId)) throw new Error("Phaethon needs a valid application identifier to register scheduled relaunch.");
   const bundle = path.resolve(path.dirname(executable), "../..");
   const label = `${appId}.scheduler`;
   const file = path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
@@ -75,8 +77,10 @@ export async function macRegistration(appId: string, executable: string, action:
   const registered = (await launch(["print", key])).code === 0;
   if (registered && !current && action !== "status") throw new Error("Another LaunchAgent is using Phaethon’s scheduler label.");
   if (action === "disable") {
-    if (registered && (await launch(["bootout", key])).code !== 0) throw new Error("macOS couldn’t unload the Phaethon LaunchAgent.");
-    if (current) await fs.unlink(file);
+    let unloadFailed = false;
+    if (registered && (await launch(["bootout", key])).code !== 0) unloadFailed = true;
+    if (current) await fs.rm(file, { force: true });
+    if (unloadFailed && (await launch(["print", key])).code === 0) throw new Error("macOS couldn’t unload the Phaethon LaunchAgent.");
     return "missing";
   }
   if (!absolute(bundle) || !bundle.endsWith(".app") || bundle.startsWith("/private/var/folders/") || bundle.includes("/AppTranslocation/"))
@@ -101,6 +105,7 @@ export function systemdUnits(name: string, executable: string) {
 
 export async function linuxRegistration(appId: string, executable: string, action: SchedulerAction): Promise<Registration> {
   if (process.platform !== "linux") throw new Error("Systemd user timers are available on Linux.");
+  if (!validAppId.test(appId)) throw new Error("Phaethon needs a valid application identifier to register scheduled relaunch.");
   const name = `${appId}.scheduler`;
   const timer = `${name}.timer`;
   const config = process.env.XDG_CONFIG_HOME;
@@ -112,10 +117,12 @@ export async function linuxRegistration(appId: string, executable: string, actio
   const active = (await systemd(["is-active", timer])).out.trim() === "active";
   if (active && !timerConfig && action !== "status") throw new Error("Another service is using Phaethon’s timer name.");
   if (action === "disable") {
-    if (timerConfig && (await systemd(["disable", "--now", timer])).code !== 0) throw new Error("Systemd couldn’t remove the Phaethon timer.");
-    if (timerConfig) await fs.unlink(timerFile);
-    if (service) await fs.unlink(serviceFile);
+    let disableFailed = false;
+    if (timerConfig && (await systemd(["disable", "--now", timer])).code !== 0) disableFailed = true;
+    if (timerConfig) await fs.rm(timerFile, { force: true });
+    if (service) await fs.rm(serviceFile, { force: true });
     if ((timerConfig || service) && (await systemd(["daemon-reload"])).code !== 0) throw new Error("Systemd couldn’t reload the current user’s units.");
+    if (disableFailed && (await systemd(["is-active", timer])).out.trim() === "active") throw new Error("Systemd couldn’t remove the Phaethon timer.");
     return "missing";
   }
   if ((await systemd(["is-active", "graphical-session.target"])).out.trim() !== "active")

@@ -5,8 +5,9 @@ import { readJson, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
 import { authorizeIntegration } from "../integrations/policy.ts";
 import { graphCalendarAuth } from "../integrations/graph-auth.ts";
-import { Providers } from "../integrations/registry.ts";
+import { IntegrationFailure, Providers } from "../integrations/registry.ts";
 import { host } from "../host.ts";
+import { onStop } from "../lifecycle.ts";
 import { commands, Refusal } from "../rpc/registry.ts";
 import { GoogleCalendar, googleCalendarAuth } from "./google.ts";
 import { MicrosoftCalendar } from "./microsoft.ts";
@@ -108,18 +109,41 @@ async function currentEvent(provider: CalendarProvider, account: string, calenda
   return previous;
 }
 
+function isMissingOrCancelled(error: unknown): boolean {
+  if (error instanceof IntegrationFailure && error.state === "setup") return true;
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 404 || status === 410) return true;
+  const msg = error instanceof Error ? error.message : String(error);
+  return /\b(?:404|410|not found|cancelled|canceled|deleted|gone)\b/i.test(msg);
+}
+
+function forgetCreatedEvent(eventId: string): void {
+  const entries = Object.entries(readLedger());
+  const kept = entries.filter(([, value]) => value?.event !== eventId);
+  if (kept.length !== entries.length) writeJsonAtomic(ledgerFile(), Object.fromEntries(kept), { newline: true });
+}
+
 async function createOnce(provider: CalendarProvider, change: Extract<CalendarMutation, { kind: "create" }>, signal: AbortSignal): Promise<CalendarEvent> {
   const fingerprint = createHash("sha256").update(JSON.stringify(change)).digest("hex");
   if (activeCreates.has(fingerprint)) throw new Refusal("This calendar event is already being created.");
-  const now = Date.now();
-  const ledger = Object.fromEntries(Object.entries(readLedger()).filter(([, value]) => value && typeof value.operation === "string" && value.started > now - 86_400_000));
-  const record = ledger[fingerprint] ?? { operation: randomUUID(), started: now };
-  if (record.event) return provider.read(change.account, change.calendar, record.event, signal);
-  if (!ledger[fingerprint] && Object.keys(ledger).length >= 1000) throw new Refusal("Too many recent calendar operations. Try again later.");
-  ledger[fingerprint] = record;
-  writeJsonAtomic(ledgerFile(), ledger, { newline: true });
   activeCreates.add(fingerprint);
   try {
+    const now = Date.now();
+    const ledger = Object.fromEntries(Object.entries(readLedger()).filter(([, value]) => value && typeof value.operation === "string" && value.started > now - 86_400_000));
+    let record = ledger[fingerprint] ?? { operation: randomUUID(), started: now };
+    if (record.event) {
+      try {
+        const existing = await provider.read(change.account, change.calendar, record.event, signal);
+        if (!existing.cancelled) return existing;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!isMissingOrCancelled(error)) throw error;
+      }
+      record = { operation: randomUUID(), started: now };
+    }
+    if (!ledger[fingerprint] && Object.keys(ledger).length >= 1000) throw new Refusal("Too many recent calendar operations. Try again later.");
+    ledger[fingerprint] = record;
+    writeJsonAtomic(ledgerFile(), ledger, { newline: true });
     const created = await provider.create(change.account, change.calendar, change.proposal, record.operation, signal);
     writeJsonAtomic(ledgerFile(), { ...readLedger(), [fingerprint]: { ...record, event: created.id } }, { newline: true });
     return created;
@@ -197,6 +221,10 @@ commands({
     await currentEvent(provider, change.account, change.calendar, change.event, change.revision, ctx.signal);
     if (change.kind === "update") return provider.update(change.account, change.calendar, change.event, change.revision, change.proposal, ctx.signal);
     await provider.delete(change.account, change.calendar, change.event, change.revision, ctx.signal);
+    forgetCreatedEvent(change.event);
     return null;
   },
 });
+
+onStop("cancel Microsoft calendar sign-in", () => graphCalendarAuth.cancel());
+onStop("cancel Google calendar sign-in", () => googleCalendarAuth.cancel());

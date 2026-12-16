@@ -3,8 +3,10 @@ import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { call, tempHome } from "../../../tests/harness.ts";
 import type { WorkflowRegistration, WorkflowSelection, WorkflowView } from "../../shared/workflows.ts";
+import { ensureVault, spaceDir } from "../core/vault.ts";
 import { host, setHost } from "../host.ts";
 import { runNative } from "./native-process.ts";
+import { trackWorkflow } from "./workflow-runs.ts";
 import "./workflows.ts";
 
 vi.mock("./native-process.ts", async (load) => ({ ...(await load<typeof import("./native-process.ts")>()), runNative: vi.fn() }));
@@ -60,8 +62,40 @@ describe("registered workflows", () => {
     }));
     const pending = call("workflow_run", { id: registered.id, digest: registered.digest, input: '{"test":"private detail"}' });
     expect((await call<WorkflowView>("workflows_get")).runs[0]?.status).toBe("running");
+    await expect(call("workflow_remove", { id: registered.id })).rejects.toThrow("Stop the running workflow before removing it.");
     await call("workflow_cancel", { id: registered.id });
     await expect(pending).resolves.toMatchObject({ run: { status: "cancelled" } });
     expect(fs.readFileSync(path.join(env.appData, "local-workflows.json"), "utf8")).not.toContain("private detail");
+  });
+
+  it("refuses to remove an active workflow with a clear message", async () => {
+    const id = "active-workflow-fixture";
+    const running = trackWorkflow({ id, name: "active", provider: "posix-shell" }, new AbortController().signal, (signal) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+    }), () => "failed");
+    await expect(call("workflow_remove", { id })).rejects.toThrow("Stop the running workflow before removing it.");
+    await call("workflow_cancel", { id });
+    await expect(running).resolves.toMatchObject({ run: { status: "cancelled" } });
+  });
+
+  it.skipIf(!available)("rejects scripts inside the Phaethon vault and symbolic links", async () => {
+    ensureVault();
+    const ext = process.platform === "win32" ? "ps1" : "sh";
+    const vaultScript = path.join(spaceDir("school"), `inside-vault.${ext}`);
+    fs.writeFileSync(vaultScript, "# fixture");
+    setHost({ available: true, call: async <T,>() => [vaultScript] as T, on: () => () => {} });
+    await expect(call("workflow_choose")).rejects.toThrow("outside the Phaethon vault");
+
+    const target = path.join(env.home, `symlink-target.${ext}`);
+    const link = path.join(env.home, `symlink-script.${ext}`);
+    fs.writeFileSync(target, "# fixture");
+    fs.symlinkSync(target, link);
+    setHost({ available: true, call: async <T,>() => [link] as T, on: () => () => {} });
+    await expect(call("workflow_choose")).rejects.toThrow("regular script");
+
+    const { registered, file } = await pick("replaced-with-symlink");
+    fs.unlinkSync(file);
+    fs.symlinkSync(target, file);
+    await expect(call("workflow_run", { id: registered.id, digest: registered.digest, input: "{}" })).rejects.toThrow("changed or moved");
   });
 });

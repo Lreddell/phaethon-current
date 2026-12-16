@@ -40,10 +40,12 @@ export async function codexCatalog(
   }
 
   // Older Codex versions expose the connected set through the mixed app directory.
+  const MAX_CODEX_PAGES = 50;
   const apps = new Map<string, ProviderConnector>();
   const cursors = new Set<string>();
   let cursor: string | null = null;
-  do {
+  for (let pages = 0; ; pages++) {
+    if (pages >= MAX_CODEX_PAGES) throw new Error("Codex returned too many app directory pages.");
     const page = connectorRecord(await request("app/list", { cursor, forceRefetch: false }));
     if (!Array.isArray(page.data)) throw new Error("Codex didn’t return its connected apps.");
     for (const app of connectorRows(page.data)) {
@@ -51,10 +53,11 @@ export async function codexCatalog(
         apps.set(app.id, { id: app.id, name: connectorLabel(app.name, app.id), available: true });
       }
     }
-    cursor = typeof page.nextCursor === "string" ? page.nextCursor : null;
-    if (cursor !== null && cursors.has(cursor)) throw new Error("Codex repeated a directory cursor.");
-    if (cursor !== null) cursors.add(cursor);
-  } while (cursor !== null);
+    cursor = typeof page.nextCursor === "string" && page.nextCursor.length > 0 ? page.nextCursor : null;
+    if (cursor === null) break;
+    if (cursors.has(cursor)) throw new Error("Codex repeated a directory cursor.");
+    cursors.add(cursor);
+  }
   return { connectors: [...apps.values()].sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
@@ -63,18 +66,24 @@ export const CLAUDE_CONNECTOR_ENV = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUD
 export const CLAUDE_CONNECTOR_PERMISSION_CHECK = "mcp_call_check_permissions_v1";
 export const CLAUDE_CONNECTOR_UPDATE = "Update Claude Code in Settings → AI & Models to use connector tools here.";
 
-function claudePeer(input: Writable, output: Readable) {
-  const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+export function claudePeer(input: Writable, output: Readable) {
+  const pending = new Map<string, { subtype: string; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     for (const waiter of pending.values()) waiter.reject(new Error("Claude Code closed its connection."));
     pending.clear();
   };
+  input.on("error", close);
   void readLines(output, (line) => {
     let frame;
     try { frame = connectorRecord(JSON.parse(line)); } catch { return; }
     if (frame.type === "control_request" && typeof frame.request_id === "string") {
       const response = { subtype: "error", request_id: frame.request_id, error: "Open Claude to complete any required approval." };
-      input.write(JSON.stringify({ type: "control_response", response }) + "\n");
+      if (!closed && !input.destroyed && !input.writableEnded) {
+        input.write(JSON.stringify({ type: "control_response", response }) + "\n");
+      }
       return;
     }
     const response = connectorRecord(frame.response);
@@ -83,13 +92,25 @@ function claudePeer(input: Writable, output: Readable) {
     if (!waiter) return;
     pending.delete(response.request_id);
     if (response.subtype === "success") waiter.resolve(response.response);
-    else waiter.reject(new Error("Claude Code couldn’t load its connectors."));
-  }, 8 * 1024 * 1024).then(close);
-  const request: ConnectorRpc = (subtype, params) => new Promise((resolve, reject) => {
-    const requestId = randomUUID();
-    pending.set(requestId, { resolve, reject });
-    input.write(JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype, ...connectorRecord(params) } }) + "\n");
-  });
+    else waiter.reject(new Error(waiter.subtype === "mcp_call"
+      ? "Claude’s connector couldn’t complete that read."
+      : "Claude Code couldn’t load its connectors."));
+  }, 8 * 1024 * 1024).then(close, close);
+  const request: ConnectorRpc = (subtype, params) => {
+    if (closed || input.destroyed || input.writableEnded) return Promise.reject(new Error("Claude Code closed its connection."));
+    return new Promise((resolve, reject) => {
+      const requestId = randomUUID();
+      pending.set(requestId, { subtype, resolve, reject });
+      input.write(JSON.stringify({ type: "control_request", request_id: requestId, request: { subtype, ...connectorRecord(params) } }) + "\n", (err) => {
+        if (!err) return;
+        const waiter = pending.get(requestId);
+        if (waiter) {
+          pending.delete(requestId);
+          waiter.reject(new Error("Claude Code closed its connection."));
+        }
+      });
+    });
+  };
   return { request, close };
 }
 

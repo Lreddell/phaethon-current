@@ -35,7 +35,7 @@ export function FolderRow({ space, folder }: { space: string; folder: Notebook }
   };
   return (
     <div className="group/menu-item relative w-full" data-slot="sidebar-menu-item" data-keep={menu || undefined}>
-      <SidebarMenuButton aria-expanded={open} isActive={!!selected} title={folder.name} onClick={() => expand(space, folder.id, !open)}
+      <SidebarMenuButton data-nav-row="" aria-expanded={open} isActive={!!selected} title={folder.name} onClick={() => expand(space, folder.id, !open)}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu(true); }}
         className="group/folder pr-7 group-hover/menu-item:pr-14 group-has-focus-visible/menu-item:pr-14">
         <FolderMark folder={folder} />
@@ -61,7 +61,10 @@ export function FolderRow({ space, folder }: { space: string; folder: Notebook }
 export function FolderDialogs() {
   const dialog = useFiling((s) => s.dialog);
   if (!dialog) return null;
-  return <FolderDialog request={dialog} />;
+  const key = dialog.type === "move"
+    ? `${dialog.type}:${dialog.space}:${dialog.thread}`
+    : `${dialog.type}:${dialog.space}:${dialog.folder?.id ?? "new"}`;
+  return <FolderDialog key={key} request={dialog} />;
 }
 
 function FolderDialog({ request }: { request: NonNullable<ReturnType<typeof useFiling.getState>["dialog"]> }) {

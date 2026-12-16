@@ -56,7 +56,7 @@ end run`;
 
 function mailPromptProgram(): string | undefined {
   const program = process.platform === "win32"
-    ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     : process.platform === "darwin" ? "/usr/bin/osascript"
       : process.platform === "linux" && (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) ? "/usr/bin/zenity" : undefined;
   return program && fs.existsSync(program) ? program : undefined;
@@ -74,7 +74,7 @@ export async function askMailCredential(user: string, server: string, method: Me
   try {
     const args = process.platform === "win32"
       ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", Buffer.from(windows, "utf16le").toString("base64")]
-      : process.platform === "darwin" ? ["-e", mac, user, method, server]
+      : process.platform === "darwin" ? ["-e", mac, "--", user, method, server]
         : ["--password", "--title", `Phaethon ${method} app password · ${user} · ${server}`];
     const secret = await new Promise<string | null>((resolve, reject) => {
       const child = execFile(program, args, { timeout: 120_000, maxBuffer: 4096, windowsHide: true }, (error, stdout) => {

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { onStop } from "../lifecycle.ts";
 import { runNative, windowsPowerShell } from "../integrations/native-process.ts";
 import { IntegrationFailure, type Health } from "../integrations/registry.ts";
 import { outlookWindowsScript } from "./outlook-win-script.ts";
@@ -49,6 +50,12 @@ function identity(key: string): Identity {
   }
 }
 
+const activeProbes = new Set<AbortController>();
+onStop("abort Windows Outlook probes", () => {
+  for (const controller of activeProbes) controller.abort();
+  activeProbes.clear();
+});
+
 export class WindowsOutlook implements MailConnector {
   readonly app = provider;
   readonly label = "Classic Outlook for Windows";
@@ -56,8 +63,11 @@ export class WindowsOutlook implements MailConnector {
 
   private async call<T>(input: Request, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
+    const controller = new AbortController();
+    activeProbes.add(controller);
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     try {
-      const reply = await this.request(input, signal);
+      const reply = await this.request(input, combined);
       if (reply.error) {
         if (input.op === "send" && reply.error === "outlook-failed") throw new SendOutcomeUnknown("Classic Outlook did not confirm the send. Check Sent Items before composing it again.");
         const error = errors[reply.error];
@@ -67,8 +77,10 @@ export class WindowsOutlook implements MailConnector {
     } catch (e) {
       if (e instanceof IntegrationFailure || e instanceof SendOutcomeUnknown) throw e;
       if (input.op === "send") throw new SendOutcomeUnknown("Classic Outlook did not confirm the send. Check Sent Items before composing it again.");
-      signal?.throwIfAborted();
+      combined.throwIfAborted();
       throw new IntegrationFailure("offline", "Classic Outlook did not respond. Check Outlook for an open prompt.");
+    } finally {
+      activeProbes.delete(controller);
     }
   }
 

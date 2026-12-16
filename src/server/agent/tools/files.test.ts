@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -45,6 +46,40 @@ describe("approved file writes", () => {
     expect(() => runWrite(ctx(), replace, "agent update")).toThrow("changed after review");
     expect(fs.readFileSync(path.join(school, "notes/new.md"), "utf8")).toBe("user draft");
     expect(fs.readFileSync(path.join(school, "notes/week1.md"), "utf8")).toBe("user updated this note");
+  });
+
+  it("catches a same-size, same-mtime in-place overwrite using the content hash", () => {
+    const target = path.join(school, "notes/week1.md");
+    const stamp = new Date(1_700_000_000_000);
+    fs.utimesSync(target, stamp, stamp);
+    const before = fs.statSync(target, { bigint: true });
+    const plan = describeWrite(ctx(), "notes/week1.md", "agent update");
+    const oldHash = createHash("sha256").update("public banana").digest("hex");
+    expect(plan.fingerprint).toContain(`:${oldHash}`);
+
+    // Overwrite in place with the exact same byte length and restore atime/mtime to the exact nanosecond.
+    const next = "public orange";
+    expect(BigInt(Buffer.byteLength(next))).toBe(before.size);
+    const fd = fs.openSync(target, "r+");
+    try {
+      fs.writeSync(fd, next, 0, "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.utimesSync(target, stamp, stamp);
+
+    const after = fs.statSync(target, { bigint: true });
+    expect(after.size).toBe(before.size);
+    expect(after.mtimeNs).toBe(before.mtimeNs);
+    expect(after.ino).toBe(before.ino);
+
+    expect(() => runWrite(ctx(), plan, "agent update")).toThrow("changed after review");
+    expect(fs.readFileSync(target, "utf8")).toBe(next);
+
+    const refreshed = describeWrite(ctx(), "notes/week1.md", "agent update");
+    const newHash = createHash("sha256").update(next).digest("hex");
+    expect(refreshed.fingerprint).toContain(`:${newHash}`);
+    expect(newHash).not.toBe(oldHash);
   });
 });
 

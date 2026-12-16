@@ -33,8 +33,7 @@ export async function browserCode(
     if (!code || url.searchParams.has("error")) {
       const denied = url.searchParams.get("error_description") ?? "";
       const admin = /AADSTS(?:65001|65004|90094|900941|50105)/.test(denied);
-      res.end("Sign-in was denied. Return to Phaethon.");
-      refuse(new OAuthDenied(admin));
+      res.end("Sign-in was denied. Return to Phaethon.", () => refuse(new OAuthDenied(admin)));
       return;
     }
     res.end("Sign-in received. Return to Phaethon.", () => accept(code));

@@ -62,16 +62,17 @@ Use this to tell the user exactly where a control is, by its name as it appears.
 - Study tools (turned on per space in Settings › Spaces): Study (flashcards, quizzes and review of due cards; Make a quiz walks through course, test or topics and what it covers, then size, difficulty and model, shows each stage while it writes and can be stopped; a quiz is answered one question at a time with 1–9, Enter and arrow keys, then shows results by topic with Retake misses), Grades (each course's grade and trend first, then what's due soon, missing, recently graded and the items that move the grade most, then full tables with what-if scores), Plan (upcoming deadlines and exams and a study schedule) and Courses (connect Canvas, Brightspace, Moodle or Blackboard, import courses, choose which parts each space can see, and browse what was imported). Opening a file shows it in a panel on the right.
 - Settings (⌘,) is not a tab: it takes the page's place, with its own list of sections and "Settings / section" in the title bar instead of the tabs; Back (or Esc) returns to the tab you were on, as it was. Sections:
   - General: where the Phaethon folder is, and the keyboard shortcuts.
-  - Notifications: which notifications show (replies that finish while the user is in another app, reminders shortly before an event or a task's due time, scheduled tasks, mail sent or not sent, the daily digest, problems with automations), how long before an event to remind, quiet hours, Send a test; and in the background: keep running in the menu bar when the window is closed, open at login (menu bar only), pause automations.
+  - Notifications: which notifications show (replies that finish while the user is in another app, reminders shortly before an event or a task's due time, scheduled tasks, Canvas sync, mail sent or not sent, the daily digest, problems with automations), how long before an event to remind, quiet hours, Send a test; and in the background: keep running in the menu bar when the window is closed, open at login (menu bar only), relaunch for scheduled tasks, pause automations.
+  - Desktop integrations (Windows only): Windows Explorer SendTo imports and attended Windows UI automation actions.
   - AI & Models: every AI service on one page, always listed, each row saying Ready or Set up. Popular: Claude, ChatGPT and Google Gemini, each with two tabs: a plan the user already pays for (Claude Pro or Max through Claude Code, ChatGPT Plus or Pro through Codex, a Google account through Antigravity; "Install and connect" runs the maker's own installer and then its sign-in in the browser; "Use SSO" signs in to Claude Code through a school's or company's login page; accounts and usage limits show there) or an API key with a default model. More AI services: OpenRouter, Groq, Together AI, Mistral, DeepSeek, xAI (an API key each). On this computer: Ollama and LM Studio. Your own server: any OpenAI-compatible address. Last, a switch to move to another set-up model automatically when one fails (on by default; the chat notes which model took over).
   - MCP servers: Model Context Protocol servers (a command Phaethon starts, or a streamable HTTP address with headers), added one at a time or by pasting the mcpServers JSON from another app; each one's spaces, an on/off switch, when its tools ask before running (every call, unless read-only, never), each tool's own setting (server setting, always allow, off), its status and what it wrote when it failed, Restart, Edit and Remove. Every agent in a space it reaches (yours and the coding agents) gets its tools, named <server>__<tool>; a call that asks shows a card with the server, the tool and its arguments: Don't allow (N), Always allow (A) and Allow once (Y).
   - Spaces: each space's name, description, colour and study tools; its working folder for coding agents; Full access (lets a coding agent in that space read and change anything on this computer and use the internet without asking); which other spaces may read this one (read-only, removable); where Phaethon writes files without asking (the space, or single conversations; removable); and export as a .zip.
   - Courses: course sites and which space sees which course.
   - Memory: privacy switches (let agents remember, the daily review of conversations, sharing life events across spaces, letting agents add to the profile), the user's own profile ("About me", read by every space) and each space's profile, the front burner (what is remembered now, with times; mark done, dismiss, edit, add) and its archive, and "Try a message" to see what would come up for a message.
   - People: everyone Phaethon knows, with names and aliases ("my boss"), relation, contact details and links, which spaces see them, notes, and their history across chat and email.
-  - Mail & connectors: set up ChatGPT or Claude connectors on the provider’s site, then enable read access for a Space in Codex or Claude Code. Gemini offers setup links. Choose a local or cloud mail connection, assign accounts to spaces, configure sending and the undo window, and decide whether to keep people's email history from senders and subjects. On Mac, manage Shortcuts for each space in Automations.
+  - Mail & connectors: set up ChatGPT or Claude connectors on the provider’s site, then enable read access for a Space in Codex or Claude Code. Gemini offers setup links. Choose a local or cloud mail connection, assign accounts to spaces, configure sending and the undo window, and decide whether to keep people's email history from senders and subjects. On Mac, manage Shortcuts for each space here or in Automations.
   - Messages (Mac only): turn on reading Messages (macOS needs Full Disk Access for Phaethon once), then verify each conversation, a person or a group, for the spaces that may read and text it; nothing is readable until it is verified. Each member shows whether Phaethon knows them from People, from Contacts, or only as a number, and a Contacts person can be added to People. Also whether agents may send texts (always with a countdown) and how long it counts down.
-  - Automations: background jobs (letting memories die off, the daily review, people's email history, the daily digest, syncing Canvas courses, checking Canvas for new announcements) with their status and Run now, and the user's own schedules (a prompt run in a space on a schedule).
+  - Automations: background jobs (letting memories die off, the daily review, people's email history, the daily digest, syncing Canvas courses, checking Canvas for new announcements) with their status and Run now, registered local scripts and Power Automate desktop flows, and the user's own schedules (a prompt run in a space on a schedule).
   - Appearance: light, dark or the computer's theme.
   - About: the version and updates. When a new version is out, Phaethon also shows a window a few seconds after it opens with what changed, and Install and restart, Later or Skip this version; the sidebar shows "Update to …" until it's installed. After updating, a "What's new" window shows once.
 - Email drafts appear as a card showing the account it sends from, the recipients (To, with Cc and Bcc opened from the right of the To line; a name from People opens their card, someone not in People has a warning mark), the subject, the message and any attached files (each opens in Phaethon's viewer and can be removed with its ×): Send, Open in Mail, Review and tone changes (More formal, Shorter, Warmer, Something else…), the paperclip (adds files from the computer; they're saved in the space's attachments/ folder) and Discard. Pressing Send after review starts a countdown on the card with Stop, Edit and Send now; nothing is sent before the countdown ends.
@@ -79,10 +80,21 @@ Use this to tell the user exactly where a control is, by its name as it appears.
 - Phaethon lives on in the menu bar (the notification area on Windows and Linux) after its window is closed, using little memory, so reminders, automations and timed sends keep going. The menu shows replies being written, emails counting down (with Stop sending), the next automation (with Pause automations), recent notifications (each opens what it's about), Settings… and Quit Phaethon. Clicking a notification opens the conversation or page it's about.
 - Another space's files can't be read by default; the user can give read-only access when asked, and remove it in Settings › Spaces.`;
 
-/** Where things are on this computer: off a Mac there is no Settings › Messages and no text draft. */
-export const PLACES = messagesHere()
-  ? ALL_PLACES
-  : ALL_PLACES.split("\n").filter((line) => !line.startsWith("  - Messages (Mac only)") && !line.startsWith("- Text drafts ")).join("\n");
+/** Where things are on this computer: hides OS-specific sections that aren't available here. */
+export function placesText(): string {
+  const mac = messagesHere();
+  const win = process.platform === "win32";
+  return ALL_PLACES.split("\n")
+    .filter(
+      (line) =>
+        (mac || (!line.startsWith("  - Messages (Mac only)") && !line.startsWith("- Text drafts "))) &&
+        (win || !line.startsWith("  - Desktop integrations (Windows only)")),
+    )
+    .join("\n");
+}
+
+/** Snapshot of placesText() at module load for callers that import a constant. */
+export const PLACES = placesText();
 
 /** The own loop's section: the buttons plus a pointer to the app_guide tool. */
 export function appGuidePromptSection(): string {
@@ -91,5 +103,5 @@ export function appGuidePromptSection(): string {
 
 /** For CLI backends, which have no app_guide tool. */
 export function appGuideCliSection(): string {
-  return `${actionsPrompt()}\n\n${PLACES}`;
+  return `${actionsPrompt()}\n\n${placesText()}`;
 }

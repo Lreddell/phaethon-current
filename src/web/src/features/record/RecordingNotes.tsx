@@ -44,7 +44,7 @@ export function RecordingNotes({ live }: { live: boolean }) {
   const fields = useRef<HTMLDivElement>(null);
 
   function stamp() {
-    const mark = { at: useRecording.getState().elapsed, body: draft.trim() };
+    const mark = { id: crypto.randomUUID(), at: useRecording.getState().elapsed, body: draft.trim() };
     changeNotes("", [...marks, mark]);
     requestAnimationFrame(() => {
       const input = fields.current?.querySelectorAll("textarea")[marks.length + (mark.body ? 1 : 0)];
@@ -62,19 +62,26 @@ export function RecordingNotes({ live }: { live: boolean }) {
           </Button>}
         </div>
         <div className="min-h-0 space-y-4 overflow-y-auto px-0.5 pb-1" ref={fields}>
-          {marks.map((mark, i) => (
-            <div key={i} className="group/note">
+          {marks.map((mark) => (
+            <div key={mark.id} className="group/note">
               <div className="flex items-center justify-between">
                 <span className="text-xs text-primary tabular-nums">{clock(mark.at)}</span>
                 {live && <Button variant="ghost-muted" size="icon-xs" aria-label={`Remove timestamp ${clock(mark.at)}`}
                   title="Keep the text without a timestamp" className="opacity-0 transition-opacity group-hover/note:opacity-100 focus-visible:opacity-100"
-                  onClick={() => changeNotes([mark.body, draft].filter(Boolean).join("\n\n"), marks.filter((_, j) => j !== i))}>
+                  onClick={() => {
+                    const rest = marks.filter((m) => m.id !== mark.id);
+                    const otherLen = rest.filter((m) => m.body.trim()).map((m) => `**${clock(m.at)}**  ${m.body}`).join("\n\n").length;
+                    const sep = otherLen ? 2 : 0;
+                    const merged = [mark.body, draft].filter(Boolean).join("\n\n");
+                    const budget = Math.max(0, 100_000 - otherLen - sep);
+                    changeNotes(merged.slice(0, budget), rest);
+                  }}>
                   <Icon icon={icons.close} />
                 </Button>}
               </div>
               <Textarea unstyled rows={1} className="flex w-full rounded-sm [&_textarea]:resize-none focus-within:ring-1 focus-within:ring-ring [&_textarea]:px-0 [&_textarea]:py-0 [&_textarea]:text-sm [&_textarea]:leading-relaxed"
                 value={mark.body} aria-label={`Note at ${clock(mark.at)}`} readOnly={!live} placeholder="Add a note…"
-                maxLength={Math.max(0, remaining + mark.body.length)} onChange={(e) => changeNotes(draft, marks.map((m, j) => i === j ? { ...m, body: e.target.value } : m))} />
+                maxLength={Math.max(0, remaining + mark.body.length)} onChange={(e) => changeNotes(draft, marks.map((m) => m.id === mark.id ? { ...m, body: e.target.value } : m))} />
             </div>
           ))}
           <Textarea className="[&_textarea]:resize-none" aria-label="Notes" rows={4} placeholder="Add a note…" maxLength={Math.max(0, remaining + draft.length)}

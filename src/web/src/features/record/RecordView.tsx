@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
 import type { SpaceView } from "@/app/api";
 import { cn } from "@/lib/utils";
@@ -40,6 +40,14 @@ export function RecordView({ space }: { space: SpaceView }) {
   const progress = useRecording((s) => s.progress);
   const error = useRecording((s) => s.error);
   const [library, setLibrary] = useState(false);
+  const recordRequest = useFiling((s) => s.recordRequests[id] ?? 0);
+  const seenRequest = useRef(recordRequest);
+  useEffect(() => {
+    if (recordRequest !== seenRequest.current) {
+      seenRequest.current = recordRequest;
+      setLibrary(false);
+    }
+  }, [recordRequest]);
   const pending = useRecording((s) => s.pending);
   const [label, setLabel] = useState("");
   const [date, setDate] = useState("");
@@ -63,7 +71,7 @@ export function RecordView({ space }: { space: SpaceView }) {
   const status = starting ? progress ? `Preparing voice · ${formatBytes(progress)}` : "Preparing microphone…" :
     phase === "saving" ? pending ? `Transcribing · ${pending} left` : "Saving…" :
     phase === "paused" ? "Paused" : phase === "failed" ? "Couldn’t finish" : "Recording";
-  const dot = <span aria-hidden className={cn("size-2 shrink-0 rounded-full", phase === "recording" ? "bg-destructive ring-4 ring-destructive/15" : "bg-muted-foreground")} />;
+  const dot = <span aria-hidden className={cn("size-2 shrink-0 rounded-full", phase === "recording" ? "bg-destructive ring-4 ring-destructive/15" : phase === "failed" ? "bg-destructive" : "bg-muted-foreground")} />;
   const day = info && here ? new Date(info.day + "T12:00:00") : null;
   return (
     <div className="@container/page flex min-h-0 flex-1 flex-col">
@@ -104,8 +112,12 @@ export function RecordView({ space }: { space: SpaceView }) {
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @3xl/page:flex-row @3xl/page:overflow-hidden">
           <section className="flex min-w-0 shrink-0 flex-col items-center gap-6 px-5 py-8 @3xl/page:flex-1 @3xl/page:overflow-y-auto">
             <div className="my-auto flex w-full flex-col items-center gap-6">
+              {(dictating || other || !day) && <h1 className="sr-only">Record</h1>}
               {dictating ? (
-                <p role="status" className="py-8 text-center text-muted-foreground">Finishing chat dictation…</p>
+                <div className="flex flex-col items-center gap-4 py-8">
+                  <p role="status" className="text-center text-muted-foreground">Finishing chat dictation…</p>
+                  <Button variant="outline" onClick={cancelRecording}>Cancel</Button>
+                </div>
               ) : other ? (
                 <div className="flex flex-col items-center gap-4 py-8"><p className="type-heading">A recording is open in another space.</p>
                   <Button onClick={() => useNav.getState().selectSpace(info.space, "record")}>Return to recording</Button>

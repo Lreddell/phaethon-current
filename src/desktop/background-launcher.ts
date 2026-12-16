@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { IDENTITY } from "../shared/channel.ts";
@@ -39,12 +40,26 @@ export class BackgroundLauncher {
     finally { this.pending = undefined; }
   }
 
+  private writeConsent(): void {
+    const file = this.consentFile();
+    fs.mkdirSync(this.profile(), { recursive: true });
+    const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (existing && !existing.isFile()) throw new Error("Consent path is not a regular file.");
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tmp, consent, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+
   private async change(provider: SchedulerProvider, action: SchedulerAction): Promise<SchedulerStatus> {
     const registration = (operation: SchedulerAction) => registrations[provider](IDENTITY.appIdentifier, process.execPath, operation);
     try {
       if (action === "disable") {
-        fs.rmSync(this.consentFile(), { force: true });
         await registration("disable");
+        fs.rmSync(this.consentFile(), { force: true });
         return { provider, state: "off", enabled: false };
       }
       const installed = await registration(action);
@@ -52,8 +67,7 @@ export class BackgroundLauncher {
         if (installed !== "active") throw new Error(`${schedulerLabel[provider]} did not register scheduled relaunch.`);
         if (!this.optedIn()) {
           try {
-            fs.mkdirSync(this.profile(), { recursive: true });
-            fs.writeFileSync(this.consentFile(), consent, { encoding: "utf8", flag: "wx", mode: 0o600 });
+            this.writeConsent();
           } catch {
             await registration("disable").catch(() => {});
             throw new Error("Phaethon could not save your background launch preference.");

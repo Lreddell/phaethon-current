@@ -308,3 +308,4 @@ onStart("recover the outbox", () => {
 
 onStop("stop pending sends", () => disarmAll());
 onStop("cancel Microsoft sign-in", () => cancelGraphSignIn());
+onStop("cancel Gmail sign-in", () => gmailAuth.cancel());

@@ -65,6 +65,32 @@ describe("a course site's icon", () => {
     expect(requests).toEqual(["/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/brand.png"]);
   });
 
+  it("cancels and rejects a streaming icon response exceeding MAX_BYTES", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(64 * 1024);
+    const dataUrl = await fetchSiteIcon(origin, async (url) => {
+      if (url.pathname === "/apple-touch-icon.png") {
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled++;
+            if (pulled > 10) controller.close();
+            else controller.enqueue(chunk);
+          },
+          cancel() {
+            cancelled = true;
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "image/png" } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    expect(dataUrl).toBeNull();
+    expect(cancelled).toBe(true);
+    // 5 * 64 KiB = 320 KiB > 256 KiB MAX_BYTES; stops well before the 10-chunk stream ends.
+    expect(pulled).toBeLessThanOrEqual(6);
+  });
+
   it("remembers a connection's icon for a week, misses too", async () => {
     save(vaultRoot(), {
       connections: [

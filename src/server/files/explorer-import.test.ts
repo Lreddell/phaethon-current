@@ -25,7 +25,7 @@ it("accepts quoted Windows paths as separate arguments and rejects device paths 
   expect(forwardedExplorerArguments({ paths: ["C:\\work\\file.txt:stream"], skipped: 0 })).toEqual({ paths: [], skipped: 1 });
 });
 
-it("previews filenames only and copies multiple files once after a Space is confirmed", async () => {
+it("previews filenames with source folders and copies multiple files once after a Space is confirmed", async () => {
   setHost({ available: true, call: async <T,>() => undefined as T, on: () => () => {} });
   const docs = ["explorer sample one.txt", "explorer sample two.txt"];
   const paths = docs.map((name) => {
@@ -34,8 +34,8 @@ it("previews filenames only and copies multiple files once after a Space is conf
     return p;
   });
   const selection = receiveExplorerSelection(paths, 0);
-  expect(selection.files).toEqual(docs.map((name) => ({ name, size: Buffer.byteLength(name) })));
-  expect(JSON.stringify(await call("explorer_pending"))).not.toContain(fixture);
+  expect(selection.files).toEqual(docs.map((name) => ({ name, dir: fixture, size: Buffer.byteLength(name) })));
+  expect(await call("explorer_pending")).toEqual(selection);
   const destination = path.join(spaceDir("school"), "files", docs[0]!);
   expect(fs.existsSync(destination)).toBe(false);
   await expect(call("explorer_import", { id: "unknown", space: "school" })).rejects.toThrow("Send the files");
@@ -57,4 +57,20 @@ it("refuses a file that changed after it was reviewed", async () => {
   expect(fs.existsSync(path.join(spaceDir("school"), "files", path.basename(file)))).toBe(false);
   await call("explorer_dismiss", { id: selection.id });
   await expect(call("explorer_pending")).resolves.toBeNull();
+});
+
+it("replaces a stale un-dismissed selection when a new Explorer batch arrives", async () => {
+  const first = path.join(fixture, "explorer stale.txt");
+  const second = path.join(fixture, "explorer fresh.txt");
+  fs.writeFileSync(first, "stale");
+  fs.writeFileSync(second, "fresh");
+  const initial = receiveExplorerSelection([first], 1);
+  expect(initial.files).toEqual([{ name: "explorer stale.txt", dir: fixture, size: 5 }]);
+  expect(initial.skipped).toBe(1);
+  const replacement = receiveExplorerSelection([second], 0);
+  expect(replacement.id).not.toBe(initial.id);
+  expect(replacement.files).toEqual([{ name: "explorer fresh.txt", dir: fixture, size: 5 }]);
+  expect(replacement.skipped).toBe(0);
+  await expect(call("explorer_pending")).resolves.toEqual(replacement);
+  await call("explorer_dismiss", { id: replacement.id });
 });

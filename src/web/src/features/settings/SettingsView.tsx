@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { api } from "@/app/api";
-import { useMessagesHere } from "@/app/core-info";
+import { useCorePlatform, useMessagesHere } from "@/app/core-info";
 import { HeaderTitle } from "@/app/Header";
 import { type SettingsSection, useNav } from "@/app/store";
 import { Icon, type IconData } from "@/components/icon";
@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { RowHighlightGroup } from "@/components/ui/row-highlight";
-import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { PrivacySection } from "@/features/telemetry/Privacy";
 import { AboutSection } from "./AboutSection";
@@ -47,7 +46,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "general", label: "General", icon: icons.mode, group: "Preferences" },
   { id: "appearance", label: "Appearance", icon: icons.appearance, group: "Preferences" },
   { id: "notifications", label: "Notifications", icon: icons.notifications, group: "Preferences" },
-  ...(platform() === "win32" ? [{ id: "desktop", label: "Desktop integrations", icon: icons.folderOpen, group: "Preferences" } as const] : []),
+  { id: "desktop", label: "Desktop integrations", icon: icons.folderOpen, group: "Preferences" },
   { id: "models", label: "AI & Models", icon: icons.model, group: "Models" },
   { id: "mcp", label: "MCP servers", icon: icons.server, group: "Models" },
   { id: "spaces", label: "Spaces", icon: icons.deck, group: "Workspace" },
@@ -62,10 +61,11 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "about", label: "About", icon: icons.info, group: "Phaethon" },
 ];
 
-/** The sections this computer has: Messages only where the core can read the Messages app (a Mac). */
+/** The sections this computer has: Messages only on Mac, Desktop integrations only on Windows. */
 function useSections(): typeof SECTIONS {
   const messages = useMessagesHere();
-  return messages ? SECTIONS : SECTIONS.filter((s) => s.id !== "messages");
+  const corePlatform = useCorePlatform();
+  return SECTIONS.filter((s) => (s.id !== "messages" || messages) && (s.id !== "desktop" || corePlatform === "win32"));
 }
 
 type Marker = { kind: "dot"; tone: "success" | "warning" | "info"; label: string } | { kind: "count"; text: string };

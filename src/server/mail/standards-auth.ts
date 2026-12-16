@@ -6,6 +6,7 @@ import { integrationSecrets } from "../core/secrets.ts";
 import { vaultRoot } from "../core/vault.ts";
 import { appDataDir } from "../env.ts";
 import { host } from "../host.ts";
+import { onStop } from "../lifecycle.ts";
 import { IntegrationFailure } from "../integrations/registry.ts";
 import { mailHostname, standardsTransport, type ImapEndpoint, type SmtpEndpoint, type StandardsTransport } from "./standards-transport.ts";
 import { isAddress } from "./types.ts";
@@ -15,7 +16,7 @@ type Secret = { email: string; imap: ImapEndpoint; smtp?: SmtpEndpoint };
 const keyPattern = /^imap-smtp:[a-f0-9]{32}$/;
 const file = (vault: string) => path.join(appDataDir(), `standards-mail-${vault}.json`);
 const secretKey = (vault: string, key: string) => `${vault}/standards-mail/${key}`;
-let connecting = false;
+let activeConnect: AbortController | undefined;
 
 function namespace() {
   const dir = path.resolve(vaultRoot());
@@ -114,7 +115,7 @@ function save(vault: string, entry: StandardsAccount, secret: Secret): void {
 }
 
 async function connect(input: { key?: unknown; email?: unknown; server?: unknown; smtp?: unknown; port?: unknown }, signal: AbortSignal, protocol: StandardsTransport = standardsTransport) {
-  if (connecting) throw new IntegrationFailure("restricted", "A mail connection is already in progress.");
+  if (activeConnect) throw new IntegrationFailure("restricted", "A mail connection is already in progress.");
   const vault = namespace();
   const existing = typeof input.key === "string" ? account(vault, input.key) : undefined;
   const sending = input.smtp === true;
@@ -126,7 +127,9 @@ async function connect(input: { key?: unknown; email?: unknown; server?: unknown
   const key = existing?.key ?? `imap-smtp:${createHash("sha256").update(email + "\0" + server).digest("hex").slice(0, 32)}`;
   if (!existing && accounts(vault).some((item) => item.key === key))
     throw new IntegrationFailure("setup", "This mail account is already connected. Use Reconnect on its row.");
-  connecting = true;
+  const controller = new AbortController();
+  activeConnect = controller;
+  const lifetime = AbortSignal.any([controller.signal, signal]);
   try {
     let entry = existing ?? { key, email, imapHost: server };
     let previous: Secret | undefined;
@@ -134,30 +137,34 @@ async function connect(input: { key?: unknown; email?: unknown; server?: unknown
       try { previous = readSecret(vault, existing); }
       catch (error) { if (sending) throw error; }
     }
-    await protocol.checkServer(server, signal);
-    const credential = await ask(email, server, sending ? "SMTP" : "IMAP", signal);
+    await protocol.checkServer(server, lifetime);
+    const credential = await ask(email, server, sending ? "SMTP" : "IMAP", lifetime);
     let secret: Secret;
     if (sending && port && previous) {
       const smtp: SmtpEndpoint = { host: server, port, password: credential };
-      await protocol.verifySmtp(smtp, email, signal);
+      await protocol.verifySmtp(smtp, email, lifetime);
       entry = { ...entry, smtpHost: server, smtpPort: port };
       secret = { email, imap: previous.imap, smtp };
     } else {
       const imap = { host: server, password: credential };
-      await protocol.imap(imap, email, async (client) => { await client.mailboxOpen("INBOX", { readOnly: true }); }, signal);
+      await protocol.imap(imap, email, async (client) => { await client.mailboxOpen("INBOX", { readOnly: true }); }, lifetime);
       entry = previous?.smtp ? entry : { key, email, imapHost: server };
       secret = { email, imap, ...(previous?.smtp ? { smtp: previous.smtp } : {}) };
     }
-    signal.throwIfAborted();
+    lifetime.throwIfAborted();
     if (namespace() !== vault || (existing && !accounts(vault).some((item) => item.key === key)))
       throw new IntegrationFailure("restricted", "Return to the original vault before connecting this account.");
     save(vault, entry, secret);
     return entry;
-  } finally { connecting = false; }
+  } finally { activeConnect = undefined; }
+}
+
+function cancel(): void {
+  activeConnect?.abort();
 }
 
 function disconnect(key: string) {
-  if (connecting) throw new IntegrationFailure("restricted", "Finish the current mail connection before disconnecting an account.");
+  if (activeConnect) throw new IntegrationFailure("restricted", "Finish the current mail connection before disconnecting an account.");
   const vault = namespace();
   account(vault, key);
   try {
@@ -167,11 +174,13 @@ function disconnect(key: string) {
 }
 
 function disableSmtp(key: string) {
-  if (connecting) throw new IntegrationFailure("restricted", "Finish the current mail connection before changing sending permissions.");
+  if (activeConnect) throw new IntegrationFailure("restricted", "Finish the current mail connection before changing sending permissions.");
   const vault = namespace();
   const { email, imapHost } = account(vault, key);
   const { imap } = standardsAccount(key);
   save(vault, { key, email, imapHost }, { email, imap });
 }
 
-export const standardsAuth = { accounts, connect, disconnect, disableSmtp };
+onStop("cancel standards mail connection", () => cancel());
+
+export const standardsAuth = { accounts, connect, disconnect, disableSmtp, cancel };

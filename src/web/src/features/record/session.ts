@@ -10,7 +10,7 @@ import { pcmWav } from "@/features/speech/audio";
 import worklet from "./microphone.js?url&no-inline";
 
 type Phase = "idle" | "starting" | "recording" | "paused" | "saving" | "failed";
-export type Note = { at: number; body: string };
+export type Note = { id: string; at: number; body: string };
 type State = {
   phase: Phase; info?: RecordingInfo; dictation?: string; elapsed: number; level: number; pending: number;
   marks: Note[]; draft: string; notes: string; text: string; error: string; progress: number; saved?: string;
@@ -55,6 +55,13 @@ export function takeDictation(key: string) {
   const text = results.get(key);
   if (results.delete(key)) useDictatedText.setState({ results });
   return text;
+}
+export function clearDictation(key: string) {
+  const currentResults = useDictatedText.getState().results;
+  if (!currentResults.has(key)) return;
+  const results = new Map(currentResults);
+  results.delete(key);
+  useDictatedText.setState({ results });
 }
 
 function completeDictation(key: string, error = state().error) {
@@ -116,7 +123,8 @@ export function stopRecording() {
   // Drain the audio thread before releasing the track to preserve the tail.
   run.node?.port.postMessage("stop");
   run.timeout = setTimeout(() => {
-    update({ error: (run.interruption = "The microphone stopped responding. The last segment may be missing.") });
+    run.interruption ??= "The microphone stopped responding. The last segment may be missing.";
+    update({ error: run.interruption });
     finishAudio(run);
   }, 3000);
 }
@@ -126,7 +134,10 @@ export function stopRecording() {
 export function changeNotes(draft: string, marks = state().marks) {
   const run = current;
   if (!run || run.stopping) return;
-  const notes = [...marks.map((m) => `**${clock(m.at)}**  ${m.body}`), draft].filter(Boolean).join("\n\n");
+  const notes = [
+    ...marks.filter((m) => m.body.trim()).map((m) => `**${clock(m.at)}**  ${m.body}`),
+    draft.trim() ? draft : "",
+  ].filter(Boolean).join("\n\n");
   update({ notes, marks, draft });
   clearTimeout(run.notesTimer);
   run.notesTimer = setTimeout(() => {

@@ -179,6 +179,7 @@ onStart("background: menu bar and notifications", () => {
     }
   });
   // The window close handler needs current counts even for replies shorter than a tick.
+  stopWatchingRuns?.();
   stopWatchingRuns = onRunCountChange(pushTray);
   onDraftChange(() => pushTray());
   pushTray();
@@ -195,5 +196,6 @@ onStart("background: menu bar and notifications", () => {
 
 onStop("background: stop the menu's clock", () => {
   stopWatchingRuns?.();
+  stopWatchingRuns = undefined;
   if (tick) clearInterval(tick);
 });

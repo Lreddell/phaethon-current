@@ -58,7 +58,13 @@ export function onRunCountChange(listener: () => void): () => void {
 
 function countChanged(key: string): void {
   if (key.startsWith("\0")) return;
-  for (const listener of countListeners) listener();
+  for (const listener of [...countListeners]) {
+    try {
+      listener();
+    } catch {
+      // Never let a listener break run claim/release accounting.
+    }
+  }
 }
 
 function report(): void {

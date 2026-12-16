@@ -13,7 +13,11 @@ export function useCoreInfo(): CoreInfo | undefined {
  * Until the core answers, this window's own system stands in, so nothing
  * flickers in the desktop app; a browser on another computer follows the core.
  */
+export function useCorePlatform(): string {
+  return useCoreInfo()?.platform ?? platform();
+}
+
 export function useMessagesHere(): boolean {
   const info = useCoreInfo();
-  return info?.messages ?? platform() === "darwin";
+  return info?.messages ?? (info ? info.platform === "darwin" : platform() === "darwin");
 }

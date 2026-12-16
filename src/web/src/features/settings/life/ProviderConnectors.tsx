@@ -35,8 +35,8 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
   const openSettings = useNav((state) => state.openSettings);
   const [catalog, setCatalog] = useState<ProviderConnectorCatalog>();
   const connection = catalog?.connection;
-  const access = useLoad(() => space && connection
-    ? invoke<ProviderConnectorAccess>("provider_connectors_access", { space: space.id, provider: provider.id, connection })
+  const access = useLoad(() => space
+    ? invoke<ProviderConnectorAccess>("provider_connectors_access", { space: space.id, provider: provider.id, ...(connection ? { connection } : {}) })
     : Promise.resolve<ProviderConnectorAccess>([]), [space?.id, provider.id, connection]);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -44,6 +44,18 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const refreshOnReturn = useRef(false);
+  const saveQueue = useRef(Promise.resolve());
+  const pendingSaves = useRef(0);
+  const optimistic = useRef<ProviderConnectorAccess | undefined>(undefined);
+  const accessRef = useRef(access);
+  accessRef.current = access;
+  const scopeKey = `${space?.id ?? ""}:${provider.id}:${connection ?? ""}`;
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
+
+  useEffect(() => {
+    optimistic.current = undefined;
+  }, [scopeKey]);
 
   useEffect(() => {
     const returned = () => {
@@ -65,7 +77,11 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
         if (!active) return;
         setCatalog(data);
         const count = calendarOnly ? data.connectors.filter((app) => isCalendarApp(app.name)).length : data.connectors.length;
-        onStatus({ tone: count ? "ready" : "neutral", text: count ? count + (count === 1 ? " connected app" : " connected apps") : "No apps connected" });
+        onStatus(
+          data.note && !count
+            ? { tone: "warning", text: "Update required" }
+            : { tone: count ? "ready" : "neutral", text: count ? count + (count === 1 ? " connected app" : " connected apps") : "No apps connected" },
+        );
       },
       (reason: unknown) => {
         if (!active) return;
@@ -79,20 +95,38 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
     return () => { active = false; lifetime.close(); };
   }, [provider.id, refresh, onStatus, calendarOnly]);
 
-  const update = async (id: string, enabled: boolean) => {
-    const previous = access.data;
-    if (!previous || !space || !connection || saving || loading || error) return;
-    setSaving(true);
+  const update = (id: string, enabled: boolean) => {
+    const current = optimistic.current ?? accessRef.current.data;
+    if (!current || !space || loading || (enabled && !!error)) return;
+    const spaceId = space.id;
+    const targetConnection = connection ?? provider.id;
+    const capturedScope = scopeKey;
+    const nextOptimistic = enabled ? [...new Set([...current, id])] : current.filter((saved) => saved !== id);
+    optimistic.current = nextOptimistic;
+    accessRef.current.setData(nextOptimistic);
     setSaveError(null);
-    access.setData(enabled ? [...new Set([...previous, id])] : previous.filter((saved) => saved !== id));
-    try {
-      access.setData(await invoke<ProviderConnectorAccess>("provider_connectors_set", { space: space.id, provider: provider.id, connection, id, enabled }));
-    } catch (reason) {
-      access.setData(previous);
-      setSaveError(cleanMessage(reason));
-    } finally {
-      setSaving(false);
-    }
+    pendingSaves.current += 1;
+    setSaving(true);
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        const saved = await invoke<ProviderConnectorAccess>("provider_connectors_set", {
+          space: spaceId, provider: provider.id, connection: targetConnection, id, enabled,
+        });
+        if (scopeRef.current === capturedScope && pendingSaves.current === 1) {
+          optimistic.current = undefined;
+          accessRef.current.setData(saved);
+        }
+      } catch (reason) {
+        if (scopeRef.current === capturedScope) {
+          optimistic.current = undefined;
+          setSaveError(cleanMessage(reason));
+          await accessRef.current.reload();
+        }
+      } finally {
+        pendingSaves.current -= 1;
+        if (pendingSaves.current === 0) setSaving(false);
+      }
+    });
   };
 
   const all = catalog?.connectors ?? [];
@@ -106,22 +140,28 @@ function ProviderAccess({ provider, space, calendarOnly, onStatus }: {
       </Row>
       {space ? <Loader state={access} errorTitle="Couldn’t load app access">
         {(ids) => {
-          const known = new Set(all.map((app) => app.id));
-          const missing = !calendarOnly && catalog && !loading && !error
-            ? ids.filter((id) => !known.has(id)).map((id) => ({ id, name: id, available: false })) : [];
-          const items = [...apps, ...missing].map(({ id, name, available }) => ({
+          const visibleApps = error ? [] : apps;
+          const namesById = new Map(all.map((app) => [app.id, app.name]));
+          const allKnown = new Set(all.map((app) => app.id));
+          const missing = error
+            ? ids.map((id) => ({ id, name: namesById.get(id) ?? id, available: false }))
+            : !calendarOnly && catalog
+              ? ids.filter((id) => !allKnown.has(id)).map((id) => ({ id, name: id, available: false }))
+              : [];
+          const items = [...visibleApps, ...missing].map(({ id, name, available }) => ({
             id, label: name, icon: <ConnectorMark name={name} />, detail: available ? undefined : "Disconnected",
           }));
           const chosen = items.filter((item) => ids.includes(item.id));
+          const summary = chosen.length === 1 ? chosen[0].label : chosen.length ? chosen.length + " allowed" : "Choose apps";
           return (
             <>
               <Row label={calendarOnly ? "Calendars for " + space.name : "Apps for " + space.name}
                 description={loading ? "Checking " + provider.name + "…" : provider.id === "claude" ? "Allow tools the connector reports as read-only in this Space." : "Choose what " + provider.agent + " can read in this Space."}>
                 {items.length ? (
-                  <AccessPicker items={items} all={ids} some={[]} onToggle={(id, on) => void update(id, on)} search="Search connected apps" empty="No connected apps match."
-                    trigger={<Button size="xs" variant="ghost" disabled={loading || saving || !!error} aria-label="Choose connected apps">
+                  <AccessPicker items={items} all={ids} some={[]} onToggle={(id, on) => update(id, on)} search="Search connected apps" empty="No connected apps match."
+                    trigger={<Button size="xs" variant="ghost" disabled={loading || (!!error && !ids.length)} aria-label={`${provider.name} ${calendarOnly ? "calendars" : "apps"} for ${space.name}: ${summary}`}>
                       {chosen[0]?.icon}
-                      <span className="max-w-32 truncate">{chosen.length === 1 ? chosen[0].label : chosen.length ? chosen.length + " allowed" : "Choose apps"}</span>
+                      <span className="max-w-32 truncate">{summary}</span>
                       <Icon icon={icons.chevronsUpDown} />
                     </Button>} />
                 ) : null}

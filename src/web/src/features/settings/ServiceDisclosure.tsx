@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { Truncate } from "@/components/truncate";
@@ -25,11 +25,13 @@ export function ServiceHeader({
   setupLabel?: string;
 }) {
   const showTagline = !!tagline && !open && !setUp;
+  const descId = useId();
+  const description = label ? status?.text ?? setupLabel : undefined;
   return (
     <button
       type="button"
       aria-label={label}
-      aria-description={label ? status?.text ?? setupLabel : undefined}
+      aria-describedby={description ? descId : undefined}
       aria-expanded={open}
       aria-controls={panelId}
       onClick={onToggle}
@@ -50,6 +52,7 @@ export function ServiceHeader({
       ) : (
         <span aria-hidden className="shrink-0 rounded-full border px-2 py-0.5 font-medium text-foreground text-xs">{setupLabel}</span>
       )}
+      {description ? <span id={descId} className="sr-only">{description}</span> : null}
       {!setUp && !open && !label ? <span className="sr-only">, {status?.text ?? setupLabel}</span> : null}
       <Icon icon={icons.chevronDown} className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-200", !open && "-rotate-90")} />
     </button>

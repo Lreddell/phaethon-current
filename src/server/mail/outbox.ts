@@ -349,13 +349,14 @@ async function deliver(d: Draft): Promise<Draft> {
     }
   }
   const sent = save({ ...readDraft(d.space, d.id), status: "sent", sendAt: undefined, sentAt: Date.now(), error: undefined, note: undefined, ...(accepted ? { acceptedByProvider: true } : {}) });
+  const added = await recordSent(sent);
+  const target = sent.thread ? { kind: "thread" as const, space: sent.space, thread: sent.thread } : { kind: "space" as const, space: sent.space };
   if (accepted) {
     const provider = appOf(sent.account) === "google-mail" ? "Gmail" : "Microsoft";
-    notifyLater({ kind: "mail", title: `Accepted by ${provider} · ${sent.subject || "(no subject)"}`, body: "Check the mailbox’s Sent folder for the message.", whenAway: true, target: { kind: "space", space: sent.space } });
-    return sent;
+    notifyLater({ kind: "mail", title: `Accepted by ${provider} · ${sent.subject || "(no subject)"}`, body: `Check the mailbox’s Sent folder for the message.${added.length ? ` · added ${added.join(" and ")} to People` : ""}`, whenAway: true, target });
+  } else {
+    notifyLater({ kind: "mail", title: `Sent: ${sent.subject || "(no subject)"}`, body: `To ${sent.to.join(", ")}${added.length ? ` · added ${added.join(" and ")} to People` : ""}`, whenAway: true, target });
   }
-  const added = await recordSent(sent);
-  notifyLater({ kind: "mail", title: `Sent: ${sent.subject || "(no subject)"}`, body: `To ${sent.to.join(", ")}${added.length ? ` · added ${added.join(" and ")} to People` : ""}`, whenAway: true, target: sent.thread ? { kind: "thread", space: sent.space, thread: sent.thread } : { kind: "space", space: sent.space } });
   return added.length ? save({ ...readDraft(d.space, d.id), note: `Added ${added.join(" and ")} to People.` }) : sent;
 }
 
@@ -465,7 +466,7 @@ export function updateDraft(space: string, id: string, patch: Partial<DraftField
   (d.missing ?? []).forEach((n, i) => {
     if (fresh[i]) names[fresh[i]!] = n;
   });
-  return save({ ...d, ...fields, attachments: attachments?.length ? attachments : undefined, ...(missing.length ? { missing } : { missing: undefined }), ...(Object.keys(names).length ? { names } : {}), account: account.key, accountName: account.name, provider: account.provider, sender: account.sender, status: "draft", sendAt: undefined, note: d.status === "scheduled" ? "Paused while you edit." : fields.to.length && d.note?.startsWith("Add who") ? undefined : d.note, error: undefined, review: d.review && patch.body === undefined && patch.subject === undefined ? d.review : undefined });
+  return save({ ...d, ...fields, attachments: attachments?.length ? attachments : undefined, ...(missing.length ? { missing } : { missing: undefined }), ...(Object.keys(names).length ? { names } : {}), account: account.key, accountName: account.name, provider: account.provider, sender: account.sender, status: "draft", sendAt: undefined, approvedAt: undefined, approvedAttachments: undefined, note: d.status === "scheduled" ? "Paused while you edit." : fields.to.length && d.note?.startsWith("Add who") ? undefined : d.note, error: undefined, review: d.review && patch.body === undefined && patch.subject === undefined ? d.review : undefined });
 }
 
 /** Starts (or restarts) the countdown; 0 sends now. */
@@ -473,7 +474,12 @@ export async function sendDraft(space: string, id: string, delaySeconds: number,
   const d = readDraft(space, id);
   if (!editable(d)) throw new Refusal(d.status === "sent" ? "That message was already sent." : "That draft can’t be sent now.");
   if (!readMailSettings().allowSend) throw new Refusal("Sending is turned off in Settings › Mail.");
-  authorizeIntegration(true);
+  const account = accountsFor(space).find((a) => a.key === d.account);
+  if (account?.canSend === false) throw new Refusal("Enable sending for this account in Settings.");
+  if (!account) {
+    if (delaySeconds > 0) throw new Refusal("That account is no longer set up for this space.");
+    return save({ ...d, status: "failed", sendAt: undefined, approvedAt: undefined, approvedAttachments: undefined, error: "That account is no longer set up for this space, so the message wasn’t sent." });
+  }
   if (expectedRevision !== undefined && d.updated !== expectedRevision) throw new Refusal("The draft changed. Review it again before sending.");
   if (!d.to.length && !d.replyTo) throw new Refusal("Add a recipient first.");
   disarm(space, id);
@@ -499,7 +505,7 @@ export function stopSend(space: string, id: string): Draft {
   const d = readDraft(space, id);
   disarm(space, id);
   if (d.status !== "scheduled") return d;
-  return save({ ...d, status: "draft", sendAt: undefined, note: "Stopped. Nothing was sent." });
+  return save({ ...d, status: "draft", sendAt: undefined, approvedAt: undefined, approvedAttachments: undefined, note: "Stopped. Nothing was sent." });
 }
 
 export function discardDraft(space: string, id: string): Draft {
@@ -507,7 +513,7 @@ export function discardDraft(space: string, id: string): Draft {
   if (opening.has(key(space, id))) throw new Refusal("Wait for the draft to open before discarding it.");
   if (d.status === "sent" || d.status === "sending" || d.status === "uncertain") throw new Refusal("This draft already has a send attempt.");
   disarm(space, id);
-  return save({ ...d, status: "discarded", sendAt: undefined });
+  return save({ ...d, status: "discarded", sendAt: undefined, approvedAt: undefined, approvedAttachments: undefined });
 }
 
 export async function openDraft(space: string, id: string): Promise<Draft> {
@@ -523,7 +529,7 @@ export async function openDraft(space: string, id: string): Promise<Draft> {
     await connector(app).open(outgoing(d));
     const note = app === "graph" ? "Saved to the Microsoft mailbox’s Drafts folder." :
       app === "google-mail" ? "Saved to the Gmail Drafts folder." : "Opened in Mail to finish there.";
-    return save({ ...readDraft(space, id), status: "opened", sendAt: undefined, note });
+    return save({ ...readDraft(space, id), status: "opened", sendAt: undefined, approvedAt: undefined, approvedAttachments: undefined, note });
   } finally {
     opening.delete(openKey);
   }

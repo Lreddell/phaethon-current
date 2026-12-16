@@ -84,7 +84,7 @@ function Identify($element) {
     $view = $element.Current
     $h = [IntPtr]([long]$view.NativeWindowHandle)
     $p = Get-Process -Id $view.ProcessId -ErrorAction Stop
-    if ($view.IsPassword -or $view.IsOffscreen -or $p.ProcessName -match '^(Phaethon|electron|codex|ChatGPT|powershell|pwsh|cmd|WindowsTerminal|OpenConsole|conhost|Taskmgr|mmc|consent|CredentialUIBroker|LogonUI|LockApp|SystemSettings|SecurityHealth)' -or
+    if ($view.IsPassword -or $view.IsOffscreen -or $p.ProcessName -match '^(Phaethon|electron|codex|ChatGPT|powershell|pwsh|cmd|WindowsTerminal|OpenConsole|conhost|Taskmgr|mmc|consent|CredentialUIBroker|LogonUI|LockApp|SystemSettings|SecurityHealth|ApplicationFrameHost)' -or
         -not [PhaethonWindowSafety]::Window($h,$p.Id)) { return }
     $title = Clean $view.Name 180
     if (!$title -or $title -eq 'Program Manager' -or $title -match '(?i)password|credential|sign in|log[ -]?in|authentication|user account control') { return }
@@ -100,7 +100,7 @@ if ($request.kind -eq 'list') {
   for ($i=0; $node -and $i -lt 180 -and $results.Count -lt 40; $i++) {
     $identity = Identify $node
     if ($identity) { $results.Add($identity) }
-    $node = $walker.GetNextSibling($node)
+    try { $node = $walker.GetNextSibling($node) } catch { break }
   }
   Send @{windows=$results.ToArray()}
   return
@@ -124,24 +124,34 @@ function Inspect($element, [int]$depth) {
   if (!$element -or $script:target) { return }
   if ($script:remaining -le 0 -or $depth -gt 16) { $script:truncated = $true; return }
   $script:remaining--
-  $view = $element.Current
-  if ($view.IsPassword -or $view.ProcessId -ne $observed.pid) { return }
-  $selector = ($element.GetRuntimeId() -join '.')
-  $role = $view.ControlType.ProgrammaticName -replace '^ControlType\.', ''
-  # Providers that only expose an unclassified pane cannot tell us whether its text is protected.
-  $name = if ($role -in @('Pane','Custom','Unknown')) { '' } else { Clean $view.Name 180 }
-  $id = Clean $view.AutomationId 180
+  try {
+    $view = $element.Current
+    if ($view.IsPassword -or $view.ProcessId -ne $observed.pid) { return }
+    $selector = ($element.GetRuntimeId() -join '.')
+    $role = $view.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    # Providers that only expose an unclassified pane cannot tell us whether its text is protected.
+    $name = if ($role -in @('Pane','Custom','Unknown')) { '' } else { Clean $view.Name 180 }
+    $id = Clean $view.AutomationId 180
+    $isEnabled = $view.IsEnabled
+    $isOffscreen = $view.IsOffscreen
+  } catch { return }
   $available = New-Object 'Collections.Generic.List[string]'
-  if ($view.IsEnabled -and !$view.IsOffscreen) {
-    $pattern = $null
-    if ($role -in @('Button','Hyperlink','MenuItem') -and $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $available.Add('invoke') }
-    $pattern = $null
-    if ($role -eq 'Edit' -and $element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and !$pattern.Current.IsReadOnly) { $available.Add('set-value') }
-    $pattern = $null
-    if ($element.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$pattern) -and $pattern.Current.VerticallyScrollable) {
-      $available.Add('scroll-up')
-      $available.Add('scroll-down')
-    }
+  if ($isEnabled -and !$isOffscreen) {
+    try {
+      $pattern = $null
+      if ($role -in @('Button','Hyperlink','MenuItem') -and $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $available.Add('invoke') }
+    } catch {}
+    try {
+      $pattern = $null
+      if ($role -eq 'Edit' -and $element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and !$pattern.Current.IsReadOnly) { $available.Add('set-value') }
+    } catch {}
+    try {
+      $pattern = $null
+      if ($element.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$pattern) -and $pattern.Current.VerticallyScrollable) {
+        $available.Add('scroll-up')
+        $available.Add('scroll-down')
+      }
+    } catch {}
   }
   if ($selector -and ($name -or $available.Count -gt 0)) {
     if ($request.kind -eq 'inspect') {
@@ -152,10 +162,10 @@ function Inspect($element, [int]$depth) {
       return
     }
   }
-  $node = $walker.GetFirstChild($element)
+  try { $node = $walker.GetFirstChild($element) } catch { return }
   while ($node -and !$script:target -and $script:remaining -gt 0) {
     Inspect $node ($depth+1)
-    $node = $walker.GetNextSibling($node)
+    try { $node = $walker.GetNextSibling($node) } catch { break }
   }
   if ($node -and $script:remaining -le 0) { $script:truncated = $true }
 }

@@ -330,3 +330,72 @@ describe("a compact window's floating sidebar", () => {
     expect(nav().peek).toBe(false);
   });
 });
+
+describe("reordering tabs and viewer files", () => {
+  it("reorders open page tabs, marks a moved preview tab kept, persists, and ignores out-of-bounds or no-op moves", () => {
+    // Open a preview chat tab alongside two page tabs.
+    nav().openTab({ kind: "chat", space: SPACE, thread: "t1" });
+    nav().openTab({ kind: "view", space: SPACE, view: "study" });
+    nav().openTab({ kind: "view", space: SPACE, view: "grades" });
+    const ids = () => nav().tabs.map((t) => t.id);
+    const [chatId, studyId, gradesId] = ids();
+    expect(nav().tabs[0]!.kept).toBe(false);
+    expect(nav().activeTab).toBe(gradesId);
+
+    // Forward move promotes the moved preview tab to kept and persists.
+    nav().reorderTab(0, 2);
+    expect(ids()).toEqual([studyId, gradesId, chatId]);
+    expect(nav().tabs[2]!.kept).toBe(true);
+    expect(nav().activeTab).toBe(gradesId);
+    expect(JSON.parse(memory.get("phaethon.tabs")!).tabs.map((t: { id: string }) => t.id)).toEqual([studyId, gradesId, chatId]);
+
+    // Backward move works too.
+    nav().reorderTab(2, 1);
+    expect(ids()).toEqual([studyId, chatId, gradesId]);
+    expect(JSON.parse(memory.get("phaethon.tabs")!).tabs.map((t: { id: string }) => t.id)).toEqual([studyId, chatId, gradesId]);
+
+    // Same-index and out-of-bounds moves are no-ops and do not rewrite storage.
+    memory.delete("phaethon.tabs");
+    nav().reorderTab(1, 1);
+    nav().reorderTab(-1, 1);
+    nav().reorderTab(0, 5);
+    nav().reorderTab(5, 0);
+    expect(ids()).toEqual([studyId, chatId, gradesId]);
+    expect(memory.has("phaethon.tabs")).toBe(false);
+  });
+
+  it("reorders viewer file tabs for a space, persists, and ignores out-of-bounds or no-op moves", async () => {
+    nav().openTab({ kind: "chat", space: SPACE, thread: "t1" });
+    await nav().openFile(SPACE, "a.md");
+    await nav().openFile(SPACE, "b.md");
+    await nav().openFile(SPACE, "c.md");
+    const paths = () => nav().files.map((f) => f.path);
+    expect(paths()).toEqual(["a.md", "b.md", "c.md"]);
+    expect(nav().viewer?.path).toBe("c.md");
+
+    nav().reorderFile(SPACE, 0, 2);
+    expect(paths()).toEqual(["b.md", "c.md", "a.md"]);
+    expect(nav().viewer?.path).toBe("c.md");
+    expect(JSON.parse(memory.get("phaethon.fileTabs")!)).toEqual({
+      [SPACE]: { files: ["b.md", "c.md", "a.md"], active: "c.md" },
+    });
+
+    nav().reorderFile(SPACE, 2, 0);
+    expect(paths()).toEqual(["a.md", "b.md", "c.md"]);
+    expect(JSON.parse(memory.get("phaethon.fileTabs")!)).toEqual({
+      [SPACE]: { files: ["a.md", "b.md", "c.md"], active: "c.md" },
+    });
+
+    // Out-of-bounds, same-index, and unknown space are no-ops.
+    const beforeFiles = nav().files;
+    nav().reorderFile(SPACE, 1, 1);
+    nav().reorderFile(SPACE, -1, 0);
+    nav().reorderFile(SPACE, 0, 9);
+    nav().reorderFile("missing-space", 0, 1);
+    expect(nav().files).toBe(beforeFiles);
+    expect(paths()).toEqual(["a.md", "b.md", "c.md"]);
+    expect(JSON.parse(memory.get("phaethon.fileTabs")!)).toEqual({
+      [SPACE]: { files: ["a.md", "b.md", "c.md"], active: "c.md" },
+    });
+  });
+});

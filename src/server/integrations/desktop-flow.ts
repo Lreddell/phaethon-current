@@ -56,7 +56,8 @@ commands({
     return { status: result.run.status };
   },
   desktop_flow_remove: ({ id }: { id: string }) => {
-    authorizeIntegration(supported() && !workflowActive(id));
+    authorizeIntegration(supported());
+    if (workflowActive(id)) throw new Refusal("Stop the running flow before removing it.");
     save((previous) => previous.filter((item) => item.id !== id));
   },
 });

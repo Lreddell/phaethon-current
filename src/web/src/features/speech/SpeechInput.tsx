@@ -12,6 +12,7 @@ import { errorText, invoke } from "@/lib/core";
 import { formatBytes } from "@/features/chat/lib/attachments";
 import { platform } from "@/lib/platform";
 import { useQuery } from "@/lib/query";
+import { useCoreStatus } from "@/hooks/use-core-status";
 import { SPEECH_STATUS, speechStatus } from "./api";
 
 /** The audio worklet posts real peak values at 12 Hz. Keep those updates
@@ -21,10 +22,10 @@ function Waveform() {
   const reduced = useReducedMotion();
   useEffect(() => {
     const peaks = new Float32Array(128);
-    return useRecording.subscribe(({ phase, level }) => {
-      if (!trace.current || phase !== "recording") return;
+    return useRecording.subscribe((next, prev) => {
+      if (!trace.current || next.phase !== "recording" || next.level === prev.level) return;
       if (!reduced) peaks.copyWithin(0, 1);
-      peaks[peaks.length - 1] = level;
+      peaks[peaks.length - 1] = next.level;
       let path = "";
       for (let i = 0; i < peaks.length; i++) {
         const h = Math.round(Math.pow(peaks[i]!, 0.7) * 10) + 0.5;
@@ -88,6 +89,19 @@ export function SpeechInput({ space, draftKey, disabled, onTranscript, focusComp
   const mine = useRecording((s) => s.dictation === draftKey);
   const ready = useDictatedText((s) => s.results.has(draftKey));
   const active = useViewActive();
+  const status = useCoreStatus();
+  useEffect(() => {
+    if (!mine) return;
+    if (status !== "open") {
+      cancelRecording();
+      return;
+    }
+    if (!disabled) return;
+    const session = useRecording.getState();
+    if (session.dictation !== draftKey) return;
+    if (session.phase === "starting") cancelRecording();
+    else if (session.phase === "recording" || session.phase === "paused") stopRecording();
+  }, [mine, status, disabled, draftKey]);
   useEffect(() => {
     if (!active) return;
     return () => {

@@ -25,7 +25,7 @@ import { writesAllowed } from "../grants/writes.ts";
 import { readSettings } from "../settings/settings.ts";
 import { cutAt } from "../threads/store.ts";
 import { ProviderError, type Delta, type ModelTurn, type Provider, type WireMessage } from "../providers/types.ts";
-import { PLACES } from "./app-guide.ts";
+import { placesText } from "./app-guide.ts";
 import { compactionBlock, compactionStart, compactionText, COMPACT_TYPE, needsCompaction, summarize } from "./compaction.ts";
 import { CONTINUE_INSTRUCTION, continueBlock, settle, stoppedReply } from "./continuation.ts";
 import { effortFor, turnKind } from "./effort.ts";
@@ -604,7 +604,7 @@ async function runOne(o: One): Promise<Outcome> {
         return await accessFlow(o, call);
       case "app_guide":
         emit({ kind: "tool", label: label(ctx.space, call) });
-        return ok(PLACES);
+        return ok(placesText());
       case "study_attempt":
         emit({ kind: "tool", label: label(ctx.space, call) });
         return ok(studyAttempt(ctx, p));
@@ -612,7 +612,7 @@ async function runOne(o: One): Promise<Outcome> {
         return fail(`Not run: there is no tool named ${name}.`);
     }
   } catch (e) {
-    if (signal.aborted && messageOf(e) === "cancelled") return { block: result(STOPPED, true), status: "cancelled" };
+    if (signal.aborted) return { block: result(STOPPED, true), status: "cancelled" };
     return fail(messageOf(e));
   }
 }

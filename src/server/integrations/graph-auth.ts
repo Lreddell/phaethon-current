@@ -49,13 +49,13 @@ function publicAccount<S extends GraphScope>({ key, name, email, scopes }: Local
 
 function createGraphAuth<S extends GraphScope>(namespace: "graph" | "graph-calendar", primary: S, scopes: readonly S[], readWrite: S) {
   const keyPattern = new RegExp(`^${namespace}:[a-f0-9]{32}$`);
-  const file = () => path.join(appDataDir(), `${namespace}-${vaultId()}.json`);
-  const secretId = (key: string) => `${vaultId()}/${namespace}/${key}`;
+  const file = (vault = vaultId()) => path.join(appDataDir(), `${namespace}-${vault}.json`);
+  const secretId = (vault: string, key: string) => `${vault}/${namespace}/${key}`;
   const pending = new Map<string, Promise<unknown>>();
   let activeSignIn: AbortController | undefined;
 
-  function state(): State<S> {
-    const raw = readJson<State<S>>(file(), { version: 1, accounts: [] });
+  function state(vault = vaultId()): State<S> {
+    const raw = readJson<State<S>>(file(vault), { version: 1, accounts: [] });
     if (raw?.version !== 1 || !Array.isArray(raw.accounts)) throw new IntegrationFailure("setup", "The local Microsoft connection file is unreadable.");
     const accounts = raw.accounts.filter((a) => a && keyPattern.test(a.key) && clientPattern.test(a.clientId) &&
       typeof a.name === "string" && isAddress(a.email) && typeof a.homeId === "string" && Array.isArray(a.scopes) &&
@@ -63,8 +63,8 @@ function createGraphAuth<S extends GraphScope>(namespace: "graph" | "graph-calen
     return { version: 1, accounts };
   }
 
-  function getAccount(key: string): LocalAccount<S> {
-    const account = state().accounts.find((a) => a.key === key);
+  function getAccount(key: string, vault = vaultId()): LocalAccount<S> {
+    const account = state(vault).accounts.find((a) => a.key === key);
     if (!account) throw new IntegrationFailure("not-connected", "Connect this Microsoft account in Settings.");
     return account;
   }
@@ -77,12 +77,13 @@ function createGraphAuth<S extends GraphScope>(namespace: "graph" | "graph-calen
   }
 
   async function token(key: string, scope: S, signal?: AbortSignal): Promise<string> {
-    return exclusive(key, async () => {
+    const vault = vaultId();
+    const id = secretId(vault, key);
+    return exclusive(id, async () => {
       signal?.throwIfAborted();
-      const entry = getAccount(key);
+      const entry = getAccount(key, vault);
       if (!entry.scopes.includes(scope)) throw new IntegrationFailure("permission", `Enable ${scope} for this account in Settings.`);
       try {
-        const id = secretId(entry.key);
         const secrets = integrationSecrets();
         const stored = secrets.get(service, id);
         if (!stored) throw new IntegrationFailure("not-connected", "Reconnect this Microsoft account to renew its sign-in.");
@@ -106,7 +107,8 @@ function createGraphAuth<S extends GraphScope>(namespace: "graph" | "graph-calen
   async function connect(input: { clientId?: unknown; key?: unknown; scope?: unknown }, signal: AbortSignal): Promise<GraphAccount<S>> {
     if (!host().available) throw new IntegrationFailure("unsupported", "Microsoft sign-in needs the Phaethon desktop app.");
     if (activeSignIn) throw new IntegrationFailure("restricted", "A Microsoft sign-in is already in progress.");
-    const existing = typeof input.key === "string" ? getAccount(input.key) : undefined;
+    const vault = vaultId();
+    const existing = typeof input.key === "string" ? getAccount(input.key, vault) : undefined;
     const clientId = existing?.clientId ?? (typeof input.clientId === "string" ? input.clientId.trim().toLowerCase() : "");
     if (!clientPattern.test(clientId)) throw new IntegrationFailure("setup", "Enter the application ID from your Microsoft Entra desktop app registration.");
     const added = input.scope ?? primary;
@@ -136,19 +138,21 @@ function createGraphAuth<S extends GraphScope>(namespace: "graph" | "graph-calen
       const key = `${namespace}:${createHash("sha256").update(clientId + "\0" + account.homeAccountId).digest("hex").slice(0, 32)}`;
       const entry: LocalAccount<S> = { key, clientId, homeId: account.homeAccountId, email: account.username.toLowerCase(),
         name: account.name?.slice(0, 120) || account.username, scopes: wanted };
-      return await exclusive(key, async () => {
+      const id = secretId(vault, key);
+      return await exclusive(id, async () => {
         lifetime.throwIfAborted();
-        const previous = state();
+        if (vaultId() !== vault) throw new IntegrationFailure("restricted", "Switch back to the original vault before connecting this account.");
+        const previous = state(vault);
         if (existing && !previous.accounts.some((a) => a.key === key)) throw new IntegrationFailure("not-connected", "This account was disconnected during sign-in.");
         if (!existing && previous.accounts.some((a) => a.key === key)) throw new IntegrationFailure("setup", "This Microsoft account is already connected. Use Reconnect on its account row.");
         const cache = integrationSecrets();
-        const oldSecret = cache.get(service, secretId(key));
-        cache.set(service, secretId(key), client.getTokenCache().serialize());
+        const oldSecret = cache.get(service, id);
+        cache.set(service, id, client.getTokenCache().serialize());
         try {
-          writeFileAtomic(file(), prettyJson({ version: 1, accounts: [...previous.accounts.filter((a) => a.key !== key), entry] }) + "\n", { mode: 0o600 });
+          writeFileAtomic(file(vault), prettyJson({ version: 1, accounts: [...previous.accounts.filter((a) => a.key !== key), entry] }) + "\n", { mode: 0o600 });
         } catch (error) {
-          if (oldSecret === null) cache.delete(service, secretId(key));
-          else cache.set(service, secretId(key), oldSecret);
+          if (oldSecret === null) cache.delete(service, id);
+          else cache.set(service, id, oldSecret);
           throw error;
         }
         return publicAccount(entry);
@@ -166,10 +170,12 @@ function createGraphAuth<S extends GraphScope>(namespace: "graph" | "graph-calen
   }
 
   async function disconnect(key: string): Promise<void> {
-    await exclusive(key, async () => {
-      getAccount(key);
-      integrationSecrets().delete(service, secretId(key));
-      writeFileAtomic(file(), prettyJson({ version: 1, accounts: state().accounts.filter((a) => a.key !== key) }) + "\n", { mode: 0o600 });
+    const vault = vaultId();
+    const id = secretId(vault, key);
+    await exclusive(id, async () => {
+      getAccount(key, vault);
+      integrationSecrets().delete(service, id);
+      writeFileAtomic(file(vault), prettyJson({ version: 1, accounts: state(vault).accounts.filter((a) => a.key !== key) }) + "\n", { mode: 0o600 });
     });
   }
 

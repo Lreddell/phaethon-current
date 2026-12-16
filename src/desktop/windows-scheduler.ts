@@ -63,7 +63,7 @@ export async function windowsRegistration(appId: string, executable: string, act
       !/^[A-Za-z]:[\\/]/.test(executable) || /[%"\x00-\x1f]/.test(executable) ||
       (action === "enable" && !fs.statSync(executable).isFile()) || path.extname(executable).toLowerCase() !== ".exe")
     throw new Error("Windows Task Scheduler needs a local Phaethon installation.");
-  const powershell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const result = await new Promise<string>((resolve, reject) => {
     const child = execFile(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
       { timeout: 12_000, maxBuffer: 16_384, windowsHide: true }, (error, stdout) => {

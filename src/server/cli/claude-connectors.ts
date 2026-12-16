@@ -1,7 +1,7 @@
 import type { ToolDef } from "../providers/types.ts";
 import {
   CLAUDE_CONNECTOR_PERMISSION_CHECK, CLAUDE_CONNECTOR_UPDATE,
-  claudeServerKey, connectorLabel, connectorRecord, connectorRows,
+  claudeServerKey, connectorRecord, connectorRows,
   waitForClaudeServers, withProviderConnectors, type ConnectorRpc,
 } from "./provider-connector-protocol.ts";
 import { PROVIDER_CONNECTOR_LINKS } from "#shared/provider-connectors.ts";
@@ -32,6 +32,19 @@ const definitions: ToolDef[] = [
 ];
 
 const offset = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+const MAX_TOOL_SCHEMA_BYTES = 4096;
+const toolDescription = (value: unknown) =>
+  typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 500) : "";
+function boundedInputSchema(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized && Buffer.byteLength(serialized, "utf8") <= MAX_TOOL_SCHEMA_BYTES) return value as Record<string, unknown>;
+  } catch {
+    // Ignore non-serializable schemas.
+  }
+  return undefined;
+}
 
 type Server = Awaited<ReturnType<typeof waitForClaudeServers>>[number];
 const readTools = (server: Server) => server.tools.filter((tool) => {
@@ -56,7 +69,7 @@ export function claudeConnectorTools(ids: readonly string[], signal: AbortSignal
         (await waitForClaudeServers(request, deadline)).filter((server) => ids.includes(server.id) && server.status === "connected");
       const servers = await withProviderConnectors("claude", deadline, find, configDir);
       if (name === "list_claude_connectors") {
-        const single = input.connector !== undefined;
+        const single = typeof input.connector === "string" && input.connector.length > 0;
         const all = single ? servers.filter((server) => server.id === input.connector) : servers;
         const start = single ? 0 : offset(input.offset);
         const from = single ? offset(input.toolOffset) : 0;
@@ -64,7 +77,10 @@ export function claudeConnectorTools(ids: readonly string[], signal: AbortSignal
           const tools = readTools(server);
           return {
             id: server.id, name: server.name,
-            tools: tools.slice(from, from + 20).map((tool) => ({ name: tool.name, description: connectorLabel(tool.description, "") })),
+            tools: tools.slice(from, from + 20).map((tool) => {
+              const inputSchema = boundedInputSchema(tool.inputSchema ?? tool.input_schema);
+              return { name: tool.name, description: toolDescription(tool.description), ...(inputSchema ? { inputSchema } : {}) };
+            }),
             nextToolOffset: from + 20 < tools.length ? from + 20 : undefined,
           };
         });

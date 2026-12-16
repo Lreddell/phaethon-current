@@ -8,9 +8,10 @@ import { Providers } from "../integrations/registry.ts";
 import { Refusal } from "../rpc/registry.ts";
 
 const maxResults = 100;
-const searchable = /^[\p{L}\p{N}. -]{2,160}$/u;
+const windowsSearchable = /^[\p{L}\p{N}. -]{2,160}$/u;
+const spotlightSearchable = /^[\p{L}\p{N}. _-]{2,160}$/u;
 type NativeId = Exclude<FileCatalogProvider, "local">;
-type NativeIndex = { id: NativeId; installed(): boolean; find(root: string, query: string, signal: AbortSignal): Promise<string[]> };
+export type NativeIndex = { id: NativeId; installed(): boolean; find(root: string, query: string, signal: AbortSignal): Promise<string[]> };
 
 const searchScript = `
 $ErrorActionPreference = 'Stop'
@@ -38,9 +39,13 @@ try {
 const windowsCommand = Buffer.from(searchScript, "utf16le").toString("base64");
 
 export function windowsSearchQuery(root: string, query: string): string | undefined {
-  if (!/^[a-z]:[\\/]/i.test(root) || /[\x00-\x1f]/.test(root) || !searchable.test(query)) return undefined;
+  if (!/^[a-z]:[\\/]/i.test(root) || /[\x00-\x1f]/.test(root) || !windowsSearchable.test(query)) return undefined;
   const scope = root.replaceAll("\\", "/").replaceAll("'", "''");
   return `SELECT TOP ${maxResults} System.ItemPathDisplay FROM SYSTEMINDEX WHERE SCOPE='file:${scope}' AND System.FileName LIKE '%${query}%'`;
+}
+
+export function spotlightSearchQuery(query: string): string | undefined {
+  return spotlightSearchable.test(query) ? `kMDItemFSName ==[cd] "*${query}*"` : undefined;
 }
 
 const providers = new Providers<NativeId, NativeIndex>()
@@ -60,7 +65,8 @@ const providers = new Providers<NativeId, NativeIndex>()
     id: "spotlight",
     installed: () => fs.existsSync("/usr/bin/mdfind"),
     async find(root, query, signal) {
-      const predicate = `kMDItemFSName ==[cd] "*${query}*"`;
+      const predicate = spotlightSearchQuery(query);
+      if (!predicate) return [];
       const result = await runNative("/usr/bin/mdfind", ["-0", "-onlyin", root, predicate], "", signal, { env: nativeEnvironment() });
       return result.split("\0").filter(Boolean).slice(0, maxResults);
     },
@@ -105,28 +111,40 @@ function foldName(name: string): string {
   return name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
-export async function searchNativeFiles(roots: () => Root[], query: string, signal?: AbortSignal): Promise<FileCatalog> {
-  const available = searchable.test(query) ? nativeIndex() : undefined;
-  const nativeRoot = available ? roots().find((root) => !root.allow) : undefined;
-  if (!nativeRoot || !available) return { items: [], providers: [], truncated: false };
-  if (available.id === "windows-search" && !windowsSearchQuery(nativeRoot.dir, query)) return { items: [], providers: [], truncated: false };
+function canonicalRoot(root: Root): Root | undefined {
+  try {
+    return { ...root, dir: realpath(root.dir) };
+  } catch {
+    return undefined;
+  }
+}
+
+export async function searchNativeFiles(roots: () => Root[], query: string, signal?: AbortSignal, index: NativeIndex | undefined = nativeIndex()): Promise<FileCatalog> {
+  if (!index) return { items: [], providers: [], truncated: false };
+  if (index.id === "spotlight" && !spotlightSearchQuery(query)) return { items: [], providers: [], truncated: false };
+  const rawRoot = roots().find((root) => !root.allow);
+  const nativeRoot = rawRoot ? canonicalRoot(rawRoot) : undefined;
+  if (!nativeRoot) return { items: [], providers: [], truncated: false };
+  if (index.id === "windows-search" && !windowsSearchQuery(nativeRoot.dir, query)) return { items: [], providers: [], truncated: false };
   let nativePaths: string[];
   try {
-    nativePaths = await available.find(nativeRoot.dir, query, AbortSignal.any([AbortSignal.timeout(1800), ...(signal ? [signal] : [])]));
+    nativePaths = await index.find(nativeRoot.dir, query, AbortSignal.any([AbortSignal.timeout(1800), ...(signal ? [signal] : [])]));
   } catch {
     signal?.throwIfAborted();
     return { items: [], providers: [], truncated: false };
   }
-  const indexedRoot = roots().find((root) => root.dir === nativeRoot.dir && root.prefix === nativeRoot.prefix);
+  const indexedRoot = roots()
+    .map(canonicalRoot)
+    .find((root): root is Root => Boolean(root && root.dir === nativeRoot.dir && root.prefix === nativeRoot.prefix));
   const needle = foldName(query);
   const items = indexedRoot ? nativePaths.flatMap((file) => {
-    const item = foldName(path.basename(file)).includes(needle) ? catalogItem(indexedRoot, file, available.id) : undefined;
+    const item = foldName(path.basename(file)).includes(needle) ? catalogItem(indexedRoot, file, index.id) : undefined;
     return item ? [item] : [];
   }) : [];
-  return { items, providers: [available.id], truncated: nativePaths.length >= maxResults };
+  return { items, providers: [index.id], truncated: nativePaths.length >= maxResults };
 }
 
-export async function searchFileCatalog(roots: () => Root[], rawQuery: unknown, signal?: AbortSignal): Promise<FileCatalog> {
+export async function searchFileCatalog(roots: () => Root[], rawQuery: unknown, signal?: AbortSignal, index?: NativeIndex): Promise<FileCatalog> {
   if (typeof rawQuery !== "string" || rawQuery.trim().length < 2 || rawQuery.length > 160 || /[\x00-\x1f]/.test(rawQuery))
     throw new Refusal("Enter 2 to 160 characters to find a file by name.");
   signal?.throwIfAborted();
@@ -134,11 +152,8 @@ export async function searchFileCatalog(roots: () => Root[], rawQuery: unknown, 
   const needle = foldName(query);
   if (!needle) throw new Refusal("Enter a file name to search.");
   const matches = (file: string) => foldName(path.basename(file)).includes(needle);
-  const indexed = await searchNativeFiles(roots, query, signal);
-  // Re-resolve the grant and exclusions after waiting for the native index.
-  const current = roots();
-  const items = new Map(indexed.items.map((item) => [item.path, item]));
-  const truncated = walkFileNames(current, (root, file) => {
+  const items = new Map<string, FileCatalogItem>();
+  const truncated = walkFileNames(roots(), (root, file) => {
     signal?.throwIfAborted();
     if (!matches(file)) return true;
     const item = catalogItem(root, file, "local");
@@ -148,8 +163,19 @@ export async function searchFileCatalog(roots: () => Root[], rawQuery: unknown, 
     }
     return true;
   });
+  let indexed: FileCatalog = { items: [], providers: [], truncated: false };
+  if (truncated) {
+    // Only fall back to the OS index when the bounded local walk truncated.
+    indexed = await searchNativeFiles(roots, query, signal, index);
+    for (const item of indexed.items) {
+      if (!items.has(item.path)) items.set(item.path, item);
+    }
+  }
+  const sorted = [...items.values()].sort((a, b) => b.modified - a.modified || a.path.localeCompare(b.path));
+  const capped = sorted.length > maxResults;
   return {
-    items: [...items.values()].sort((a, b) => b.modified - a.modified || a.path.localeCompare(b.path)),
-    providers: [...indexed.providers, "local"], truncated: truncated || indexed.truncated,
+    items: capped ? sorted.slice(0, maxResults) : sorted,
+    providers: ["local", ...indexed.providers],
+    truncated: truncated || indexed.truncated || capped,
   };
 }

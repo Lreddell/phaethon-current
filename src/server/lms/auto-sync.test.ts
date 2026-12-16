@@ -322,5 +322,27 @@ describe("Canvas auto-sync", () => {
     expect(conn.signedIn).toBe(false);
     expect(h.ops.some((o) => o.op === "windowClose")).toBe(true);
     expect(h.ops.some((o) => o.op === "notify" && o.notification.title === "Canvas needs sign-in")).toBe(true);
+    expect(h.ops.some((o) => o.op === "notify" && o.notification.title === "Canvas sync complete")).toBe(false);
+  });
+
+  it("notifies away users with course count only after a complete background sync", async () => {
+    const s = await fakeCanvas("valid-session");
+    seedCanvasVault(s.base, "valid-session");
+
+    const h = new FakeHost();
+    setHost(h);
+
+    const summary = await runCanvasAutoSync({ notify: true });
+    expect(summary).toBe("Updated 1 course across 1 Canvas site.");
+    const done = h.ops.find((o): o is Extract<HostOp, { op: "notify" }> => o.op === "notify" && o.notification.title === "Canvas sync complete");
+    expect(done?.notification).toMatchObject({
+      kind: "canvas",
+      title: "Canvas sync complete",
+      body: "1 course updated.",
+      target: { kind: "settings", section: "courses" },
+      whenAway: true,
+    });
+    expect(done?.notification.body).not.toContain("Algorithms");
+    expect(done?.notification.body).not.toContain("Indiana");
   });
 });

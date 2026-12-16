@@ -17,7 +17,7 @@ import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
 import { finishChild, type DriveContext, type Driver, type Invocation } from "./drive.ts";
 import * as gemini from "./gemini.ts";
-import { binary, cliCommand, sessionTag, launch } from "./instances.ts";
+import { binary, cliCommand, home as instanceHome, sessionTag, launch } from "./instances.ts";
 import { isExecutable, spawnInGroup, stopGroup, type GroupChild } from "./process.ts";
 import { attachmentNote, cliPrompt, cliTurn, systemText } from "./prompt.ts";
 import { getReasoning } from "./reasoning.ts";
@@ -79,6 +79,14 @@ export function classifyCliError(detail: string, stderr = ""): ErrorCode {
     return "unavailable";
   }
   return "cli";
+}
+
+function connectorConnection(cli: CliId, configDir: string | null): string | null {
+  const inst = launch(configDir);
+  if (inst) return inst.cli === cli ? inst.id : null;
+  const builtInHome = instanceHome({ id: cli, cli, name: "", binary: "", args: [] });
+  if (configDir === builtInHome) return cli;
+  return configDir !== null && builtInHome !== null && path.resolve(configDir) === path.resolve(builtInHome) ? cli : null;
 }
 
 /** The folder the CLI runs in, checked: a real folder, not a link, and (for a bound project) where it was approved. */
@@ -221,7 +229,8 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   let session: string | null = null;
   // What Phaethon's tools did in this turn (a memory saved, a person added, an email card), shown now and saved with the reply.
   const lifeRecords: Record_[] = [];
-  const connectors = cli === "gemini" ? [] : providerConnectorAccess(req.space, cli, launch(req.configDir)?.id ?? cli);
+  const connection = cli === "gemini" ? null : connectorConnection(cli, req.configDir);
+  const connectors = cli === "gemini" || !connection ? [] : providerConnectorAccess(req.space, cli, connection);
   // The vault's MCP servers come with Phaethon's tools; a call that needs the person waits on a card in this conversation.
   if (willStart(req.space)) emit({ kind: "tool", label: "Starting MCP servers" });
   const servers = await toolsFor(req.space).catch(() => []);

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { WorkflowProvider, WorkflowRegistration, WorkflowRun, WorkflowRunResult } from "../../shared/workflows.ts";
 import { prettyJson, readJson, writeFileAtomic } from "../core/fsx.ts";
 import { appDataDir } from "../env.ts";
+import { onStop } from "../lifecycle.ts";
 import { log } from "../log.ts";
 import { Refusal } from "../rpc/registry.ts";
 
@@ -27,6 +28,10 @@ export function updateWorkflows(change: (entry: State) => void): void {
 export function workflowActive(id: string): boolean { return active.has(id); }
 
 export function cancelWorkflow(id: string): void { active.get(id)?.abort(); }
+
+onStop("cancel active workflows", () => {
+  for (const c of active.values()) c.abort();
+});
 
 export function workflowHistory(runs: WorkflowRun[]): WorkflowRun[] {
   return runs.map((run) => run.status === "running" && !workflowActive(run.workflow) ? { ...run, status: "interrupted" } : run);

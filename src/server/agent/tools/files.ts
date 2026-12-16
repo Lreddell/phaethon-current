@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Refusal } from "../../rpc/registry.ts";
@@ -326,10 +327,42 @@ function skipper(ex: Exclusions, base: string[], baseReal: string): ((rel: strin
 
 export type WritePlan = { real: string; rel: string; action: "create" | "replace"; fingerprint: string | null; before: string | null; summary: string; detail: string; truncated: boolean };
 
-function writeFingerprint(stat: fs.BigIntStats | undefined): string | null {
+const HASH_CAP = 10 * 1024 * 1024;
+
+function writeFingerprint(filePath: string, stat: fs.BigIntStats | undefined): string | null {
   if (!stat) return null;
   if (!stat.isFile()) throw new Refusal("Only regular files can be changed with this tool.");
-  return fileStamp(stat);
+  const stamp = fileStamp(stat);
+  if (stat.size > BigInt(HASH_CAP)) return stamp;
+  const noFollow = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
+  let fd: number;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    if (code === "ELOOP") throw new Refusal("Only regular files can be changed with this tool.");
+    throw e;
+  }
+  try {
+    const fst = fs.fstatSync(fd, { bigint: true });
+    if (!fst.isFile()) throw new Refusal("Only regular files can be changed with this tool.");
+    if (fst.dev !== stat.dev || fst.ino !== stat.ino) return `${fileStamp(fst)}:changed`;
+    if (fst.size > BigInt(HASH_CAP)) return fileStamp(fst);
+    const hash = createHash("sha256");
+    const buf = Buffer.alloc(64 * 1024);
+    let total = 0;
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      total += n;
+      if (total > HASH_CAP) return fileStamp(fst);
+      hash.update(buf.subarray(0, n));
+    }
+    return `${fileStamp(fst)}:${hash.digest("hex")}`;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function cut(text: string, cap: number): { text: string; cut: boolean } {
@@ -365,7 +398,7 @@ export function describeWrite(ctx: ToolCtx, p: string, contents: string): WriteP
   let beforeCut = false;
   const st = fs.lstatSync(real, { bigint: true, throwIfNoEntry: false });
   if (st?.isDirectory()) throw new Refusal(`"${p}" is a folder`);
-  const fingerprint = writeFingerprint(st);
+  const fingerprint = writeFingerprint(real, st);
   if (st?.isFile()) {
     action = "replace";
     try {
@@ -405,7 +438,7 @@ export function runWrite(ctx: ToolCtx, plan: WritePlan, contents: string): strin
   const checkTarget = () => {
     const current = resolveIn(ctx.root, plan.rel, false);
     guard(exclusionsFor(ctx.space, ctx.root), plan.rel, cleanRel(plan.rel), current);
-    const fingerprint = writeFingerprint(fs.lstatSync(current, { bigint: true, throwIfNoEntry: false }));
+    const fingerprint = writeFingerprint(current, fs.lstatSync(current, { bigint: true, throwIfNoEntry: false }));
     if (current !== plan.real || fingerprint !== plan.fingerprint) throw new Refusal(`"${plan.rel}" changed after review. Ask for a new approval.`);
   };
   checkTarget();

@@ -10,10 +10,14 @@ import { SmallSelect } from "./life/shared";
 import { EmptyRow, Loader, Row, SettingsGroup, SwitchRow, useLoad } from "./ui";
 import { WindowAutomation } from "./WindowAutomation";
 
-const linkStatus = () => invoke<ExplorerStatus>("explorer_status");
-const incomingFiles = () => invoke<ExplorerSelection | null>("explorer_pending");
+type ReviewedExplorerSelection = Omit<ExplorerSelection, "files"> & {
+  files: (ExplorerSelection["files"][number] & { dir?: string })[];
+};
 
-function ReviewFiles({ selection, clear }: { selection: ExplorerSelection; clear: () => Promise<void> }) {
+const linkStatus = () => invoke<ExplorerStatus>("explorer_status");
+const incomingFiles = () => invoke<ReviewedExplorerSelection | null>("explorer_pending");
+
+function ReviewFiles({ selection, clear }: { selection: ReviewedExplorerSelection; clear: () => Promise<void> }) {
   const spaces = useNav((state) => state.spaces.data);
   const [space, setSpace] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,7 +43,9 @@ function ReviewFiles({ selection, clear }: { selection: ExplorerSelection; clear
   return (
     <SettingsGroup label="Review files from File Explorer" note="Phaethon will copy these files into the selected Space’s Files folder.">
       {selection.reason ? <EmptyRow>{selection.reason}</EmptyRow> : null}
-      {selection.files.map((file, index) => <Row key={index} label={file.name} description={formatBytes(file.size)} />)}
+      {selection.files.map((file, index) => (
+        <Row key={index} label={file.name} description={file.dir ? <span className="break-all">{file.dir} · {formatBytes(file.size)}</span> : formatBytes(file.size)} />
+      ))}
       {selection.skipped ? <EmptyRow>{selection.skipped} selection{selection.skipped === 1 ? " was" : "s were"} skipped. Choose up to 20 regular local files with a combined size under 256 MB.</EmptyRow> : null}
       {selection.files.length ? <Row label="Destination Space">
         <SmallSelect label="Destination Space" value={space} disabled={busy} options={[

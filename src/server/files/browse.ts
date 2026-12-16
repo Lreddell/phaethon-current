@@ -191,17 +191,16 @@ export async function walkSpace(spaceRoot: string, o: WalkOptions): Promise<Foun
   if (q && truncated) {
     const found = await searchNativeFiles(() => [{
       dir: root, prefix: "",
-      skip: (relative) => {
-        const parts = relative.split("/");
-        return Boolean(excludedByName(o.excluded, parts)) || (!o.showHidden && parts.some((part) => part.startsWith(".")));
-      },
+      skip: o.showHidden ? undefined : (relative) => relative.split("/").some((part) => part.startsWith(".")),
     }], q, o.signal);
     const paths = new Set(out.map((entry) => entry.path));
     index = found.providers[0];
     for (const item of found.items) {
       const name = item.path.split("/").at(-1)!;
       if (!paths.has(item.path) && name.toLowerCase().includes(q)) {
-        out.push({ name, path: item.path, size: item.size, modified: item.modified, dir: false });
+        const entry: FileEntry = { name, path: item.path, size: item.size, modified: item.modified, dir: false };
+        if (o.excluded.length && excludedByName(o.excluded, item.path.split("/"))) entry.excluded = true;
+        out.push(entry);
         paths.add(item.path);
       }
     }

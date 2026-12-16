@@ -34,7 +34,7 @@ import {
 } from "@/features/life/api";
 import { cn } from "@/lib/utils";
 import { ServiceHeader, ServicePanel } from "../ServiceDisclosure";
-import { EmptyRow, Field, Loader, Row, RowDetail, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
+import { ConfirmDialog, EmptyRow, Field, Loader, Row, RowDetail, SettingsGroup, SwitchRow, useLoad, type Loaded } from "../ui";
 import { SmallSelect, SpacesPicker, useSpaceList, type SpaceLite } from "./shared";
 import { ShortcutsGroup } from "./ShortcutsGroup";
 
@@ -51,6 +51,7 @@ function GraphConnection({ onChanged }: { onChanged: () => Promise<void> }) {
   const [clientId, setClientId] = useState("");
   const [pending, setPending] = useState<"signin" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [disconnect, setDisconnect] = useState<{ key: string; name: string } | null>(null);
   const change = async (kind: "signin" | "disconnect", task: () => Promise<unknown>) => {
     setPending(kind);
     setError(null);
@@ -71,7 +72,7 @@ function GraphConnection({ onChanged }: { onChanged: () => Promise<void> }) {
             <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void change("signin", () => connectGraph({ key: a.key, scope: "Mail.Read" }))}>Reconnect</Button>
             {!a.scopes.includes("Mail.Send") && <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void change("signin", () => connectGraph({ key: a.key, scope: "Mail.Send" }))}>Enable sending</Button>}
             {!a.scopes.includes("Mail.ReadWrite") && <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void change("signin", () => connectGraph({ key: a.key, scope: "Mail.ReadWrite" }))}>Enable mailbox drafts</Button>}
-            <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("disconnect", () => disconnectGraph(a.key))}>Disconnect</Button>
+            <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => setDisconnect({ key: a.key, name: a.name || a.email })}>Disconnect</Button>
           </div>
         </Row>
       ))}
@@ -85,6 +86,11 @@ function GraphConnection({ onChanged }: { onChanged: () => Promise<void> }) {
       ) : local.data ? <EmptyRow>Use the desktop app to sign in with Microsoft.</EmptyRow> : null}
       {pending === "signin" ? <Row label="Finish signing in in your browser"><Button size="xs" variant="outline" onClick={() => void cancelGraph()}>Cancel</Button></Row> : null}
       {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
+      <ConfirmDialog open={disconnect !== null} onOpenChange={(open) => { if (!open) setDisconnect(null); }}
+        title={`Disconnect ${disconnect?.name ?? "Microsoft account"}?`} confirm="Disconnect" destructive
+        onConfirm={() => { const target = disconnect; setDisconnect(null); if (target) void change("disconnect", () => disconnectGraph(target.key)); }}>
+        <p>This deletes the local token cache and removes Space assignments for this account.</p>
+      </ConfirmDialog>
     </div>
   );
 }
@@ -96,6 +102,7 @@ function GmailConnection({ onChanged }: { onChanged: () => Promise<void> }) {
   const local = useLoad(gmailStatus, [], "mail:gmail");
   const [pending, setPending] = useState<"sign-in" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [disconnect, setDisconnect] = useState<{ key: string; email: string } | null>(null);
   const change = async (kind: NonNullable<typeof pending>, action: () => Promise<unknown>) => {
     setPending(kind);
     setError(null);
@@ -111,7 +118,7 @@ function GmailConnection({ onChanged }: { onChanged: () => Promise<void> }) {
         {!scopes.includes(sendScope) ? <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({ key, scope: sendScope })}>Enable sending</Button> : null}
         {!scopes.includes(draftsScope) ? <Button size="xs" variant="outline" disabled={!!pending} onClick={() => void connect({ key, scope: draftsScope })}>Enable mailbox drafts</Button> : null}
         <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void connect({ key, replaceClient: true })}>Replace client JSON</Button>
-        <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("disconnect", () => disconnectGmail(key))}>Disconnect</Button>
+        <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => setDisconnect({ key, email })}>Disconnect</Button>
       </div>
     </Row>)}
     {local.data?.desktop ? <Row label="Connect a Gmail account" description="Use a Desktop app OAuth client file from a Google Cloud project with the Gmail API enabled.">
@@ -119,6 +126,11 @@ function GmailConnection({ onChanged }: { onChanged: () => Promise<void> }) {
     </Row> : local.data ? <EmptyRow>Use the desktop app to sign in to Gmail.</EmptyRow> : null}
     {pending === "sign-in" ? <Row label="Finish signing in in your browser"><Button size="xs" variant="outline" onClick={() => void cancelGmail()}>Cancel</Button></Row> : null}
     {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
+    <ConfirmDialog open={disconnect !== null} onOpenChange={(open) => { if (!open) setDisconnect(null); }}
+      title={`Disconnect ${disconnect?.email ?? "Gmail account"}?`} confirm="Disconnect" destructive
+      onConfirm={() => { const target = disconnect; setDisconnect(null); if (target) void change("disconnect", () => disconnectGmail(target.key)); }}>
+      <p>This removes the local Gmail connection and Space assignments for this account.</p>
+    </ConfirmDialog>
   </div>;
 }
 
@@ -129,6 +141,7 @@ function StandardsConnection({ onChanged }: { onChanged: () => Promise<void> }) 
   const [smtp, setSmtp] = useState<{ key: string; server: string; port: 465 | 587 } | null>(null);
   const [pending, setPending] = useState<"connect" | "update" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [disconnect, setDisconnect] = useState<{ key: string; email: string } | null>(null);
   const change = async (kind: "connect" | "update", task: () => Promise<unknown>) => {
     setPending(kind);
     setError(null);
@@ -150,10 +163,7 @@ function StandardsConnection({ onChanged }: { onChanged: () => Promise<void> }) 
           </Button>
           {account.smtpHost ? <Button size="xs" variant="ghost" disabled={!!pending}
             onClick={() => void change("update", () => disableStandardsSmtp(account.key))}>Disable sending</Button> : null}
-          <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => void change("update", async () => {
-            await disconnectStandardsMail(account.key);
-            if (smtp?.key === account.key) setSmtp(null);
-          })}>Disconnect</Button>
+          <Button size="xs" variant="ghost" disabled={!!pending} onClick={() => setDisconnect({ key: account.key, email: account.email })}>Disconnect</Button>
         </div>
       </Row>
       {smtp?.key === account.key ? <Row label="SMTP server" description="Use the submission hostname and encrypted port given by your provider.">
@@ -186,6 +196,18 @@ function StandardsConnection({ onChanged }: { onChanged: () => Promise<void> }) 
     </Row> : null}
     {pending === "connect" ? <Row label="Complete or cancel the app password prompt"><Spinner className="size-4" /></Row> : null}
     {error || local.error ? <FieldError className="px-3 py-2">{error ?? cleanMessage(local.error)}</FieldError> : null}
+    <ConfirmDialog open={disconnect !== null} onOpenChange={(open) => { if (!open) setDisconnect(null); }}
+      title={`Disconnect ${disconnect?.email ?? "mail account"}?`} confirm="Disconnect" destructive
+      onConfirm={() => {
+        const target = disconnect;
+        setDisconnect(null);
+        if (target) void change("update", async () => {
+          await disconnectStandardsMail(target.key);
+          if (smtp?.key === target.key) setSmtp(null);
+        });
+      }}>
+      <p>This removes the saved IMAP and SMTP credentials and Space assignments for this account.</p>
+    </ConfirmDialog>
   </div>;
 }
 

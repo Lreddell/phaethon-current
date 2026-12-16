@@ -10,7 +10,7 @@ import { icons } from "@/components/icons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { FileIcon, kindOfName } from "@/features/viewer/FileIcon";
-import { useRecording } from "@/features/record/session";
+import { clearDictation, useRecording } from "@/features/record/session";
 import { SpeechInput } from "@/features/speech/SpeechInput";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Menu, MenuGroup, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuTrigger } from "@/components/ui/menu";
@@ -151,12 +151,19 @@ function TutorPicker({ mode, setMode, disabled }: { mode: TutorMode; setMode: (m
   );
 }
 
+const INLINE_TEXT_LIMIT = 1024 * 1024;
+
 /** A file waiting to be sent, as a pill (ref 8a83: "image.png ×"): thumbnail or kind glyph, name, size, remove. */
 function PendingChip({ p, onRemove }: { p: Pending; onRemove: () => void }) {
   const kind = kindOfName(p.file.name);
   const media = mediaTypeOf(p.file);
-  const detail = media === "application/zip" ? " · Includes a limited preview of readable text"
-    : attachmentKind(p.file) === "file" ? " · Saved in this space as a file reference" : "";
+  const attKind = attachmentKind(p.file);
+  const detail =
+    media === "application/zip"
+      ? " · Includes a limited preview of readable text"
+      : attKind === "file" || (attKind === "text" && p.file.size > INLINE_TEXT_LIMIT)
+        ? " · Saved in this space as a file reference"
+        : "";
   return (
     <motion.div
       layout="position"
@@ -205,7 +212,13 @@ export function Composer({
   const groups = useCatalog((s) => s.groups);
   const openSettings = useNav((s) => s.openSettings);
   const openThread = useOpenThread(space.id);
-  const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
+  const [text, setTextState] = useState(() => drafts.get(draftKey) ?? "");
+  const textRef = useRef(text);
+  textRef.current = text;
+  const setText = useCallback((next: string) => {
+    textRef.current = next;
+    setTextState(next);
+  }, []);
   const [files, setFiles] = useState<Pending[]>(() => stashes.get(draftKey)?.files.map(pending) ?? []);
   const [kept, setKept] = useState<Attachment[]>(() => stashes.get(draftKey)?.kept ?? []);
   const [mentioned, setMentioned] = useState<Mentioned[]>(() => mentionStash.get(draftKey) ?? []);
@@ -245,18 +258,22 @@ export function Composer({
   // Where the caret goes once new text is in the box: set as it commits, before another key can land
   // (a frame later, keys typed straight after picking from the menu went to the end of the text).
   const caretAfter = useRef<number | null>(null);
-  const putText = (next: string, at: number) => {
-    caretAfter.current = at;
-    setText(next);
-    setCaret(at);
-  };
+  const putText = useCallback(
+    (next: string | ((cur: string) => string), at?: number | ((resolved: string) => number)) => {
+      const resolved = typeof next === "function" ? next(textRef.current) : next;
+      const caretPos = typeof at === "function" ? at(resolved) : (at ?? resolved.length);
+      caretAfter.current = caretPos;
+      setText(resolved);
+      setCaret(caretPos);
+    },
+    [setText],
+  );
   const ask = useFiling((s) => s.ask[space.id]);
   useEffect(() => {
     if (!ask || draftKey !== chatKey(space.id, DRAFT) || useFiling.getState().ask[space.id] !== ask) return;
     useFiling.setState((s) => ({ ask: { ...s.ask, [space.id]: "" } }));
-    const next = [text.trimEnd(), "Read " + JSON.stringify(ask) + " and summarize the key points, decisions and next steps."].filter(Boolean).join("\n\n");
-    putText(next, next.length);
-  }, [ask, draftKey, space.id]);
+    putText((cur) => [cur.trimEnd(), "Read " + JSON.stringify(ask) + " and summarize the key points, decisions and next steps."].filter(Boolean).join("\n\n"));
+  }, [ask, draftKey, space.id, putText]);
   useLayoutEffect(() => {
     const at = caretAfter.current;
     const el = area.current;
@@ -389,10 +406,11 @@ export function Composer({
     const mention = (e: Event) => {
       const d = (e as CustomEvent<MentionDetail>).detail;
       if (d?.space !== space.id) return;
-      const at = Math.min(area.current?.selectionStart ?? text.length, text.length);
-      const before = text.slice(0, at);
+      const cur = textRef.current;
+      const at = Math.min(area.current?.selectionStart ?? cur.length, cur.length);
+      const before = cur.slice(0, at);
       const insert = `${before && !/\s$/.test(before) ? " " : ""}@${d.name} `;
-      putText(before + insert + text.slice(at), at + insert.length);
+      putText(before + insert + cur.slice(at), at + insert.length);
       setMentioned((m) => [...m.filter((x) => x.name !== d.name), { name: d.name, id: d.id }]);
     };
     window.addEventListener(MENTION_EVENT, mention);
@@ -424,7 +442,8 @@ export function Composer({
     (list: File[]) => {
       const { ok, problems } = admit(list, MAX_FILES - files.length - kept.length);
       if ([...files.map((p) => p.file), ...ok].reduce((total, f) => total + f.size, 0) > 30 * 1024 * 1024) {
-        setProblem("Choose fewer files. A message can carry up to 30 MB.");
+        const totalProblem = "Choose fewer files. A message can carry up to 30 MB.";
+        setProblem(problems.length ? [...problems, totalProblem].join(" ") : totalProblem);
         return;
       }
       setProblem(problems[0] ?? null);
@@ -511,6 +530,7 @@ export function Composer({
     drafts.set(draftKey, "");
     stashes.delete(draftKey);
     mentionStash.delete(draftKey);
+    clearDictation(speechKey);
     setMentioned([]);
     setText("");
     setFiles([]);
@@ -533,6 +553,7 @@ export function Composer({
             type="button"
             className="font-medium text-foreground hover:underline"
             onClick={() => {
+              clearDictation(speechKey);
               onEditDone();
               setText("");
               setKept([]);
@@ -668,8 +689,7 @@ export function Composer({
           <input ref={picker} type="file" multiple hidden onChange={(e) => (add([...(e.target.files ?? [])]), (e.target.value = ""))} />
           <SpeechInput key={speechKey} draftKey={speechKey} space={space.id} disabled={busy || status !== "open"} focusComposer={() => area.current?.focus()} openSetup={() => openSettings("general")}
             onTranscript={(transcript) => {
-              const next = `${text.trimEnd()}${text.trim() ? " " : ""}${transcript}`;
-              putText(next, next.length);
+              putText((cur) => `${cur.trimEnd()}${cur.trim() ? " " : ""}${transcript}`);
             }} />
           {!dictating && space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
           <div className={cn("ml-auto flex min-w-0 items-center gap-1", showingWave && "hidden")}>

@@ -16,15 +16,19 @@ type State = {
   expanded: Record<string, boolean>;
   drafts: Record<string, string>;
   destinations: Record<string, string>;
+  recordRequests: Record<string, number>;
 };
-export const useFiling = create<State>(() => ({ dialog: null, ask: {}, expanded: {}, drafts: {}, destinations: {} }));
+export const useFiling = create<State>(() => ({ dialog: null, ask: {}, expanded: {}, drafts: {}, destinations: {}, recordRequests: {} }));
 export const showDialog = (dialog: Request | null) => useFiling.setState({ dialog });
 export const folderKey = (space: string, id: string) => space + "/" + id;
 export function expand(space: string, id: string, open = true) {
   useFiling.setState((s) => ({ expanded: { ...s.expanded, [folderKey(space, id)]: open } }));
 }
 export function destination(space: string, id: string) {
-  useFiling.setState((s) => ({ destinations: { ...s.destinations, [space]: id } }));
+  useFiling.setState((s) => ({
+    destinations: { ...s.destinations, [space]: id },
+    ...(id ? { recordRequests: { ...s.recordRequests, [space]: (s.recordRequests[space] ?? 0) + 1 } } : {}),
+  }));
 }
 export function draftFolder(space: string, id: string) {
   useFiling.setState((s) => ({ drafts: { ...s.drafts, [space]: id } }));
