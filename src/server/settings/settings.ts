@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { isNotFound, writeJsonAtomic } from "../core/fsx.ts";
+import { fileStamp, isNotFound, writeJsonAtomic } from "../core/fsx.ts";
 import { vaultStateDir } from "../core/vault.ts";
 
 /**
@@ -80,39 +80,34 @@ function optString(value: unknown): string | null | undefined {
 
 const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "allowWrites", "memory", "digest", "notifications", "background", "lms"] as const;
 
-let settingsCache: { file: string; mtimeMs: number; size: number; value: VaultSettings } | undefined;
+let settingsCache: { file: string; stamp: string; value: VaultSettings } | undefined;
 
 /** Every setting, with defaults for missing or wrongly typed fields. Never throws. */
 export function readSettings(): VaultSettings {
   const out: VaultSettings = { ...DEFAULT_SETTINGS };
   const file = settingsFile();
-  let st: fs.Stats;
+  let stamp: string;
+  let text: string;
   try {
-    st = fs.statSync(file);
+    // On Windows changing a file in place and restoring its mtime can
+    // preserve every stat field. Reuse the parsed value only for equal bytes.
+    if (process.platform === "win32") {
+      text = fs.readFileSync(file, "utf8");
+      stamp = text;
+    } else {
+      stamp = fileStamp(fs.statSync(file, { bigint: true }));
+      if (settingsCache?.file === file && settingsCache.stamp === stamp) return { ...settingsCache.value };
+      text = fs.readFileSync(file, "utf8");
+    }
+    if (settingsCache?.file === file && settingsCache.stamp === stamp) return { ...settingsCache.value };
   } catch {
     if (settingsCache?.file === file) settingsCache = undefined;
     return out;
   }
-  if (
-    settingsCache &&
-    settingsCache.file === file &&
-    settingsCache.mtimeMs === st.mtimeMs &&
-    settingsCache.size === st.size &&
-    Date.now() - st.mtimeMs > 50
-  ) {
-    return { ...settingsCache.value };
-  }
-  let text: string;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return out;
-  }
   // Token names before the rename, anywhere in the file (as the Rust core did); not written back.
-  text = text.replaceAll('"--st-', '"--ph-');
   let doc: unknown;
   try {
-    doc = JSON.parse(text);
+    doc = JSON.parse(text.replaceAll('"--st-', '"--ph-'));
   } catch {
     return out;
   }
@@ -124,7 +119,7 @@ export function readSettings(): VaultSettings {
   for (const key of ["model", "effort", "provider", "school"] as const) out[key] = optString(o[key]) ?? null;
   // serde's Option<Value> reads JSON null as absent.
   for (const key of RAW_KEYS) if (o[key] !== undefined && o[key] !== null) out[key] = o[key];
-  settingsCache = { file, mtimeMs: st.mtimeMs, size: st.size, value: out };
+  settingsCache = { file, stamp, value: out };
   return { ...out };
 }
 
