@@ -84,6 +84,10 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Browser for the UI tests
         run: pnpm exec playwright install chromium-headless-shell
+      # Electron 44 installs on first use. Finish extracting it before two
+      # Playwright workers can try to download and launch the same binary.
+      - name: Prepare Electron for the desktop tests
+        run: pnpm exec install-electron
       - name: Browser libraries
         if: runner.os == 'Linux'
         run: pnpm exec playwright install-deps chromium-headless-shell
