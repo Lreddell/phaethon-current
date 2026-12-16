@@ -2,6 +2,7 @@ import type { ToolCategory } from "../../shared/agent.ts";
 import type { Record_ } from "../core/thread.ts";
 import type { ToolDef } from "../providers/types.ts";
 import { messageOf } from "../rpc/registry.ts";
+import { claudeConnectorTools } from "./claude-connectors.ts";
 import { LIFE_TOOL_NAMES, lifeDetail, lifeLabel, lifeTarget, lifeTools, runLifeTool } from "../agent/tools/life.ts";
 // ---- mail tools ----
 import { MAIL_CARD_TOOLS } from "../mail/tools.ts";
@@ -27,6 +28,8 @@ export type ToolHostContext = {
   space: string;
   thread: string;
   signal: AbortSignal;
+  claudeConnectors?: readonly string[];
+  configDir?: string | null;
   /** A record for the conversation (shown at once and saved with the reply). */
   onRecord: (r: Record_) => void;
   /** Asks the person before an MCP tool runs; without it such a call is refused. */
@@ -46,7 +49,8 @@ export const CARD_TOOLS = new Set<string>(["remember", "update_memory", "update_
 
 /** Phaethon's tools for the space, and `mcp`, the MCP servers' tools that reach it (`toolsFor`). */
 export function toolHost(ctx: ToolHostContext, mcp: Exposed[] = []): ToolHost {
-  const own = lifeTools(ctx.space);
+  const connectors = claudeConnectorTools(ctx.claudeConnectors ?? [], ctx.signal, ctx.configDir);
+  const own = [...lifeTools(ctx.space), ...(connectors?.defs ?? [])];
   const servers = mcp;
   const external = new Map(servers.map((e) => [e.name, e]));
   const defs = [...own, ...servers.map((e) => e.def)];
@@ -61,6 +65,7 @@ export function toolHost(ctx: ToolHostContext, mcp: Exposed[] = []): ToolHost {
       }
       if (!offered.has(name)) return { text: `There is no Phaethon tool named ${name} in this space.`, isError: true };
       try {
+        if (connectors?.defs.some((tool) => tool.name === name)) return { text: await connectors.call(name, args), isError: false };
         const r = await runLifeTool(name, args, { space: ctx.space, thread: ctx.thread, signal: ctx.signal });
         for (const rec of r.records) ctx.onRecord(rec);
         return { text: r.text, isError: false };
