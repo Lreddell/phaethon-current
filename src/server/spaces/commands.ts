@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { lstatOrNull } from "../core/fsx.ts";
+import { recordingIn } from "../voice/local.ts";
 import { isSpaceBusy } from "../core/runs.ts";
 import { isTrashedSpace, spaceDir, spacesRoot, spaceTrashRoot } from "../core/vault.ts";
 import { host } from "../host.ts";
@@ -25,6 +26,7 @@ commands({
   space_delete: ({ id }: { id: string }) => {
     const dir = spaceDir(id);
     if (listSpaces().length <= 1) throw new Refusal("Keep at least one space.");
+    if (recordingIn(id)) throw new Refusal("Finish your recording before deleting this space.");
     if (isSpaceBusy(id)) throw new Refusal("Wait for the replies in this space to finish before deleting it.");
     const trash = spaceTrashRoot();
     const destination = path.join(trash, id);

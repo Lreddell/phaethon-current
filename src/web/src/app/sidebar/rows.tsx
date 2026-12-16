@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
+import { showDialog } from "@/features/record/folders";
 import { RowError } from "@/components/errors";
 import { toast } from "@/components/toast";
 import { Truncate } from "@/components/truncate";
@@ -136,6 +137,9 @@ export function ThreadMenuItems({ itemKey, space, thread, Item, Separator }: { i
           Reset title
         </Item>
       ) : null}
+      <Item onClick={() => showDialog({ type: "move", space, thread: thread.id })}>
+        <Icon icon={icons.folder} />Move to folder…
+      </Item>
       <Item onClick={a.pin}>
         <Icon icon={a.pinned ? icons.unpin : icons.pin} />
         {a.pinned ? "Unpin" : "Pin to top"}
@@ -263,14 +267,14 @@ function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen }: R
  * or a page of older ones arrives). A deleted row stays a moment as a ghost
  * (`leaving`) to fade out; one scrolling out simply goes.
  */
-export const RowSlot = memo(function RowSlot({ y, step = 0, fresh, leaving = false, ...row }: RowProps & { y: number; step?: number; fresh: boolean; leaving?: boolean }) {
+export const RowSlot = memo(function RowSlot({ y, step = 0, fresh, leaving = false, nested, ...row }: RowProps & { y: number; step?: number; fresh: boolean; nested?: boolean; leaving?: boolean }) {
   return (
     <li
       data-slide=""
       data-enter=""
       data-item-key={leaving ? undefined : row.itemKey}
       aria-hidden={leaving || undefined}
-      className={cn("absolute inset-x-0 top-0 h-7", fresh && !leaving && "animate-in fade-in duration-200", leaving && "pointer-events-none opacity-0 transition-opacity duration-150")}
+      className={cn("absolute inset-x-0 top-0 h-7", nested && "pl-5", fresh && !leaving && "animate-in fade-in duration-200", leaving && "pointer-events-none opacity-0 transition-opacity duration-150")}
       style={{ transform: `translateY(${y}px)`, "--i": step } as CSSProperties}
     >
       <ThreadRowItem {...row} />

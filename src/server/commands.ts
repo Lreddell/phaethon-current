@@ -8,6 +8,8 @@ import "./core/iu-credentials.ts";
 import "./system/commands.ts";
 import "./latex/commands.ts";
 import "./voice/commands.ts";
+import "./voice/local.ts";
+import "./notebooks/commands.ts";
 import "./diagnostics/commands.ts";
 import "./telemetry/commands.ts";
 import "./updater/commands.ts";

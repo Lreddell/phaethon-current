@@ -19,4 +19,5 @@ contextBridge.exposeInMainWorld("phaethonDesktop", {
   connect: (): void => ipcRenderer.send("phaethon:connect"),
   platform: process.platform,
   channel: CHANNEL,
+  recording: (active: boolean) => ipcRenderer.send("phaethon:recording", active),
 });

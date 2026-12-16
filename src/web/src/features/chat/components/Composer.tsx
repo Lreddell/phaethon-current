@@ -2,13 +2,15 @@ import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SpaceView } from "@/app/api";
 import { useViewActive } from "@/app/Header";
-import { chatKey, useNav, useOpenThread } from "@/app/store";
+import { useFiling } from "@/features/record/folders";
+import { DRAFT, chatKey, useNav, useOpenThread } from "@/app/store";
 import { ConnectionLost, FieldError } from "@/components/errors";
 import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { FileIcon, kindOfName } from "@/features/viewer/FileIcon";
+import { SpeechInput } from "@/features/speech/SpeechInput";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { Menu, MenuGroup, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuTrigger } from "@/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
@@ -244,6 +246,13 @@ export function Composer({
     setText(next);
     setCaret(at);
   };
+  const ask = useFiling((s) => s.ask[space.id]);
+  useEffect(() => {
+    if (!ask || draftKey !== chatKey(space.id, DRAFT) || useFiling.getState().ask[space.id] !== ask) return;
+    useFiling.setState((s) => ({ ask: { ...s.ask, [space.id]: "" } }));
+    const next = [text.trimEnd(), "Read " + JSON.stringify(ask) + " and summarize the key points, decisions and next steps."].filter(Boolean).join("\n\n");
+    putText(next, next.length);
+  }, [ask, draftKey, space.id]);
   useLayoutEffect(() => {
     const at = caretAfter.current;
     const el = area.current;
@@ -645,6 +654,11 @@ export function Composer({
             <TooltipPopup>Attach files · images, PDFs, Word, text</TooltipPopup>
           </Tooltip>
           <input ref={picker} type="file" multiple hidden onChange={(e) => (add([...(e.target.files ?? [])]), (e.target.value = ""))} />
+          <SpeechInput key={draftKey} disabled={busy || status !== "open"} focusComposer={() => area.current?.focus()} openSetup={() => openSettings("general")}
+            onTranscript={(transcript) => {
+              const next = `${text.trimEnd()}${text.trim() ? " " : ""}${transcript}`;
+              putText(next, next.length);
+            }} />
           {space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
           <div className="ml-auto flex min-w-0 items-center gap-1">
             {dataControls}
