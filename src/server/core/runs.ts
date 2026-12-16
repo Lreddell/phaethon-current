@@ -20,7 +20,6 @@ export function turnKey(space: string, thread: string): string {
   return `${space}\0${thread}`;
 }
 
-/** The conversations of `space` replying right now. */
 /** How many replies are being written right now, in every space. */
 export function runCount(): number {
   let n = 0;
@@ -28,6 +27,7 @@ export function runCount(): number {
   return n;
 }
 
+/** The conversations of `space` replying right now. */
 export function runningIn(space: string): string[] {
   const prefix = `${space}\0`;
   const out: string[] = [];
@@ -48,6 +48,18 @@ export type Run = {
 };
 
 const runs = new Map<string, Run>();
+const countListeners = new Set<() => void>();
+
+/** A conversation can start after the renderer has already reported its queue. */
+export function onRunCountChange(listener: () => void): () => void {
+  countListeners.add(listener);
+  return () => countListeners.delete(listener);
+}
+
+function countChanged(key: string): void {
+  if (key.startsWith("\0")) return;
+  for (const listener of countListeners) listener();
+}
 
 function report(): void {
   const all: number[] = [];
@@ -74,12 +86,14 @@ export function claim(key: string): Run | undefined {
   if (runs.has(key)) return undefined;
   const run: Run = { key, abort: new AbortController(), groups: new GroupSet() };
   runs.set(key, run);
+  countChanged(key);
   return run;
 }
 
 export function release(run: Run): void {
   if (runs.get(run.key) === run) {
     runs.delete(run.key);
+    countChanged(run.key);
     if (run.groups.size) report();
   }
 }
