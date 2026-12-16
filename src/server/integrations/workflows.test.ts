@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { call, tempHome } from "../../../tests/harness.ts";
+import { canSymlinkFiles, symlink } from "../../../tests/fs.ts";
 import type { WorkflowRegistration, WorkflowSelection, WorkflowView } from "../../shared/workflows.ts";
 import { ensureVault, spaceDir } from "../core/vault.ts";
 import { host, setHost } from "../host.ts";
@@ -78,24 +79,27 @@ describe("registered workflows", () => {
     await expect(running).resolves.toMatchObject({ run: { status: "cancelled" } });
   });
 
-  it.skipIf(!available)("rejects scripts inside the Phaethon vault and symbolic links", async () => {
+  it.skipIf(!available)("rejects scripts inside the Phaethon vault", async () => {
     ensureVault();
     const ext = process.platform === "win32" ? "ps1" : "sh";
     const vaultScript = path.join(spaceDir("school"), `inside-vault.${ext}`);
     fs.writeFileSync(vaultScript, "# fixture");
     setHost({ available: true, call: async <T,>() => [vaultScript] as T, on: () => () => {} });
     await expect(call("workflow_choose")).rejects.toThrow("outside the Phaethon vault");
+  });
 
+  it.skipIf(!available || !canSymlinkFiles)("rejects symbolic links at selection and before running", async () => {
+    const ext = process.platform === "win32" ? "ps1" : "sh";
     const target = path.join(env.home, `symlink-target.${ext}`);
     const link = path.join(env.home, `symlink-script.${ext}`);
     fs.writeFileSync(target, "# fixture");
-    fs.symlinkSync(target, link);
+    symlink(target, link);
     setHost({ available: true, call: async <T,>() => [link] as T, on: () => () => {} });
     await expect(call("workflow_choose")).rejects.toThrow("regular script");
 
     const { registered, file } = await pick("replaced-with-symlink");
     fs.unlinkSync(file);
-    fs.symlinkSync(target, file);
+    symlink(target, file);
     await expect(call("workflow_run", { id: registered.id, digest: registered.digest, input: "{}" })).rejects.toThrow("changed or moved");
   });
 });

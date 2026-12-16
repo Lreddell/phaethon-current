@@ -10,20 +10,17 @@ import { waitFor } from "./helpers.ts";
 
 const env = tempHome("phaethon-cli-install-");
 const win = process.platform === "win32";
-const saved = { PATH: process.env.PATH, claude: process.env.PHAETHON_CLAUDE_BIN, codex: process.env.PHAETHON_CODEX_BIN, gemini: process.env.PHAETHON_GEMINI_BIN };
 
 beforeAll(() => {
-  // No real Claude Code on PATH and no fake: the test home is the only place it can appear.
-  delete process.env.PHAETHON_CLAUDE_BIN;
-  delete process.env.PHAETHON_CODEX_BIN;
-  delete process.env.PHAETHON_GEMINI_BIN;
-  process.env.PATH = win ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32") : "/usr/bin:/bin";
+  // The resolver also looks outside PATH, including %LOCALAPPDATA%\agy\bin.
+  for (const cli of ["CLAUDE", "CODEX", "GEMINI"]) vi.stubEnv(`PHAETHON_${cli}_BIN`, undefined);
+  vi.stubEnv("PATH", win ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32") : "/usr/bin:/bin");
+  if (win) {
+    for (const key of ["APPDATA", "LOCALAPPDATA", "ProgramFiles"]) vi.stubEnv(key, path.join(env.home, key));
+  }
 });
 afterAll(() => {
-  process.env.PATH = saved.PATH;
-  if (saved.claude) process.env.PHAETHON_CLAUDE_BIN = saved.claude;
-  if (saved.codex) process.env.PHAETHON_CODEX_BIN = saved.codex;
-  if (saved.gemini) process.env.PHAETHON_GEMINI_BIN = saved.gemini;
+  vi.unstubAllEnvs();
   env.cleanup();
 });
 afterEach(() => fs.rmSync(path.join(env.home, ".local"), { recursive: true, force: true }));
