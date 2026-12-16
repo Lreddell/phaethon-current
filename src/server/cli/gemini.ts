@@ -302,10 +302,13 @@ export class GeminiUpdates {
   }
 
   #end(call: ToolCall): AgentEvent[] {
-    const status: ToolStatus | null = call.status === "completed" ? "success" : call.status === "failed" ? "failed" : null;
+    let status: ToolStatus | null = call.status === "completed" ? "success" : call.status === "failed" ? "failed" : null;
     if (!status) return [];
     // What a command printed, for its output; ToolEvents keeps it only for commands.
     const printed = contentText(call.content);
+    // Antigravity calls a command that exited non-zero "completed" and says the code only in its output.
+    const exit = /^Command exited with code (-?\d+)/.exec(printed.trimStart());
+    if (status === "success" && exit && exit[1] !== "0") status = "failed";
     return this.#tools.end(String(call.toolCallId ?? ""), status, printed || (status === "failed" ? "Tool reported an error" : undefined));
   }
 

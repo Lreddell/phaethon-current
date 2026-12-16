@@ -93,6 +93,17 @@ describe("Antigravity tool updates", () => {
     expect(u.update({ sessionUpdate: "tool_call_update", toolCallId: "r1", status: "completed", content: [{ type: "content", content: { type: "text", text: "secret" } }] })).toEqual([{ kind: "toolEnd", id: "gemini:r1", status: "success" }]);
   });
 
+  it("call a command that exited non-zero a failure, with what it printed", () => {
+    const u = new GeminiUpdates("/vault/spaces/school", []);
+    u.update({ sessionUpdate: "tool_call", toolCallId: "c1", kind: "execute", rawInput: { CommandLine: "ls courses" } });
+    const printed = "Command exited with code 1.\n\nCommand output:\nls: courses: No such file or directory";
+    expect(u.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: printed } }] })).toEqual([
+      { kind: "toolEnd", id: "gemini:c1", status: "failed", detail: printed },
+    ]);
+    u.update({ sessionUpdate: "tool_call", toolCallId: "c2", kind: "execute", rawInput: { CommandLine: "ls notes" } });
+    expect(u.update({ sessionUpdate: "tool_call_update", toolCallId: "c2", status: "completed", content: [{ type: "content", content: { type: "text", text: "Command exited with code 0.\n\nweek6.md" } }] }).at(-1)).toMatchObject({ status: "success" });
+  });
+
   it("hide what Antigravity writes in its own folder (a plan), not the person's files", () => {
     const own = path.join(env.home, "own", ".gemini");
     fs.mkdirSync(own, { recursive: true });
@@ -320,5 +331,20 @@ describe("Antigravity one-shot questions", () => {
     } finally {
       delete process.env.FAKE_LOGGED_IN;
     }
+  });
+});
+
+describe("Antigravity and folders outside its working folder", () => {
+  it("tell the agent where course folders are on disk, since they aren't in its working folder", async () => {
+    const course = path.join(env.home, "vault-courses", "CSCI-C 241");
+    fs.mkdirSync(course, { recursive: true });
+    const events = await send(gemini("where is HW 11", { thread: "4100", addDirs: [{ label: "courses/CSCI-C 241", path: course }] }));
+    const n = log.runs();
+    expect(errors(events)).toEqual([]);
+    const created = rpcOf(n, "session/new")[0]!.params as { _meta: { antigravity: { systemPrompt: { append: string } } } };
+    const append = created._meta.antigravity.systemPrompt.append;
+    expect(append).toContain(`Your working folder is ${JSON.stringify(school)}`);
+    expect(append).toContain(`- \`courses/CSCI-C 241/\` is ${JSON.stringify(course)}`);
+    expect(log.args(n)).toContain(`--add-dir=${course}`);
   });
 });

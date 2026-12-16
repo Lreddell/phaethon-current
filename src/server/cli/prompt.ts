@@ -116,8 +116,23 @@ export function attachmentNote(attachments: Block[], spaceDir: string, external:
 const CLI_WEB_NOTE =
   "# Web lookup\n\nWhen external network access is restricted or you need live public information (campus policies, parking, hours, documentation), use Phaethon's read-only `web_search` and `web_fetch` tools, follow relevant links across pages when needed, and cite the exact URLs you read.";
 
-export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean }): string {
+/**
+ * Where the folders a CLI may read besides its working folder are on disk.
+ * Courses and other spaces' grants are named `courses/<folder>` or
+ * `<space>/<path>` everywhere else in the prompt, but they sit outside the
+ * working folder, so a CLI that reads `courses/…` relative to it finds
+ * nothing and goes looking with `ls`.
+ */
+export function foldersSection(workingDir: string, folders: { label: string; path: string }[]): string | null {
+  if (!folders.length) return null;
+  const list = folders.map((f) => `- \`${f.label}/\` is ${JSON.stringify(f.path)}`).join("\n");
+  return `# Where files are\n\nYour working folder is ${JSON.stringify(workingDir)}. These folders are not inside it, so a relative path such as \`${folders[0]!.label}/…\` won't open there. Read and list them by their absolute paths:\n${list}\n\nDon't look for them with ls or pwd. When you cite or name one of their files to the user, use the short name on the left (\`${folders[0]!.label}/<file>\`), never the absolute path.`;
+}
+
+export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean; folders?: { label: string; path: string }[] }): string {
   const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_WEB_NOTE, appGuideCliSection()];
+  const where = foldersSection(o.workingDir, o.folders ?? []);
+  if (where) parts.push(where);
   // Live course updates: Phaethon's `course_updates` tool, where this space sees a course's announcements or due dates.
   try {
     const live = courseUpdatesPromptSection(o.space);
