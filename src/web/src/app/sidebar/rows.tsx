@@ -476,7 +476,11 @@ export function AllFoldersRow({ space, count }: { space: string; count: number }
         // ↑/↓ move through the sidebar's rows, as on every other row; Enter and Space open the list.
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" || e.key === "ArrowUp") e.preventBaseUIHandler();
-          else if (e.key === "Enter" || e.key === " ") {
+          // Open, but focus not yet moved into the search: Escape still puts it away.
+          else if (e.key === "Escape" && open) {
+            e.preventDefault();
+            setOpen(false);
+          } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             e.preventBaseUIHandler();
             setOpen(true);

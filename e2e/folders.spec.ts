@@ -142,9 +142,11 @@ test("show all opens a searchable list of every folder, and a folder's page with
   await page.keyboard.press("Enter");
   await expect(page.getByRole("option", { name: "Archive" })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("option", { name: "Archive" })).toHaveCount(0);
 
   // Escape puts the list away and leaves focus on the row.
   await allFolders(page, 5).click();
+  await expect(page.getByRole("combobox", { name: "Search folders" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("option", { name: "Archive" })).toHaveCount(0);
   await expect(allFolders(page, 5)).toBeFocused();

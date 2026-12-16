@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { launchElectron } from "./electron";
 
 /**
  * The real desktop app: a window closed while a reply is being written, with
@@ -22,7 +23,7 @@ test("closing the window mid-reply keeps it until the queued messages have gone"
   delete electronEnv.ELECTRON_RUN_AS_NODE;
   const args = [...(process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : []), root, `--user-data-dir=${path.join(home, "profile")}`];
   const asked = () => (fs.existsSync(`${script}.requests.jsonl`) ? fs.readFileSync(`${script}.requests.jsonl`, "utf8").trim().split("\n").filter(Boolean).length : 0);
-  const app = await electron.launch({
+  const app = await launchElectron({
     args,
     env: {
       ...electronEnv,

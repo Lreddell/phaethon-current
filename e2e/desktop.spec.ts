@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test, type ElectronApplication } from "@playwright/test";
+import { launchElectron } from "./electron";
 
 // Unlike an offscreen capture, this checks the normal ready-to-show path.
 test("the desktop window becomes visible and connects to its core", async () => {
@@ -14,9 +15,9 @@ test("the desktop window becomes visible and connects to its core", async () => 
   delete electronEnv.ELECTRON_RUN_AS_NODE;
   // Match Playwright's sandbox setting on both launches; Xvfb also needs software rendering.
   const args = [...(process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : []), root, `--user-data-dir=${path.join(home, "profile")}`];
-  let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
+  let app: ElectronApplication | undefined;
   try {
-    app = await electron.launch({
+    app = await launchElectron({
       args,
       env: {
         ...electronEnv,

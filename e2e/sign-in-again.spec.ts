@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { launchElectron } from "./electron";
 import { serveSso } from "../src/server/lms/testing/fake-sso.ts";
 
 /**
@@ -18,7 +19,7 @@ type Main = { made: number; shown: number[] };
 async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const start = () => electron.launch({
+  const app = await launchElectron({
     args: [...(process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : []), root, `--user-data-dir=${path.join(home, "profile")}`],
     env: {
       ...env,
@@ -31,13 +32,6 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
       PHAETHON_CODEX_BIN: path.join(home, "no-codex"),
       PHAETHON_GEMINI_BIN: path.join(home, "no-gemini"),
     },
-  });
-  // Under xvfb on Linux CI, Electron's debugging socket is now and then reset before Playwright connects
-  // ("Process failed to launch!" … ECONNRESET). Playwright stops that process; one more launch is a fresh start.
-  const app = await start().catch(async (error) => {
-    if (!/Process failed to launch|ECONNRESET/.test(String(error))) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    return start();
   });
   // Which sign-in windows are made, and which the person gets to see.
   await app.evaluate(({ app: electronApp }) => {

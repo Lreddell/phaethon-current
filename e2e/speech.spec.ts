@@ -1,36 +1,31 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { _electron as electron, expect, test } from "@playwright/test";
+import { expect, test, type ElectronApplication } from "@playwright/test";
+import { launchElectron } from "./electron";
 
 const model = process.env.PHAETHON_TEST_WHISPER_MODEL;
 const audio = process.env.PHAETHON_TEST_WHISPER_AUDIO;
 
 async function withDesktop(
   setup: (root: string) => void,
-  check: (app: Awaited<ReturnType<typeof electron.launch>>) => Promise<void>,
+  check: (app: ElectronApplication) => Promise<void>,
   fixture?: string,
 ) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-speech-e2e-"));
   const root = path.resolve(import.meta.dirname, "..");
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
+  let app: ElectronApplication | undefined;
   try {
     fs.mkdirSync(path.join(home, "appdata"), { recursive: true });
     fs.writeFileSync(path.join(home, "appdata", "telemetry-consent.json"), JSON.stringify({ v: 1, configured: true, usage: false, diagnostics: false, reports: false, traces: false }));
     setup(home);
-    const launch = () => electron.launch({
+    app = await launchElectron({
       args: [...(process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : []), root,
         `--user-data-dir=${path.join(home, "profile")}`, "--use-fake-device-for-media-stream", ...(fixture ? [`--use-file-for-fake-audio-capture=${fixture}`] : [])],
       env: { ...env, PHAETHON_TEST: "1", PHAETHON_HOME: home, PHAETHON_APP_DATA: path.join(home, "appdata"), PHAETHON_KEYRING: "memory",
         PHAETHON_CLAUDE_BIN: path.join(home, "no-claude"), PHAETHON_CODEX_BIN: path.join(home, "no-codex"), PHAETHON_GEMINI_BIN: path.join(home, "no-gemini") },
-    });
-    // A freshly provisioned Linux binary may still be open for writing.
-    app = await launch().catch(async (error) => {
-      if (process.platform !== "linux" || !String(error).includes("spawn ETXTBSY")) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      return launch();
     });
     await check(app);
   } finally {
