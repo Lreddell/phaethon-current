@@ -20,7 +20,7 @@ import { CourseProgress } from "./ImportRun";
 
 const STALE_AFTER = 24 * 60 * 60 * 1000;
 
-/** Canvas controls for the composer and the chat's right gutter, scoped to this space. */
+/** Canvas controls for the chat's title bar and its right gutter, scoped to this space. */
 export function useChatCourseUpdate(space: SpaceView) {
   const active = useViewActive();
   const connections = useCourses((s) => s.connections.data);
@@ -87,13 +87,14 @@ export function useChatCourseUpdate(space: SpaceView) {
   const icon = running ? icons.stop : reconnect ? icons.signIn : icons.reload;
   const statusLine = running || canvasRun?.status === "failed" ? runStatus : status;
   const detail = canvasRun?.cancelError ?? canvasRun?.error ?? (running ? runStatus : timestamp);
+  // A page action in the title bar, beside the conversation's menu: how fresh the courses are is about the page, not the message being written.
   const control = (
-    <div className="flex shrink-0 items-center gap-1">
-      <span className="hidden text-subtle-foreground text-xs tabular-nums @min-[38rem]/composer:inline">{statusLine}</span>
+    <div className="flex shrink-0 items-center gap-1" data-slot="canvas-update">
+      <span className="text-subtle-foreground text-xs tabular-nums @max-3xl/header:sr-only">{statusLine}</span>
       <Tooltip>
         <TooltipTrigger render={
           <Button
-            size="icon-xs"
+            size="icon-sm"
             variant="ghost-muted"
             className={cn(stale && !canvasRun && "text-warning-foreground")}
             aria-label={label}
@@ -104,7 +105,7 @@ export function useChatCourseUpdate(space: SpaceView) {
           {canvasRun?.cancelling ? <Spinner size="xs" /> : <Icon icon={icon} />}
           {running ? <CourseProgress run={canvasRun} decorative className="pointer-events-none absolute inset-x-1 bottom-0 overflow-hidden rounded-full" /> : null}
         </TooltipTrigger>
-        <TooltipPopup>{label} · {detail}</TooltipPopup>
+        <TooltipPopup side="bottom">{label} · {detail}</TooltipPopup>
       </Tooltip>
     </div>
   );

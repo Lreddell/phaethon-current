@@ -194,7 +194,14 @@ export function ChatView({ space }: { space: SpaceView }) {
 
   return (
     <div className="@container/chat relative flex min-h-0 flex-1 flex-col">
-      <Header actions={<HeaderActions space={space} thread={thread} />} />
+      <Header
+        actions={
+          <>
+            {canvas?.control}
+            <HeaderActions space={space} thread={thread} />
+          </>
+        }
+      />
       {canvas?.panel}
       {/* One composer per conversation, keyed by it, so each keeps its own draft, files and edit. */}
       {failed ? (
@@ -288,7 +295,7 @@ export function ChatView({ space }: { space: SpaceView }) {
         </AnimatePresence>
         {/* Above the limit card, whose bottom edge tucks under the composer (ref fd96). */}
         <div className="relative z-10">
-          <Composer key={composer.current.key} draftKey={key} space={space} edit={edit} onEditDone={() => setEdit(null)} hero={empty} dataControls={canvas?.control} limitShown={planLimit} />
+          <Composer key={composer.current.key} draftKey={key} space={space} edit={edit} onEditDone={() => setEdit(null)} hero={empty} limitShown={planLimit} />
         </div>
       </div>
       {empty ? <Welcome space={space} draftKey={key} /> : null}

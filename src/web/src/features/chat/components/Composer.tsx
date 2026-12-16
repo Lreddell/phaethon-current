@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SpaceView } from "@/app/api";
 import { useViewActive } from "@/app/Header";
 import { useFiling } from "@/features/record/folders";
@@ -33,7 +33,7 @@ import { usePlanUsage } from "../usage";
 import { ATTACH_EVENT, FILL_EVENT, type FillDetail } from "./ChatActions";
 import { ComposerMenu, type MenuItem, useSpaceFiles } from "./ComposerMenu";
 import { EffortPicker, ModelPicker, OPEN_MODEL_PICKER } from "./ModelPicker";
-import { type SwitchAction, UsageAsk, UsageNotice } from "./UsageNotice";
+import { ComposerStrip, StripAction, type SwitchAction, UsageAsk, UsageNotice } from "./UsageNotice";
 
 type Pending = { id: string; file: File; previewUrl?: string };
 export type EditTarget = { index: number; text: string; attachments: Attachment[] };
@@ -194,7 +194,6 @@ export function Composer({
   edit,
   onEditDone,
   hero = false,
-  dataControls,
   limitShown = false,
 }: {
   space: SpaceView;
@@ -202,7 +201,6 @@ export function Composer({
   edit: EditTarget | null;
   onEditDone: () => void;
   hero?: boolean;
-  dataControls?: ReactNode;
   /** A limit card sits over the composer and already says the plan ran out. */
   limitShown?: boolean;
 }) {
@@ -583,6 +581,32 @@ export function Composer({
           }}
         />
       ) : null}
+      {group && !group.ready && !problem ? (
+        <ComposerStrip
+          slot="model-not-ready"
+          tone="warning"
+          icon={icons.warning}
+          actions={
+            <>
+              {hasReady ? <StripAction onClick={() => window.dispatchEvent(new Event(OPEN_MODEL_PICKER))}>Switch model</StripAction> : null}
+              <StripAction onClick={() => openSettings("models", targetForGroup(group.id))}>Set up</StripAction>
+            </>
+          }
+        >
+          {group.name} · {group.need}
+        </ComposerStrip>
+      ) : null}
+      {warning && warnKey && !asking && !problem && !limitShown && group?.ready !== false && !hiddenWarnings.has(warnKey) ? (
+        <UsageNotice
+          level={warning.level}
+          text={warnText}
+          action={switchAction}
+          onHide={() => {
+            hiddenWarnings.add(warnKey);
+            setHiddenTick((n) => n + 1);
+          }}
+        />
+      ) : null}
       <div
         className={cn("relative rounded-card border bg-card transition-[border-color,box-shadow] focus-within:border-border-strong", dragging && "border-primary/60 ring-2 ring-primary/15")}
         onDragOver={(e) => {
@@ -693,7 +717,6 @@ export function Composer({
             }} />
           {!dictating && space.educationEnabled ? <TutorPicker mode={tutor.mode} setMode={(m) => tutor.setMode(m)} disabled={busy} /> : null}
           <div className={cn("ml-auto flex min-w-0 items-center gap-1", showingWave && "hidden")}>
-            {dictating ? null : dataControls}
             {pick ? (
               <>
                 <ModelPicker pick={pick} onPick={setPick} disabled={busy} />
@@ -754,33 +777,6 @@ export function Composer({
         </div>
       </div>
       {problem ? <FieldError className="px-1">{problem}</FieldError> : null}
-      {group && !group.ready && !problem ? (
-        <p className="flex items-center gap-1.5 px-1 text-warning-foreground text-xs">
-          <span className="size-1.5 shrink-0 rounded-full bg-warning" />
-          <span className="min-w-0 truncate">
-            {group.name} · {group.need}
-          </span>
-          {hasReady ? (
-            <button type="button" className="shrink-0 font-medium underline-offset-2 hover:underline" onClick={() => window.dispatchEvent(new Event(OPEN_MODEL_PICKER))}>
-              Switch model
-            </button>
-          ) : null}
-          <button type="button" className="shrink-0 font-medium underline-offset-2 hover:underline" onClick={() => openSettings("models", targetForGroup(group.id))}>
-            Set up
-          </button>
-        </p>
-      ) : null}
-      {warning && warnKey && !asking && !problem && !limitShown && group?.ready !== false && !hiddenWarnings.has(warnKey) ? (
-        <UsageNotice
-          level={warning.level}
-          text={warnText}
-          action={switchAction}
-          onHide={() => {
-            hiddenWarnings.add(warnKey);
-            setHiddenTick((n) => n + 1);
-          }}
-        />
-      ) : null}
       {chat.pickError ? <FieldError className="px-1">{chat.pickError}</FieldError> : null}
     </div>
   );
