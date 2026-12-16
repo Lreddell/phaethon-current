@@ -74,23 +74,50 @@ function run() {
   return JSON.stringify({ from: m.sender(), to: to, cc: cc, subject: m.subject(), date: m.dateReceived().toISOString(), unread: !m.readStatus(), body: String(body).slice(0, args.max), long: String(body).length > args.max, messageId: mid });
 }`;
 
-/** Builds the outgoing message; sends it, or shows it for the person to finish. */
-const COMPOSE = `${JXA_PRELUDE}${MAILBOX_ALIASES}
+/** The original under a reply, quoted the usual way. */
+const QUOTE = `function quoteOf(orig, max) {
+  let text = ""; try { text = String(orig.content() || ""); } catch (e) {}
+  text = text.replace(/\\r\\n?/g, "\\n").trim();
+  if (!text) return "";
+  if (text.length > max) text = text.slice(0, max) + "\\n[…]";
+  let when = ""; try { when = orig.dateSent().toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }); } catch (e) {}
+  let who = ""; try { who = String(orig.sender() || ""); } catch (e) {}
+  return "\\n\\n" + (when ? "On " + when + ", " : "") + (who || "They") + " wrote:\\n\\n" + text.split("\\n").map(l => l ? "> " + l : ">").join("\\n");
+}
+`;
+
+/**
+ * Builds the outgoing message; sends it, or shows it for the person to finish.
+ *
+ * A reply comes from Mail's own \`reply\` so it carries In-Reply-To and
+ * References and threads for everyone. Mail ignores \`content = …\` on a reply
+ * (measured on macOS 27: it reads back empty and the reply goes out blank) and
+ * gives no quoted original, so the text, with the original quoted under it, goes
+ * in as a paragraph, which Mail keeps, and is read back before anything is sent.
+ */
+const COMPOSE = `${JXA_PRELUDE}${MAILBOX_ALIASES}${QUOTE}
 function run() {
   const Mail = Application("Mail");
   let msg;
   if (args.replyTo) {
     const orig = boxAt(Mail.accounts.byId(args.replyTo.account), args.replyTo.mailbox).messages.byId(Number(args.replyTo.id));
     msg = Mail.reply(orig, { openingWindow: !!args.open, replyToAll: false });
-    const quoted = String(msg.content() || "");
-    msg.content = args.body + (quoted ? "\\n\\n" + quoted : "");
     if (args.subject) msg.subject = args.subject;
+    // The recipients on the card win over Mail's guess from the original.
+    if (args.to.length) { const rs = msg.toRecipients(); for (let i = rs.length - 1; i >= 0; i--) Mail.delete(rs[i]); }
+    const text = args.body + quoteOf(orig, args.maxQuote);
+    msg.content.paragraphs.push(Mail.Paragraph({}, text));
+    const flat = s => String(s || "").replace(/\\s+/g, " ").trim();
+    if (flat(msg.content()) !== flat(text)) {
+      try { msg.close({ saving: "no" }); } catch (e) {}
+      return JSON.stringify({ ok: "emptyBody" });
+    }
   } else {
     msg = Mail.OutgoingMessage({ subject: args.subject, content: args.body, visible: !!args.open });
     Mail.outgoingMessages.push(msg);
   }
   msg.sender = args.sender;
-  if (!args.replyTo) for (const a of args.to) msg.toRecipients.push(Mail.Recipient({ address: a }));
+  for (const a of args.to) msg.toRecipients.push(Mail.Recipient({ address: a }));
   for (const a of args.cc) msg.ccRecipients.push(Mail.CcRecipient({ address: a }));
   for (const a of args.bcc) msg.bccRecipients.push(Mail.BccRecipient({ address: a }));
   // After the text is set (setting content afterwards would drop them); Mail needs a moment to take files before it sends.
@@ -98,11 +125,25 @@ function run() {
   for (const f of files) msg.content.attachments.push(Mail.Attachment({ fileName: Path(f) }));
   if (args.open) { msg.visible = true; Mail.activate(); return JSON.stringify({ ok: "opened" }); }
   if (files.length) delay(Math.min(5, 1 + files.length * 0.5));
-  const sent = msg.send();
+  // Mail now and then refuses a send ("Can't get object", seen on macOS 27). A
+  // message still in its outbox wasn't sent, so it gets one more try; one that
+  // left the outbox may have gone, so it is never sent twice.
+  let sent;
+  try {
+    sent = msg.send();
+  } catch (e) {
+    let still = false; try { still = msg.exists(); } catch (x) {}
+    if (!still) return JSON.stringify({ ok: "unknown", error: String(e) });
+    delay(2);
+    sent = msg.send();
+  }
   return JSON.stringify({ ok: sent === false ? "notSent" : "sent" });
 }`;
 
 export const MAX_BODY = 60_000;
+/** How much of the original a reply quotes. */
+const MAX_QUOTE = 20_000;
+const REPLY_REFUSED = "Mail wouldn’t take the reply’s text, so nothing was sent (Mail may have kept a blank copy in Drafts). Try again, or open it in Mail to finish there.";
 
 type Cached = { at: number; value: MailSummary[] };
 
@@ -177,17 +218,20 @@ export class AppleMail implements MailConnector {
 
   #compose(m: Outgoing, open: boolean) {
     const replyTo = m.replyTo ? decodeRef(m.replyTo) : undefined;
-    return this.#script(COMPOSE, { ...m, open, account: m.account.replace(/^apple-mail:/, ""), replyTo }, 60_000);
+    return this.#script(COMPOSE, { ...m, open, account: m.account.replace(/^apple-mail:/, ""), replyTo, maxQuote: MAX_QUOTE }, 60_000);
   }
 
   async send(m: Outgoing): Promise<void> {
     const res = JSON.parse(await this.#compose(m, false)) as { ok: string };
+    if (res.ok === "emptyBody") throw new Error(REPLY_REFUSED);
+    if (res.ok === "unknown") throw new Error("Mail stopped partway through sending, so it may or may not have gone. Check Mail’s Sent mailbox before sending again.");
     if (res.ok !== "sent") throw new Error("Mail didn’t send the message. Check that the account is online in Mail.");
     this.#cache.clear();
   }
 
   async open(m: Outgoing): Promise<void> {
-    await this.#compose(m, true);
+    const res = JSON.parse(await this.#compose(m, true)) as { ok: string };
+    if (res.ok === "emptyBody") throw new Error(REPLY_REFUSED);
   }
 }
 
