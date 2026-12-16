@@ -13,8 +13,8 @@ export function Orb() {
   const moving = onScreen && !reduced && phase !== "paused" && phase !== "failed";
   const duration = active ? 6 : phase === "saving" || phase === "starting" ? 3 : 18;
   return (
-    <div aria-hidden className="relative grid size-40 place-items-center @max-sm/page:size-32">
-      <motion.div className="absolute inset-2 rounded-full bg-primary blur-2xl" animate={{ opacity: active ? 0.16 + level * 0.24 : 0.09 }} />
+    <div aria-hidden className="relative grid size-[clamp(9rem,35vh,18rem)] max-w-full place-items-center @max-sm/page:size-36">
+      <motion.div className="absolute inset-2 rounded-full bg-primary blur-3xl" animate={{ opacity: active ? 0.16 + level * 0.24 : 0.09 }} />
       <motion.div className="relative size-4/5 overflow-hidden rounded-full" initial={false}
         style={{ background: "linear-gradient(160deg, var(--art-sky-4), var(--art-sky-1) 25%, var(--primary) 62%, var(--art-sky-3))" }}
         animate={{ scale: 1 + level * 0.12, opacity: phase === "paused" ? 0.55 : 1 }}

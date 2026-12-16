@@ -227,10 +227,10 @@ commands({
   speech_microphone_acquired: async ({ id }: { id: unknown }) => {
     if (capture?.id === id && capture?.stage === "capture") await host().call({ op: "microphoneRelease", id: capture.id });
   },
-  speech_checkpoint: ({ id, text, notes, finished }: { id: string; text: string; notes: string; finished: boolean }) => {
+  speech_checkpoint: ({ id, text, notes, finished, seconds }: { id: string; text: string; notes: string; finished: boolean; seconds?: number }) => {
     if (!capture?.write || id !== capture.id || capture.stage !== "capture") throw new Refusal("The recording session ended.");
     arm(capture);
-    return capture.write(text, notes, finished === true);
+    return capture.write(text, notes, finished === true, seconds);
   },
   speech_transcribe: async ({ id, wav }: { id: unknown; wav: unknown }, ctx) => {
     const current = capture;
