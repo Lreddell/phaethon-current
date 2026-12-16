@@ -42,7 +42,7 @@ export type BackgroundSettings = {
 
 export const DEFAULT_NOTIFY: Readonly<NotifySettings> = Object.freeze({
   enabled: true,
-  kinds: { reply: true, schedule: true, mail: true, reminder: true, digest: true, job: true },
+  kinds: { reply: true, schedule: true, mail: true, reminder: true, digest: true, job: true, canvas: true },
   reminderMinutes: 15,
   quiet: null,
 });
