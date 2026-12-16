@@ -14,10 +14,13 @@ Choose the model under **Settings › General › Voice input › Speech model**
 
 | Choice | Model | Download |
 |---|---|---|
+| Fast | [Whisper Tiny multilingual, q5_1](https://huggingface.co/ggerganov/whisper.cpp/blob/f281eb45af861ab5e5297d23694b7d46e090c02c/ggml-tiny-q5_1.bin) | 31 MB |
 | Standard (default) | [Whisper Small multilingual, q5_1](https://huggingface.co/ggerganov/whisper.cpp/blob/f281eb45af861ab5e5297d23694b7d46e090c02c/ggml-small-q5_1.bin) | 181 MB |
 | Best | [Whisper Large v3 Turbo, q5_0](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin) | 547 MB |
 
-The choice is saved as `model` in `<app data>/speech/settings.json`; a file without it means Standard. Installs from before the choice have Whisper Tiny (31 MB). Phaethon keeps transcribing with Tiny, or with whichever verified model is on the device, until the chosen model has downloaded: Settings then offers **Download**. Once the chosen model is verified, the other model files are removed, unless a recording is still using one. **Remove download** removes every model file.
+If live transcription falls behind during a lecture or meeting, try **Fast** before the next recording. It uses less processing time but can miss more words. It reuses the Tiny model from older installations.
+
+The choice is saved as `model` in `<app data>/speech/settings.json`. A file without it means Standard. When another model is already installed, select **Download** to install the new choice. Phaethon keeps using the existing verified model until the new one is ready. It then removes the other models unless a recording is still using one. **Remove download** removes every model file.
 
 ### What Phaethon does with each segment
 

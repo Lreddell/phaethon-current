@@ -12,7 +12,7 @@ export type SpeechLanguage = (typeof SPEECH_LANGUAGES)[number][0];
 export const isSpeechLanguage = (value: unknown): value is SpeechLanguage => SPEECH_LANGUAGES.some(([id]) => id === value);
 
 /** The models a user can choose, best last. A missing choice means Standard. */
-export const SPEECH_MODEL_CHOICES = [["standard", "Standard"], ["best", "Best"]] as const;
+export const SPEECH_MODEL_CHOICES = [["fast", "Fast"], ["standard", "Standard"], ["best", "Best"]] as const;
 export type SpeechModelChoice = (typeof SPEECH_MODEL_CHOICES)[number][0];
 export const isSpeechModelChoice = (value: unknown): value is SpeechModelChoice => SPEECH_MODEL_CHOICES.some(([id]) => id === value);
 

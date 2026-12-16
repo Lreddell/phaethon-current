@@ -69,7 +69,7 @@ async function usableModel(chosen: SpeechModel, signal: AbortSignal): Promise<Sp
   for (const model of [chosen, ...others]) if (await present(model) && await isVerified(model, signal)) return model;
 }
 
-const rank = (model: SpeechModel) => model.choice === "legacy" ? 0 : SPEECH_MODEL_CHOICES.findIndex(([id]) => id === model.choice) + 1;
+const rank = (model: SpeechModel) => SPEECH_MODEL_CHOICES.findIndex(([id]) => id === model.choice);
 
 const downloads = new Map<string, Promise<void>>();
 /** One download per model at a time; a slow link gets roughly 100 KB/s before it times out. */

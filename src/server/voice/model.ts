@@ -6,8 +6,7 @@ import { Refusal } from "../rpc/registry.ts";
 import type { SpeechModelChoice } from "../../shared/speech.ts";
 
 export type SpeechModel = {
-  /** What the user picks; Tiny is only kept working for installs that predate the choice. */
-  choice: SpeechModelChoice | "legacy";
+  choice: SpeechModelChoice;
   name: string;
   filename: string;
   revision: string;
@@ -21,7 +20,7 @@ export const SPEECH_MODEL_TABLE: SpeechModel[] = [
     bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" },
   { choice: "best", name: "Whisper Large v3 Turbo", filename: "ggml-large-v3-turbo-q5_0.bin", revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
     bytes: 574_041_195, sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2" },
-  { choice: "legacy", name: "Whisper Tiny multilingual", filename: "ggml-tiny-q5_1.bin", revision: "f281eb45af861ab5e5297d23694b7d46e090c02c",
+  { choice: "fast", name: "Whisper Tiny multilingual", filename: "ggml-tiny-q5_1.bin", revision: "f281eb45af861ab5e5297d23694b7d46e090c02c",
     bytes: 32_152_673, sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7" },
 ];
 

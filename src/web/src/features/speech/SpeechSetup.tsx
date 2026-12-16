@@ -42,7 +42,7 @@ export function SpeechSetup() {
               description={view.ready ? undefined : view.canPrepare ? `Downloads ${formatBytes(view.modelBytes)} the first time you record.` : view.reason}>
               <Status tone={view.ready ? "ready" : "neutral"}>{view.ready ? "Ready" : view.canPrepare ? "Prepares on first use" : "Unavailable"}</Status>
             </Row>
-            {view.canPrepare ? <Row label="Speech model">
+            {view.canPrepare ? <Row label="Speech model" description="Try Fast if the transcript falls behind. It may miss more words.">
               <SmallSelect value={view.choice} label="Speech model" className="w-52" disabled={pending}
                 options={SPEECH_MODEL_CHOICES.map(([value, label]) => ({ value, label: `${label} · ${formatBytes(view.choiceBytes[value])}` }))}
                 onChange={(model) => void change("speech_set_model", { model })} />
