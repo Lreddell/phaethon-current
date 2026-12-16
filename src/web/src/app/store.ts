@@ -17,7 +17,7 @@ import { mergeRefresh } from "./sidebar/paging";
 export type View = "chat" | "files" | "study" | "grades" | "plan" | "courses";
 
 export type SettingsSection =
-  | "privacy" | "general" | "notifications"
+  | "privacy" | "general" | "notifications" | "desktop"
   | "models" | "providers" | "agents" | "mcp"
   | "spaces" | "courses" | "memory" | "people"
   | "mail" | "messages"

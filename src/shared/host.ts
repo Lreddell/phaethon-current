@@ -6,6 +6,8 @@
  * travels here and never through the renderer.
  */
 
+import type { SchedulerAction } from "./os-scheduler.ts";
+
 /** main → core, once, before anything else. */
 export type HostHello = { t: "hello"; appVersion: string; platform: string };
 /** core → main, once it accepts connections. */
@@ -33,6 +35,11 @@ export type HostOp =
   | { op: "openPath"; path: string }
   | { op: "revealPath"; path: string }
   | { op: "openExternal"; url: string }
+  | { op: "desktopFlowAvailable" }
+  | { op: "desktopFlowLaunch"; environmentId: string; workflowId: string; runId: string }
+  | { op: "backgroundLauncher"; action: SchedulerAction }
+  | { op: "explorerLink"; action: "status" | "enable" | "disable" }
+  | { op: "confirmShortcut"; name: string; space: string; input: string }
   /** Opens a sign-in window with its own cookie partition. Resolves with a window id. */
   | { op: "windowOpen"; url: string; title: string; partition: string; width?: number; height?: number; show?: boolean }
   /** Cookies the window's session holds for `url`, or every cookie it holds when `url` is left out. */
@@ -150,6 +157,8 @@ export type HostEventBody =
   | { kind: "windowLoadFailed"; window: number; code: string }
   | { kind: "windowClosed"; window: number }
   | { kind: "quitting" }
+  | { kind: "schedulerTick" }
+  | { kind: "explorerSelection"; paths: string[]; skipped: number }
   /** Download progress of `updateDownload`, in bytes (`total` when the server said). */
   | { kind: "updateProgress"; received: number; total: number | null }
   /** A menu-bar item was chosen. */
