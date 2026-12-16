@@ -23,7 +23,7 @@ import { ImportRun } from "./components/ImportRun";
 import { byShortName } from "./lib/course-name";
 import { plural } from "./lib/sites";
 import type { CourseInfo, LmsConnection } from "./lib/types";
-import { partsOf, useCourses } from "./store";
+import { partsOf, selectCourseRun, useCourses } from "./store";
 
 /**
  * The Courses page of a space with study tools (docs/UI-REBUILD.md › Screens
@@ -40,7 +40,7 @@ export function CoursesView({ space }: { space: SpaceView }) {
   const load = useCourses((s) => s.load);
   const connections = useCourses((s) => s.connections);
   const access = useCourses((s) => s.access);
-  const run = useCourses((s) => s.run);
+  const run = useCourses(selectCourseRun);
   const startUpdate = useCourses((s) => s.startUpdate);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [query, setQuery] = useState("");
