@@ -50,6 +50,7 @@ if (args[0] === "auth") {
             request_id: req.request_id,
             response: {
               account: { email: "student@example.edu" },
+              capabilities: ["mcp_call_check_permissions_v1"],
               models: [
                 { value: "default", resolvedModel: "claude-opus-5-5" },
                 { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportsEffort: true, supportedEffortLevels: ["low", "high", "max", "ultra"], defaultEffortLevel: "high", description: " Most capable " },
@@ -60,6 +61,19 @@ if (args[0] === "auth") {
             },
           },
         });
+      } else if (req.request.subtype === "mcp_status") {
+        const mcpServers = [
+          { name: "claude.ai Canvas", source: "claudeai", status: "connected", config: { id: "fixture-canvas" }, tools: [
+            { name: "list_courses", annotations: { readOnly: true }, description: "List Canvas courses" },
+            { name: "write_canvas", annotations: { readOnly: false } },
+          ] },
+          { name: "Local", source: "project", status: "connected" },
+        ];
+        out({ type: "control_response", response: { subtype: "success", request_id: req.request_id, response: { mcpServers } } });
+      } else if (req.request.subtype === "mcp_call") {
+        const match = req.request.tool === "mcp__claude_ai_Canvas__list_courses" && req.request.check_permissions === true
+          && args[args.indexOf("--allowedTools") + 1] === req.request.tool;
+        out({ type: "control_response", response: { subtype: match ? "success" : "error", request_id: req.request_id, response: { content: [{ type: "text", text: "Fixture course" }] } } });
       } else if (req.request.subtype === "get_usage") {
         const limits = process.env.FAKE_USAGE ? JSON.parse(process.env.FAKE_USAGE) : { five_hour: { utilization: 12.5, resets_at: "2026-11-10T20:00:00Z" }, seven_day: { utilization: 140 } };
         fs.appendFileSync(path.join(dir, "usage.log"), "asked\n");
