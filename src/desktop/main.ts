@@ -1,12 +1,19 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, powerMonitor, protocol, session, shell } from "electron";
 import fs from "node:fs";
 import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { CHANNEL, IDENTITY } from "../shared/channel.ts";
+import { desktopFlowRunUrl } from "../shared/desktop-flow.ts";
 import type { AppNotification, AppTarget, HostOp, TrayState } from "../shared/host.ts";
+import { SCHEDULER_FLAG } from "../shared/os-scheduler.ts";
+import { SHORTCUT_INPUT_LIMIT } from "../shared/workflows.ts";
+import { BackgroundLauncher } from "./background-launcher.ts";
+import { explorerArguments, forwardedExplorerArguments } from "./explorer-arguments.ts";
+import { ExplorerLink } from "./explorer-link.ts";
 import { createTray } from "./tray.ts";
+import { desktopStatus, describeStatus, windowsOverlay } from "./windows-status.ts";
 import { startCore, type CoreProcess } from "./core-process.ts";
 import { loadSignInPage } from "./sign-in-load.ts";
 import { inspectSignInPage, keepSessionCookies } from "./sign-in-session.ts";
@@ -46,7 +53,11 @@ if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId(IDENTI
 // Headless capture (scripts/capture.mjs) renders offscreen, skips the single-instance lock and uses
 // a throwaway browser profile, so a capture never reads or leaves state in the app's real one.
 if (captureTo) app.setPath("userData", process.env.PHAETHON_CAPTURE_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-capture-")));
-const hasSingleInstanceLock = Boolean(captureTo) || app.requestSingleInstanceLock();
+const scheduledLaunch = process.argv.includes(SCHEDULER_FLAG);
+const initialExplorerSelection = process.platform === "win32" ? explorerArguments(process.argv) : undefined;
+const launcher = new BackgroundLauncher(() => app.getPath("userData"), app.isPackaged && !captureTo);
+const explorer = new ExplorerLink(app.isPackaged && !captureTo);
+const hasSingleInstanceLock = Boolean(captureTo) || app.requestSingleInstanceLock({ scheduledLaunch, explorerSelection: initialExplorerSelection ?? null });
 if (!hasSingleInstanceLock) {
   app.quit();
 }
@@ -54,7 +65,9 @@ if (!hasSingleInstanceLock) {
 const distDir = path.join(__dirname, "..");
 const webRoot = path.join(distDir, "web");
 let core: CoreProcess | undefined;
+let queuedExplorerSelection: NonNullable<ReturnType<typeof explorerArguments>> | undefined;
 let mainWindow: BrowserWindow | undefined;
+let reviewingShortcut = false;
 const signInWindows = new Map<number, BrowserWindow>();
 let quitting = false;
 /** The menu-bar icon and what the core last said it should show (and how Phaethon runs in the background). */
@@ -64,7 +77,7 @@ let trayState: TrayState | undefined;
 const shownNotes = new Set<Notification>();
 /** Started at login: no window until asked for. */
 // macOS says whether it launched the app at login; Windows and Linux pass the flag set below.
-const startHidden = () => process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
+const startHidden = () => scheduledLaunch || process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 const keepRunning = () => (trayState?.keepRunning ?? true) && !captureTo && !!tray;
 
 function csp(): string {
@@ -454,6 +467,33 @@ function parentWindow(): BrowserWindow | undefined {
 
 async function handle(op: HostOp): Promise<unknown> {
   switch (op.op) {
+    case "backgroundLauncher":
+      return launcher.configure(op.action);
+    case "desktopFlowAvailable":
+      return process.platform === "win32" && !!app.getApplicationNameForProtocol("ms-powerautomate://");
+    case "desktopFlowLaunch":
+      if (process.platform !== "win32") throw new Error("Power Automate for desktop requires Windows.");
+      await shell.openExternal(desktopFlowRunUrl(op.environmentId, op.workflowId, op.runId));
+      return null;
+    case "explorerLink":
+      return explorer.change(op.action);
+    case "confirmShortcut": {
+      if (process.platform !== "darwin" || captureTo || !mainWindow?.isVisible() || mainWindow.isMinimized())
+        throw new Error("Open Phaethon to review this shortcut.");
+      if (reviewingShortcut) throw new Error("Finish reviewing the other shortcut first.");
+      if (typeof op.name !== "string" || op.name.length > 200 || typeof op.space !== "string" || op.space.length > 120 ||
+          typeof op.input !== "string" || op.input.length > SHORTCUT_INPUT_LIMIT)
+        throw new Error("The shortcut details could not be reviewed.");
+      reviewingShortcut = true;
+      try {
+        const result = await dialog.showMessageBox(mainWindow, {
+          type: "warning", title: "Run Apple Shortcut", message: `Run “${op.name}” for ${op.space}?`,
+          detail: op.input ? `Input supplied by the assistant\n\n${op.input}` : "The assistant supplied no input.",
+          buttons: ["Cancel", "Run shortcut"], defaultId: 0, cancelId: 0, noLink: true, signal: AbortSignal.timeout(60_000),
+        });
+        return result.response === 1;
+      } finally { reviewingShortcut = false; }
+    }
     case "pickFolder": {
       const parent = parentWindow();
       const options = { title: op.title, defaultPath: op.defaultPath, properties: ["openDirectory", "createDirectory"] as Array<"openDirectory" | "createDirectory"> };
@@ -727,6 +767,10 @@ function applyTrayState(state: TrayState): void {
   const before = trayState;
   trayState = state;
   tray?.update(state);
+  if (process.platform === "win32" && mainWindow) {
+    const description = describeStatus(state);
+    if (!before || describeStatus(before) !== description) mainWindow.setOverlayIcon(windowsOverlay(desktopStatus(state)), description);
+  }
   if (process.env.PHAETHON_TRAY_LOG) console.error(`[tray] state: ${JSON.stringify({ running: state.running, queued: state.queued, sending: state.sending.length, automations: state.automations.on, recent: state.recent.length, unseen: state.unseen, keepRunning: state.keepRunning })}`);
   // Start at login, in the menu bar only (packaged builds: a dev build would register Electron itself).
   if (app.isPackaged && before?.openAtLogin !== state.openAtLogin) app.setLoginItemSettings({ openAtLogin: state.openAtLogin, args: ["--hidden"] });
@@ -759,6 +803,11 @@ function openApp(target?: AppTarget): void {
  * nothing is cut off.
  */
 function watchMainWindow(window: BrowserWindow): void {
+  if (process.platform === "win32") {
+    window.on("show", () => {
+      if (trayState) window.setOverlayIcon(windowsOverlay(desktopStatus(trayState)), describeStatus(trayState));
+    });
+  }
   window.on("close", (event) => {
     if (protectRecording(event) || quitting || !keepRunning()) return;
     if ((trayState?.running ?? 0) > 0 || (trayState?.queued ?? 0) > 0) {
@@ -787,7 +836,16 @@ function bringBack(): void {
   mainWindow.focus();
 }
 
-if (hasSingleInstanceLock) {
+async function acceptExplorerSelection(selection: NonNullable<ReturnType<typeof explorerArguments>>): Promise<void> {
+  if (!core) { queuedExplorerSelection = selection; return; }
+  if ((await explorer.change("status")).state !== "active" || !core || quitting) return;
+  openApp();
+  core.emit({ kind: "explorerSelection", ...selection });
+}
+
+if (hasSingleInstanceLock && scheduledLaunch && !launcher.optedIn()) {
+  app.quit();
+} else if (hasSingleInstanceLock) {
   // The renderer asks for a connection; it gets a MessagePort straight to the core. Only the main
   // window's own frame may ask.
   ipcMain.on("phaethon:recording", (event, active: unknown) => {
@@ -800,7 +858,17 @@ if (hasSingleInstanceLock) {
     event.sender.postMessage("phaethon:port", null, [core.connect()]);
   });
 
-  app.on("second-instance", bringBack);
+  app.on("second-instance", (_event, _args, _cwd, data) => {
+    const launch = data as { scheduledLaunch?: boolean; explorerSelection?: unknown } | null;
+    if (launch?.scheduledLaunch === true) {
+      if (launcher.optedIn()) core?.emit({ kind: "schedulerTick" });
+    } else {
+      // Electron can append Chromium switches to the second-instance command line.
+      const selection = process.platform === "win32" ? forwardedExplorerArguments(launch?.explorerSelection) : undefined;
+      if (selection) void acceptExplorerSelection(selection);
+      else bringBack();
+    }
+  });
   // macOS: clicking the Dock icon brings the window back.
   app.on("activate", bringBack);
 
@@ -823,6 +891,8 @@ if (hasSingleInstanceLock) {
       },
     });
     serveApp();
+    powerMonitor.on("resume", () => core?.emit({ kind: "schedulerTick" }));
+    if (scheduledLaunch) core.emit({ kind: "schedulerTick" });
     if (!captureTo)
       tray = createTray({
         open: openApp,
@@ -838,6 +908,11 @@ if (hasSingleInstanceLock) {
       mainWindow = createMainWindow();
       watchMainWindow(mainWindow);
       if (captureTo) void capture(mainWindow);
+    }
+    if (initialExplorerSelection) void acceptExplorerSelection(initialExplorerSelection);
+    if (queuedExplorerSelection) {
+      void acceptExplorerSelection(queuedExplorerSelection);
+      queuedExplorerSelection = undefined;
     }
   });
 

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { RowHighlightGroup } from "@/components/ui/row-highlight";
+import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { PrivacySection } from "@/features/telemetry/Privacy";
 import { AboutSection } from "./AboutSection";
@@ -31,6 +32,7 @@ const CalendarSection = lazy(() => import("./life/CalendarSection").then((m) => 
 const MessagesSection = lazy(() => import("./life/MessagesSection").then((m) => ({ default: m.MessagesSection })));
 const McpSection = lazy(() => import("./mcp/McpSection").then((m) => ({ default: m.McpSection })));
 const AutomationsSection = lazy(() => import("./life/AutomationsSection").then((m) => ({ default: m.AutomationsSection })));
+const DesktopSection = lazy(() => import("./DesktopSection").then((m) => ({ default: m.DesktopSection })));
 
 /**
  * Settings is a page inside the shell (docs/UI-REBUILD.md › Settings, after
@@ -44,6 +46,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "general", label: "General", icon: icons.mode, group: "Preferences" },
   { id: "appearance", label: "Appearance", icon: icons.appearance, group: "Preferences" },
   { id: "notifications", label: "Notifications", icon: icons.notifications, group: "Preferences" },
+  ...(platform() === "win32" ? [{ id: "desktop", label: "Desktop integrations", icon: icons.folderOpen, group: "Preferences" } as const] : []),
   { id: "models", label: "AI & Models", icon: icons.model, group: "Models" },
   { id: "mcp", label: "MCP servers", icon: icons.server, group: "Models" },
   { id: "spaces", label: "Spaces", icon: icons.deck, group: "Workspace" },
@@ -212,6 +215,8 @@ function Body({ section }: { section: SettingsSection }) {
   switch (section) {
     case "privacy":
       return <PrivacySection />;
+    case "desktop":
+      return <Suspense fallback={null}><DesktopSection /></Suspense>;
     case "general":
       return <GeneralSection />;
     case "calendar":
