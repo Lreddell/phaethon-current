@@ -189,9 +189,9 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (title: str
   );
 }
 
-export type RowProps = { itemKey: string; space: string; thread: ThreadRow; active: boolean; renaming: boolean; menuOpen: boolean };
+export type RowProps = { canFile?: boolean; itemKey: string; space: string; thread: ThreadRow; active: boolean; renaming: boolean; menuOpen: boolean };
 
-function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen }: RowProps) {
+function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen, canFile = false }: RowProps) {
   const list = useList();
   const state = useRowState(space, thread);
   const busy = state === "working" || state === "waiting";
@@ -234,6 +234,9 @@ function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen }: R
     <div className="group/menu-item relative" data-slot="sidebar-menu-item" data-keep={menuOpen || undefined}>
       <SidebarMenuButton
         isActive={active}
+        draggable={canFile}
+        data-drag-thread={thread.id}
+        data-drag-space={space}
         // The list draws the selected fill as one highlight gliding between rows (SpacesList).
         glide
         aria-current={active ? "page" : undefined}
@@ -267,11 +270,12 @@ function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen }: R
  * or a page of older ones arrives). A deleted row stays a moment as a ghost
  * (`leaving`) to fade out; one scrolling out simply goes.
  */
-export const RowSlot = memo(function RowSlot({ y, step = 0, fresh, leaving = false, nested, ...row }: RowProps & { y: number; step?: number; fresh: boolean; nested?: boolean; leaving?: boolean }) {
+export const RowSlot = memo(function RowSlot({ y, step = 0, fresh, leaving = false, nested, folderId, ...row }: RowProps & { y: number; step?: number; fresh: boolean; nested?: boolean; folderId?: string; leaving?: boolean }) {
   return (
     <li
       data-slide=""
       data-enter=""
+      data-chat-folder={folderId}
       data-item-key={leaving ? undefined : row.itemKey}
       aria-hidden={leaving || undefined}
       className={cn("absolute inset-x-0 top-0 h-7", nested && "pl-5", fresh && !leaving && "animate-in fade-in duration-200", leaving && "pointer-events-none opacity-0 transition-opacity duration-150")}

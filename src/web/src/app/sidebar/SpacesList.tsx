@@ -6,6 +6,7 @@ import { TruncateTips } from "@/components/truncate";
 import { ContextMenu, ContextMenuItem, ContextMenuPopup, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "@/components/ui/menu";
 import { RowHighlight } from "@/components/ui/row-highlight";
+import { useChatDrag } from "./use-chat-drag";
 import { useFolders, folderKey, showDialog, useFiling, foldersKey } from "@/features/record/folders";
 import { FolderRow } from "@/features/record/FolderControls";
 import { useCourses } from "@/features/courses/store";
@@ -147,6 +148,7 @@ export function SpacesList({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const singleSpaceId = single && spaces.length === 1 ? spaces[0]!.id : null;
+  const drag = useChatDrag(scrollRef, singleSpaceId);
   const expanded = useFiling((s) => s.expanded);
   const folderList = useFolders(singleSpaceId).data;
   const access = useCourses((s) => s.access.data);
@@ -668,6 +670,14 @@ export function SpacesList({
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(null);
         }}
       >
+        {drag.dragging && (
+          <div className="sticky top-0 z-30 h-0">
+            <div data-chat-folder="" className={cn("flex h-7 items-center justify-center rounded-md border bg-sidebar text-xs transition-colors motion-safe:animate-in motion-safe:fade-in",
+              drag.target === "" ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground")}>
+              Move to chat history
+            </div>
+          </div>
+        )}
         {filtering && !items.length ? <p className="flex h-7 items-center pl-8 text-subtle-foreground text-xs">No chats match “{query}”</p> : null}
         <ContextMenu open={contextFor !== null} onOpenChange={(o) => setContextFor(o ? contextTarget.current : null)}>
           <ContextMenuTrigger
@@ -751,14 +761,15 @@ export function SpacesList({
                                     {blocks.get(bi)!.map((it) => {
                                       const y = it.start - b.start;
                                       if (it.kind === "newChat") return (
-                                        <li key={it.key} className="absolute inset-x-0 top-0 pl-5" style={{ transform: `translateY(${y}px)` }}>
+                                        <li key={it.key} data-chat-folder={it.folder!.id} className="absolute inset-x-0 top-0 pl-5" style={{ transform: `translateY(${y}px)` }}>
                                           <SidebarMenuButton tone="muted" onClick={() => void useNav.getState().newChat(it.space, it.folder!.id)}>
                                             <Icon icon={icons.newChat} /><span>New chat</span>
                                           </SidebarMenuButton>
                                         </li>
                                       );
                                       if (it.kind === "folder") return (
-                                        <li key={it.key} className="absolute inset-x-0 top-0" style={{ transform: `translateY(${y}px)` }}>
+                                        <li key={it.key} data-chat-folder={it.folder!.id} className={cn("absolute inset-x-0 top-0 rounded-md transition-colors motion-reduce:transition-none",
+                                          drag.target === it.folder!.id && "bg-accent text-foreground ring-1 ring-inset ring-primary/50")} style={{ transform: `translateY(${y}px)` }}>
                                           <FolderRow space={it.space} folder={it.folder!} />
                                         </li>
                                       );
@@ -770,6 +781,8 @@ export function SpacesList({
                                             itemKey={it.key}
                                             y={y}
                                             step={enterStep(it.start)}
+                                            canFile={!!singleSpaceId}
+                                            folderId={it.folder?.id}
                                             nested={!!it.folder}
                                             fresh={isFresh(it)}
                                             space={it.space}
