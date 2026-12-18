@@ -113,6 +113,9 @@ export function attachmentNote(attachments: Block[], spaceDir: string, external:
  * workspace block for an outside project folder and the full-access note in
  * front.
  */
+/** The heading the no-tutor-mode note goes under for a coding agent. */
+export const NORMAL_MODE_HEADING = "# Teaching mode";
+
 const CLI_WEB_NOTE =
   "# Web lookup\n\nWhen external network access is restricted or you need live public information (campus policies, parking, hours, documentation), use Phaethon's read-only `web_search` and `web_fetch` tools, follow relevant links across pages when needed, and cite the exact URLs you read.";
 
@@ -136,7 +139,7 @@ export function foldersSection(workingDir: string, folders: { label: string; pat
   return `# Where files are\n\nYour working folder is ${JSON.stringify(workingDir)}. These folders are not inside it, so a relative path such as \`${folders[0]!.label}/…\` won't open there. Read and list them by their absolute paths:\n${list}\n\nDon't look for them with ls or pwd. When you cite or name one of their files to the user, use the short name on the left (\`${folders[0]!.label}/<file>\`), never the absolute path.`;
 }
 
-export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean; folders?: { label: string; path: string }[] }): string {
+export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; folders?: { label: string; path: string }[] }): string {
   const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_TOOLS_NOTE, CLI_WEB_NOTE, appGuideCliSection()];
   const where = foldersSection(o.workingDir, o.folders ?? []);
   if (where) parts.push(where);
@@ -160,7 +163,10 @@ export function systemText(o: { thread?: string; space: string; spaceDir: string
   if (study) parts.push(study);
   const tutor = tutorModeSection(o.space);
   if (tutor) parts.push(tutor);
-  else if (o.hasHistory) parts.push(NORMAL_MODE_CONTINUATION);
+  // Said from the first turn, not only once there is history: a coding agent keeps the instructions its session
+  // began with, so a section that appeared on the second turn would have to be sent to every conversation then
+  // (prompt-updates.ts). Under its own heading it takes the tutor mode's place when one is switched off.
+  else parts.push(`${NORMAL_MODE_HEADING}\n\n${NORMAL_MODE_CONTINUATION}`);
   let mode = parts.join("\n\n");
   if (o.workingDir !== o.spaceDir) {
     mode = `# Workspace\n\nProject working folder: ${JSON.stringify(o.workingDir)}\nPhaethon space context: ${JSON.stringify(o.spaceDir)}\nRelative project paths resolve under the project working folder. Saved message attachments and app-generated study, notes and practice belong to the Phaethon space context; use its absolute path to read or reference them. Keep Phaethon's conversation and internal metadata in that managed context, not in the project.\n\n${mode}`;

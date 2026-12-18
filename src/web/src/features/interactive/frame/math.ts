@@ -40,6 +40,16 @@ function xyz(value: unknown): unknown[] | null {
   return null;
 }
 
+/**
+ * The `from` that a vector's `.set(v, from)` was given. A model often hands `.set` what it handed the call
+ * that made the arrow, options and all (`arrow.set(v, { color, label })`), so an options object is read as
+ * one (its `from`, if it has any) and never as a point.
+ */
+export function fromOf(second: unknown): unknown {
+  if (second && typeof second === "object" && !Array.isArray(second) && !ArrayBuffer.isView(second) && !("x" in second)) return (second as { from?: unknown }).from;
+  return second;
+}
+
 /** A point or vector in space: `[x, y, z]`, `[x, y]` (z = 0) or anything with x, y, z. */
 export function vec3(value: unknown, call: string, name = "the vector"): Vec3 {
   const a = xyz(value);

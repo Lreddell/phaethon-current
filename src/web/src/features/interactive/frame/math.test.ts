@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { complex as C, complexResult, ease, fmt, fmtComplex, la, mat2, mat3, niceStep, range, vec2, vec3 } from "./math";
+import { complex as C, complexResult, ease, fmt, fmtComplex, fromOf, la, mat2, mat3, niceStep, range, vec2, vec3 } from "./math";
 
 const close = (a: number[], b: number[], digits = 9) => {
   expect(a.length).toBe(b.length);
@@ -7,6 +7,14 @@ const close = (a: number[], b: number[], digits = 9) => {
 };
 
 describe("argument checks", () => {
+  it("read a vector's set(v, from) whether from is a point or the options the arrow was made with", () => {
+    expect(fromOf([1, 2, 3])).toEqual([1, 2, 3]);
+    expect(fromOf({ x: 1, y: 2 })).toEqual({ x: 1, y: 2 });
+    expect(fromOf({ color: "#2f7fe6", label: "y" })).toBeUndefined();
+    expect(fromOf({ from: [1, 0, 0], label: "y" })).toEqual([1, 0, 0]);
+    expect(fromOf(undefined)).toBeUndefined();
+  });
+
   it("accept the shapes a figure is likely to write", () => {
     expect(vec3([1, 2, 3], "f")).toEqual([1, 2, 3]);
     expect(vec3([1, 2], "f")).toEqual([1, 2, 0]);

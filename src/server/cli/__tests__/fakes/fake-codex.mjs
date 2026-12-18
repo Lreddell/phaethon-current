@@ -133,6 +133,11 @@ process.stdin.on("data", (d) => {
           reply({ thread: { id: thread } });
         }
         break;
+      case "thread/inject_items":
+        // $FAKE_OLD_CODEX=1: a Codex from before this call.
+        if (process.env.FAKE_OLD_CODEX === "1") fail(-32601, `unknown method ${msg.method}`);
+        else reply({});
+        break;
       case "turn/start":
         reply({ turn: { id: `01a1c78b-0000-7000-8000-${String(n).padStart(12, "0")}`, status: "inProgress", items: [] } });
         runTurn(msg.params.input.map((x) => x.text).join("").split("The user's new message:\n\n").at(-1));

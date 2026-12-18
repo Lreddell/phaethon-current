@@ -10,6 +10,7 @@ import { load, openQuestionCall, records, type Block, type Record_ } from "../..
 import { readLearner } from "../../study/learner.ts";
 import { TOOLS_ENV } from "../claude.ts";
 import { QUESTION_SHOWN, phaethonTool, presentTool, toolHost } from "../phaethon-tools.ts";
+import { FIGURE_NOTE } from "../../agent/figure-note.ts";
 import { MOVED_ON_NOTE } from "../turn.ts";
 import { FakeLog, fakeBin, request, send, setup, THREAD } from "./helpers.ts";
 
@@ -146,5 +147,15 @@ describe("a question asked by Claude Code", () => {
     expect(openQuestionCall(msgs)).toBeUndefined();
     expect(msgs.flatMap((m) => m.content).find((b) => b.type === "tool_result" && b.tool_use_id === open.block.id)).toMatchObject({ content: MOVED_ON });
     expect(fs.existsSync(path.join(log.dir, `asked-${n}`))).toBe(false);
+  });
+  it("a message that asks for a picture reaches the agent with a note to draw it live, and is saved as the user wrote it", async () => {
+    await send(request("claude", "school", "visualize this in 3d"));
+    const n = log.runs();
+    expect(log.text(`stdin-${n}`)).toBe(`visualize this in 3d\n\n${FIGURE_NOTE}`);
+    const mine = load("school", THREAD).filter((m) => m.role === "user").at(-1)!;
+    expect(JSON.stringify(mine.content)).not.toContain("Phaethon:");
+    // A message that asks for none goes as it is.
+    await send(request("claude", "school", "ok whats next"));
+    expect(log.text(`stdin-${log.runs()}`)).toBe("ok whats next");
   });
 });

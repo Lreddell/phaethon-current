@@ -19,6 +19,17 @@ const dir = process.env.FAKE_DIR;
 const args = process.argv.slice(2);
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 
+// `--help` is how Phaethon learns which switches this build has; it is not a run. $FAKE_OLD_CLAUDE=1 is a
+// build from before `--system-prompt-snapshot`, which stops at that option as at any it doesn't know.
+if (args.includes("--help")) {
+  process.stdout.write("Usage: claude [options] [command] [prompt]\n\nOptions:\n  --resume [value]\n" + (process.env.FAKE_OLD_CLAUDE === "1" ? "" : "  --system-prompt-snapshot <on|off>\n"));
+  process.exit(0);
+}
+if (process.env.FAKE_OLD_CLAUDE === "1" && args.includes("--system-prompt-snapshot")) {
+  process.stderr.write("error: unknown option '--system-prompt-snapshot'\n");
+  process.exit(1);
+}
+
 if (args[0] === "auth") {
   fs.appendFileSync(path.join(dir, "auth.log"), JSON.stringify({ args, configDir: process.env.CLAUDE_CONFIG_DIR ?? null }) + "\n");
   // FAKE_LOGIN_SETS=1: signed out until `auth login` runs, as a fresh install is.

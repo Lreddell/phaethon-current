@@ -1,5 +1,5 @@
 import { guarded, h } from "./dom";
-import { complexResult, ease, fail, fmt, fn as checkFn, mat2, type Mat2, niceStep, num, range as checkRange, show, vec2, type Vec2 } from "./math";
+import { complexResult, ease, fail, fmt, fromOf, fn as checkFn, mat2, type Mat2, niceStep, num, range as checkRange, show, vec2, type Vec2 } from "./math";
 import { createStage, mayAnimate, watchVisible, wheelZooms } from "./stage";
 import { colors, onTheme, rgba, type Rgba } from "./theme";
 
@@ -725,7 +725,8 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
           set(next: unknown, nextFrom?: unknown) {
             vec = vec2(next, "vector.set(v, from)", "v");
-            if (nextFrom !== undefined) from = vec2(nextFrom, "vector.set(v, from)", "from");
+            const origin = fromOf(nextFrom);
+            if (origin !== undefined) from = vec2(origin, "vector.set(v, from)", "from");
             grip?.describe();
             redraw();
             return this;

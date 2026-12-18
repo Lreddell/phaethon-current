@@ -17,6 +17,7 @@ import { providerFor } from "../providers/build.ts";
 import { parseRef } from "../providers/presets.ts";
 import { CONTINUE_INSTRUCTION } from "./continuation.ts";
 import { COMPACT_TYPE } from "./compaction.ts";
+import { FIGURE_NOTE } from "./figure-note.ts";
 import { PAGE_GATE_BLIND } from "./tools/files.ts";
 import "./commands.ts";
 
@@ -235,6 +236,27 @@ describe("a turn over HTTP", () => {
     expect(srv.seen[1].json.messages[2].content[0]).toMatchObject({ is_error: true, content: 'Not run: unexpected field "extra".' });
     // page "2" was healed to 2 and reached the renderer (a stub here), past every input check.
     expect(srv.seen[2].json.messages[4].content[0].content).toBe("the page renderer crashed: no page renderer is available yet");
+  });
+});
+
+describe("a message that asks for a picture", () => {
+  it("goes to the model with a note to draw it live, on every step of the turn, and is saved as the user wrote it", async () => {
+    save("school", T, [
+      { role: "user", content: [{ type: "text", text: "show the projection" }], at: 1 },
+      { role: "assistant", content: [{ type: "text", text: "Here.\n\n```tikz\n\\begin{tikzpicture}\\end{tikzpicture}\n```" }], at: 2 },
+    ]);
+    const srv = await anthropic([anthropicReply([{ type: "tool_use", id: "l1", name: "list_files", input: {} }], "tool_use"), anthropicReply([{ type: "text", text: "Drawn." }])]);
+    await send({ prompt: "that is pretty badly rendered" });
+    const noted = { role: "user", content: [{ type: "text", text: `that is pretty badly rendered\n\n${FIGURE_NOTE}` }] };
+    expect(srv.seen[0].json.messages[2]).toMatchObject(noted);
+    // The same on the step after a tool call, so the cached conversation is unchanged within the turn.
+    expect(srv.seen[1].json.messages[2]).toMatchObject(noted);
+    expect(JSON.stringify(load("school", T))).not.toContain("Phaethon:");
+
+    // The next message asks for none: it goes as it is, and the earlier one goes as it was written.
+    const next = await anthropic([anthropicReply([{ type: "text", text: "Next." }])]);
+    await send({ prompt: "ok whats next" });
+    expect(JSON.stringify(next.seen[0].json.messages)).not.toContain("Phaethon:");
   });
 });
 

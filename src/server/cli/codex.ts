@@ -5,6 +5,7 @@ import path from "node:path";
 import type { AgentEvent, ToolStatus } from "../../shared/agent.ts";
 import type { Outcome } from "./cli.ts";
 import { abortion, finishChild, type DriveContext, type Driver, type Invocation } from "./drive.ts";
+import { updateMessage, updatePrefix } from "./prompt-updates.ts";
 import { JsonRpcPeer, PeerClosed, RpcError } from "./jsonrpc.ts";
 import { sleep, stopGroup } from "./process.ts";
 import { codexConnectorConfig } from "./codex-connectors.ts";
@@ -347,7 +348,17 @@ export const drive: Driver = async (gc, ctx, emit) => {
     if (thread === "ended") return { kind: "incomplete", message: lastError };
     threadId = str((thread as { thread?: { id?: unknown } } | undefined)?.thread?.id) || null;
 
-    const turnParams: Record<string, unknown> = { threadId, input: [{ type: "text", text: ctx.prompt, text_elements: [] }] };
+    // A resumed thread keeps the developer instructions of its first start, so what has changed since is added
+    // to it as a message from the developer. A Codex without the call gets it in front of the user's message.
+    let ask = ctx.prompt;
+    if (ctx.update) {
+      const item = { type: "message", role: "developer", content: [{ type: "input_text", text: updateMessage(ctx.update) }] };
+      const injected = await step(peer.request("thread/inject_items", { threadId, items: [item] }).then(() => true, (e) => (e instanceof PeerClosed ? Promise.reject(e) : false)));
+      if (injected === "abort") return await stop();
+      if (injected === "ended") return { kind: "incomplete", message: lastError };
+      if (!injected) ask = updatePrefix(ctx.update) + ask;
+    }
+    const turnParams: Record<string, unknown> = { threadId, input: [{ type: "text", text: ask, text_elements: [] }] };
     if (ctx.reasoning) turnParams.effort = ctx.reasoning;
     let turn: unknown;
     try {

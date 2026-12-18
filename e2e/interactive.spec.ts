@@ -280,6 +280,35 @@ test("with forced colours the figure takes the system's and its toolbar stays in
   expect(colours.token).toBe("CanvasText");
 });
 
+test("a vector moved with the options it was made with still moves", async ({ page }) => {
+  // What a model writes: `.set` handed the same arguments as the call that made the arrow.
+  const reply = await ask(
+    page,
+    `<title>Projecting y onto the floor</title>
+<script>
+const s = viz.scene3d({ range: 4 });
+const y = s.vector([2, 3, 1], { color: viz.colors.blue, label: "y" });
+const tip = viz.readout("tip");
+viz.slider("height", { min: -3, max: 3, step: 1, value: 1 }, z => {
+  y.set([2, 3, z], { color: viz.colors.blue, label: "y" });
+  tip.set("(2, 3, " + z + ")");
+});
+const p = viz.plot2d({ x: [-4, 4] });
+const u = p.vector([1, 2], { label: "u" });
+viz.button("Turn u", () => u.set([2, 1], { label: "u" }));
+</script>`,
+  );
+  await expect(reply.locator("[data-interactive]")).toHaveAttribute("data-interactive", "ready");
+  const frame = reply.frameLocator("iframe");
+  await expect(frame.getByText("(2, 3, 1)")).toBeVisible();
+  await frame.getByRole("slider", { name: "height" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(frame.getByText("(2, 3, 2)")).toBeVisible();
+  await frame.getByRole("button", { name: "Turn u" }).click();
+  await expect(reply.locator("[data-interactive]")).toHaveAttribute("data-interactive", "ready");
+  await expect(reply.getByText("Something in this figure failed")).toHaveCount(0);
+});
+
 test("a script that fails shows what went wrong, where, and the source", async ({ page }) => {
   const reply = await ask(
     page,

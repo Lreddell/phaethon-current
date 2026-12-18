@@ -28,6 +28,7 @@ import { placesText } from "./app-guide.ts";
 import { compactionBlock, compactionStart, compactionText, COMPACT_TYPE, needsCompaction, summarize } from "./compaction.ts";
 import { CONTINUE_INSTRUCTION, continueBlock, settle, stoppedReply } from "./continuation.ts";
 import { effortFor, turnKind } from "./effort.ts";
+import { figureNoteFor, withFigureNote } from "./figure-note.ts";
 import { healInput, schemaProblems } from "./heal.ts";
 import {
   applyAnswer,
@@ -237,6 +238,8 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
 
   // Built once per turn (see prompt.ts).
   const system = systemPrompt(space, { thread, claude: provider.isClaude, mode, turn: turnContext(msgs), hasHistory: msgs.some((m) => m.role === "assistant") });
+  // A message that asks for a picture goes to the model with a note to draw it as an interactive figure (figure-note.ts).
+  const figure = figureNoteFor(msgs);
   // The vault's MCP servers that reach this space come last, after Phaethon's own tools (the order is part of the cached prefix).
   if (willStart(space)) emit({ kind: "tool", label: "Starting MCP servers" });
   const mcp = await toolsFor(space).catch(() => [] as Exposed[]);
@@ -292,7 +295,7 @@ async function steps(t: OwnTurn, msgs: Message[], ctx: ToolCtx, mode: ReturnType
     try {
       // Models other than Anthropic's get an attached PDF as its text.
       if (provider.id !== "anthropic") await preparePdfTexts(space, msgs, signal);
-      turn = await provider.turn({ system, messages: wireFor(space, msgs, provider), tools, effort }, onDelta, signal);
+      turn = await provider.turn({ system, messages: withFigureNote(wireFor(space, msgs, provider), figure), tools, effort }, onDelta, signal);
     } catch (e) {
       const partialBlocks: Block[] = partials.filter((p) => p.trim()).map((p) => ({ type: "text", text: p.trimEnd() }));
       if (signal.aborted) {

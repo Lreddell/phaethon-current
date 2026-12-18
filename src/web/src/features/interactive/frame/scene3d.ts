@@ -4,7 +4,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { guarded, h } from "./dom";
-import { apply3, ease, fail, fmt, fn as checkFn, IDENTITY3, lerp3, mat3, type Mat3, niceStep, num, range as checkRange, show, vec3, type Vec3 } from "./math";
+import { apply3, ease, fail, fmt, fromOf, fn as checkFn, IDENTITY3, lerp3, mat3, type Mat3, niceStep, num, range as checkRange, show, vec3, type Vec3 } from "./math";
 import { createStage, mayAnimate, watchVisible, wheelZooms } from "./stage";
 import { colors, onTheme, opaque, reducedMotion, rgba } from "./theme";
 
@@ -557,7 +557,8 @@ export function scene3d(options: Scene3DOptions = {}) {
         {
           set(next: unknown, nextFrom?: unknown) {
             vec = vec3(next, "vector.set(v, from)", "v");
-            if (nextFrom !== undefined) from = vec3(nextFrom, "vector.set(v, from)", "from");
+            const origin = fromOf(nextFrom);
+            if (origin !== undefined) from = vec3(origin, "vector.set(v, from)", "from");
             item.rebuild();
             invalidate();
             return this;

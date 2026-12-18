@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { log as coreLog } from "../log.ts";
 import type { AgentEvent, ErrorCode, LessonAnswer, UiRecord } from "../../shared/agent.ts";
+import { figureNote } from "../agent/figure-note.ts";
 import { answerPrompt, applyAnswer, closeOpenQuestion } from "../agent/lesson.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { claim, release, turnKey, type Run } from "../core/runs.ts";
@@ -12,7 +13,7 @@ import { toolHost, type ToolHost } from "./phaethon-tools.ts";
 import { openTurnTools } from "./mcp-http.ts";
 import { approver, toolsFor, willStart } from "../mcp/manager.ts";
 import { realpath } from "../core/fsx.ts";
-import { cutAt } from "../threads/store.ts";
+import { cutAt, toUi } from "../threads/store.ts";
 import { BUSY_MESSAGE, CLI, cliName, INELIGIBLE_MESSAGE, isGeminiIneligible, isValidCliModel, lastLine, notLoggedInMessage, OWN_SETTINGS_MESSAGE, REASONING_UNSUPPORTED, stderrSummary, validReasoning, type CliId, type Outcome } from "./cli.ts";
 import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
@@ -21,6 +22,7 @@ import * as gemini from "./gemini.ts";
 import { binary, cliCommand, home as instanceHome, sessionTag, launch } from "./instances.ts";
 import { isExecutable, spawnInGroup, stopGroup, type GroupChild } from "./process.ts";
 import { attachmentNote, cliPrompt, cliTurn, systemText } from "./prompt.ts";
+import { promptChanges, readSeen, rememberPrompt } from "./prompt-updates.ts";
 import { getReasoning } from "./reasoning.ts";
 import { clearSession, readCliSession, writeCliSession } from "./session.ts";
 import { ToolLog, type Granted } from "./tools.ts";
@@ -238,11 +240,13 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   } else {
     // A question left waiting is closed by a new message; the CLI expected the answer next, so it is told.
     const movedOn = closeOpenQuestion(msgs);
-    ask = (movedOn ? `${MOVED_ON_NOTE}\n\n` : "") + req.prompt + attachmentNote(req.attachments, req.spaceDir, external);
+    // A message that asks for a picture goes with a note to draw it as an interactive figure (agent/figure-note.ts).
+    const figure = figureNote(req.prompt, [...toUi(msgs)].reverse().find((m) => m.role === "assistant")?.text ?? "");
+    ask = (movedOn ? `${MOVED_ON_NOTE}\n\n` : "") + req.prompt + attachmentNote(req.attachments, req.spaceDir, external) + (figure ? `\n\n${figure}` : "");
   }
   const tag = sessionTag(cli, req.configDir);
   let resume = readCliSession(req.spaceDir, req.thread, tag);
-  const mode = systemText({ thread: req.thread, space: req.space, spaceDir: req.spaceDir, workingDir, fullAccess: req.fullAccess, turn: cliTurn(req.answer ? ask : req.prompt, msgs), hasHistory: msgs.some((m) => m.role === "assistant"), folders: req.addDirs });
+  const mode = systemText({ thread: req.thread, space: req.space, spaceDir: req.spaceDir, workingDir, fullAccess: req.fullAccess, turn: cliTurn(req.answer ? ask : req.prompt, msgs), folders: req.addDirs });
   const dirs = req.addDirs.map((d) => d.path);
   if (external && !req.fullAccess && !dirs.includes(req.spaceDir)) dirs.push(req.spaceDir);
   const granted: Granted = [...req.addDirs];
@@ -301,7 +305,11 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
       continue;
     }
     if (attempt.kind === "notStarted") return null;
-    if (attempt.kind === "done") session = attempt.sessionId;
+    if (attempt.kind === "done") {
+      session = attempt.sessionId;
+      // What this session has now been given, so the next turn sends only what changes.
+      if (session) rememberPrompt(req.spaceDir, session, mode, resume);
+    }
     else if (attempt.kind === "stopped") {
       stopped = true;
       // The CLI may not have saved the turn; the conversation keeps resuming its previous session.
@@ -369,7 +377,13 @@ async function drive(
     return { kind: "notStarted" };
   }
   const cmd = cliCommand(cli, bin, partial.workingDir, configDir);
-  const ctx: DriveContext = { ...partial, cli, cmd, bin };
+  const ctx: DriveContext = { ...partial, cli, cmd, bin, ...(cli === "claude" && (await claude.hasFreshPromptSwitch(cmd)) ? { freshPrompt: true } : {}) };
+  // A resumed session keeps the instructions it began with, so what has changed since is delivered ahead of
+  // the message (prompt-updates.ts). Claude Code told to render its prompt fresh needs none.
+  if (ctx.resume !== null && !ctx.freshPrompt) {
+    const update = promptChanges(ctx.mode, readSeen(req.spaceDir, ctx.resume));
+    if (update) ctx.update = update;
+  }
   let inv: Invocation;
   try {
     if (partial.reasoning !== null && !validReasoning(cli, partial.reasoning)) throw new Error(REASONING_UNSUPPORTED);

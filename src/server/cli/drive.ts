@@ -1,4 +1,5 @@
 import type { ToolHost } from "./phaethon-tools.ts";
+import type { PromptChanges } from "./prompt-updates.ts";
 import type { AgentEvent } from "../../shared/agent.ts";
 import type { Run } from "../core/runs.ts";
 import type { CliId, Outcome } from "./cli.ts";
@@ -20,6 +21,10 @@ export type DriveContext = {
   prompt: string;
   /** Text added to the CLI's system prompt (see prompt.ts `systemText`). */
   mode: string;
+  /** Claude Code: this binary can be told not to keep the conversation's first system prompt (claude.ts `FRESH_PROMPT`). */
+  freshPrompt?: boolean;
+  /** The instructions a resumed session hasn't been given (prompt-updates.ts); the backend delivers them ahead of the message. */
+  update?: PromptChanges;
   resume: string | null;
   model: string | null;
   reasoning: string | null;
