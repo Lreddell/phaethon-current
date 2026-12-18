@@ -8,6 +8,7 @@ import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
 import { courseIndexForPrompt } from "../lms/access.ts";
+import { degreePromptSection } from "../degree/tool.ts";
 import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
 import { progressPromptSection, scopePromptSection, studyPromptSection, STUDY_CHAT_PROMPT } from "../study/prompt.ts";
 import { transcriptContext } from "../notebooks/transcripts.ts";
@@ -110,6 +111,7 @@ export function volatilePrompt(space: string, mode: TutorMode, turn?: TurnContex
     safe(() => transcriptContext(space, thread)),
     safe(() => courseIndexForPrompt(space)),
     safe(() => courseUpdatesPromptSection(space)),
+    safe(() => degreePromptSection(space)),
     safe(() => scopePromptSection(space)),
     safe(() => studyPromptSection(space)),
     safe(() => progressPromptSection(space, mode !== "normal") ?? undefined),

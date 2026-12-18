@@ -10,6 +10,7 @@ import { transcriptContext } from "../notebooks/transcripts.ts";
 import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
+import { degreePromptSection } from "../degree/tool.ts";
 import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
 
 /** Said to a fresh session before a conversation it never saw. */
@@ -149,6 +150,13 @@ export function systemText(o: { thread?: string; space: string; spaceDir: string
     if (live) parts.push(live);
   } catch {
     // the course folders still answer
+  }
+  // The degree audit: Phaethon's `degree_progress` tool, where the person let this space see it.
+  try {
+    const degree = degreePromptSection(o.space);
+    if (degree) parts.push(degree);
+  } catch {
+    // the turn goes on without it
   }
   // Who the user is, and only the memories this message touches (the CLI has no memory tools; the daily review keeps memory current).
   for (const f of [() => transcriptContext(o.space, o.thread), () => profilesForPrompt(o.space), () => memoryPromptSection(o.space, o.turn, { cli: true }), () => (mailEnabledFor(o.space) ? undefined : emailBlockPrompt(o.space))]) {
