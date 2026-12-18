@@ -215,13 +215,25 @@ test("a degree audit is connected through the school's sign-in, read, shown, sha
     await page.getByRole("option", { name: space.name }).click();
     await expect.poll(async () => (await core<{ spaces: string[] }>(page, "degree_status", {})).spaces).toEqual([space.id]);
     await page.keyboard.press("Escape");
+    // The list is gone before the next click: one that lands while it closes only finishes closing it.
+    await expect(page.getByRole("option", { name: space.name })).toBeHidden();
     await expect(row.getByRole("combobox", { name: "Spaces that can read your degree audit" })).toContainText(space.name);
+    await expect(row.getByRole("combobox", { name: "Spaces that can read your degree audit" })).toHaveAttribute("aria-expanded", "false");
 
     // Refresh: Stellic's own session has ended, the school still knows the browser. Nobody sees a window.
     stellic.expire();
     (stellic.answers.audit.student_audit as { grades_summary: { c_gpa: number } }).grades_summary.c_gpa = 3.5;
+    const logged = stellic.site.log.length;
     await row.getByRole("button", { name: "Refresh" }).click();
-    await expect(page.getByText("Degree audit updated")).toBeVisible({ timeout: 30_000 });
+    // Either toast ends the wait, so a read that failed says why instead of timing out.
+    const notices = page.getByRole("region", { name: /Notifications/ });
+    await expect(notices.getByText(/Degree audit updated|Couldn’t read your degree audit/).first())
+      .toBeVisible({ timeout: 30_000 })
+      .catch((e: Error) => {
+        // Neither came: what Stellic was asked since the click tells a click that never landed from a read that stopped.
+        throw new Error(`${e.message}\nStellic was asked: ${JSON.stringify(stellic.site.log.slice(logged).map((r) => `${r.method} ${r.target.split("?")[0]}`))}`);
+      });
+    await expect(notices).not.toContainText("Couldn’t read");
     expect(stellic.signIns).toBe(2);
     expect((await core<{ degree: { gpa: number } }>(page, "degree_status", {})).degree.gpa).toBe(3.5);
 
@@ -251,6 +263,6 @@ test("a degree audit is connected through the school's sign-in, read, shown, sha
   } finally {
     await app?.close().catch(() => {});
     await stellic.close();
-    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
