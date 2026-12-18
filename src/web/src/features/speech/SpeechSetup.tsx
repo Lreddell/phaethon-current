@@ -32,7 +32,6 @@ export function SpeechSetup() {
     }
   };
   const view = state.data;
-  const choice = view ? SPEECH_MODEL_CHOICES.find(([id]) => id === view.choice)?.[1] : undefined;
   return (
     <>
       <SettingsGroup label="Voice input">
@@ -42,12 +41,21 @@ export function SpeechSetup() {
               description={view.ready ? undefined : view.canPrepare ? `Downloads ${formatBytes(view.modelBytes)} the first time you record.` : view.reason}>
               <Status tone={view.ready ? "ready" : "neutral"}>{view.ready ? "Ready" : view.canPrepare ? "Prepares on first use" : "Unavailable"}</Status>
             </Row>
-            {view.canPrepare ? <Row label="Speech model" description="Try Fast if the transcript falls behind. It may miss more words.">
-              <SmallSelect value={view.choice} label="Speech model" className="w-52" disabled={pending}
-                options={SPEECH_MODEL_CHOICES.map(([value, label]) => ({ value, label: `${label} · ${formatBytes(view.choiceBytes[value])}` }))}
+            {view.canPrepare ? <Row label="Speech model" description="Try Fast if transcription falls behind. It may miss more words.">
+              <SmallSelect value={view.choice} label="Speech model" className="w-80" disabled={pending}
+                options={SPEECH_MODEL_CHOICES.map(([value, label]) => ({
+                  value,
+                  // Show the model name, its label and the download size.
+                  label: (
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="min-w-0 truncate">{view.choiceNames[value]}</span>
+                      <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{`${label} · ${formatBytes(view.choiceBytes[value])}`}</span>
+                    </span>
+                  ),
+                }))}
                 onChange={(model) => void change("speech_set_model", { model })} />
             </Row> : null}
-            {view.canPrepare && view.fallback ? <Row label={view.fallback.older ? "A better model is available" : `${choice} isn’t downloaded yet`}>
+            {view.canPrepare && view.fallback ? <Row label={view.fallback.older ? "A better model is available" : `${view.model} isn’t downloaded yet`}>
               {downloaded !== null
                 ? <Status tone="busy">{`Downloading · ${formatBytes(downloaded)} of ${formatBytes(view.modelBytes)}`}</Status>
                 : <Button size="xs" variant="ghost" disabled={pending} onClick={() => void download()}>{`Download (${formatBytes(view.modelBytes)})`}</Button>}

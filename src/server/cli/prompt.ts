@@ -10,6 +10,7 @@ import { transcriptContext } from "../notebooks/transcripts.ts";
 import { memoryPromptSection, type TurnContext } from "../memory/prompt.ts";
 import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
+import { degreePromptSection } from "../degree/tool.ts";
 import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
 
 /** Said to a fresh session before a conversation it never saw. */
@@ -113,8 +114,18 @@ export function attachmentNote(attachments: Block[], spaceDir: string, external:
  * workspace block for an outside project folder and the full-access note in
  * front.
  */
+/** The heading the no-tutor-mode note goes under for a coding agent. */
+export const NORMAL_MODE_HEADING = "# Teaching mode";
+
 const CLI_WEB_NOTE =
   "# Web lookup\n\nWhen external network access is restricted or you need live public information (campus policies, parking, hours, documentation), use Phaethon's read-only `web_search` and `web_fetch` tools, follow relevant links across pages when needed, and cite the exact URLs you read.";
+
+/**
+ * A coding agent arrives with its own tools and its own habits, and reaches for those first. This says what
+ * Phaethon's tools are for and that the rest of the prompt names them without the prefix its harness adds.
+ */
+const CLI_TOOLS_NOTE =
+  "# Phaethon's tools\n\nBesides your own file and shell tools you have Phaethon's tools. Your harness may list them with a prefix (`mcp__phaethon__check`) or under a `phaethon` server; this prompt uses the short names (`check`), and they are the same tools. They are the only way anything reaches Phaethon's own screens and records: what it remembers about the user, their people, mail, schedules and course updates, and in a study conversation the study plan, the record of what the student has and hasn't got, and questions the student answers on a card.\n\nWhen this prompt tells you to use one of these tools, call it. Writing the same thing in your reply is not a substitute: a question typed as text is not a card the user can answer and is never graded or recorded, a plan typed as a list is not tracked, and something you say you'll remember is forgotten. Don't use your own question, to-do or planning tools for these jobs; the user never sees those.";
 
 /**
  * Where the folders a CLI may read besides its working folder are on disk.
@@ -129,8 +140,8 @@ export function foldersSection(workingDir: string, folders: { label: string; pat
   return `# Where files are\n\nYour working folder is ${JSON.stringify(workingDir)}. These folders are not inside it, so a relative path such as \`${folders[0]!.label}/…\` won't open there. Read and list them by their absolute paths:\n${list}\n\nDon't look for them with ls or pwd. When you cite or name one of their files to the user, use the short name on the left (\`${folders[0]!.label}/<file>\`), never the absolute path.`;
 }
 
-export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean; folders?: { label: string; path: string }[] }): string {
-  const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_WEB_NOTE, appGuideCliSection()];
+export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; folders?: { label: string; path: string }[] }): string {
+  const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_TOOLS_NOTE, CLI_WEB_NOTE, appGuideCliSection()];
   const where = foldersSection(o.workingDir, o.folders ?? []);
   if (where) parts.push(where);
   // Live course updates: Phaethon's `course_updates` tool, where this space sees a course's announcements or due dates.
@@ -139,6 +150,13 @@ export function systemText(o: { thread?: string; space: string; spaceDir: string
     if (live) parts.push(live);
   } catch {
     // the course folders still answer
+  }
+  // The degree audit: Phaethon's `degree_progress` tool, where the person let this space see it.
+  try {
+    const degree = degreePromptSection(o.space);
+    if (degree) parts.push(degree);
+  } catch {
+    // the turn goes on without it
   }
   // Who the user is, and only the memories this message touches (the CLI has no memory tools; the daily review keeps memory current).
   for (const f of [() => transcriptContext(o.space, o.thread), () => profilesForPrompt(o.space), () => memoryPromptSection(o.space, o.turn, { cli: true }), () => (mailEnabledFor(o.space) ? undefined : emailBlockPrompt(o.space))]) {
@@ -153,7 +171,10 @@ export function systemText(o: { thread?: string; space: string; spaceDir: string
   if (study) parts.push(study);
   const tutor = tutorModeSection(o.space);
   if (tutor) parts.push(tutor);
-  else if (o.hasHistory) parts.push(NORMAL_MODE_CONTINUATION);
+  // Said from the first turn, not only once there is history: a coding agent keeps the instructions its session
+  // began with, so a section that appeared on the second turn would have to be sent to every conversation then
+  // (prompt-updates.ts). Under its own heading it takes the tutor mode's place when one is switched off.
+  else parts.push(`${NORMAL_MODE_HEADING}\n\n${NORMAL_MODE_CONTINUATION}`);
   let mode = parts.join("\n\n");
   if (o.workingDir !== o.spaceDir) {
     mode = `# Workspace\n\nProject working folder: ${JSON.stringify(o.workingDir)}\nPhaethon space context: ${JSON.stringify(o.spaceDir)}\nRelative project paths resolve under the project working folder. Saved message attachments and app-generated study, notes and practice belong to the Phaethon space context; use its absolute path to read or reference them. Keep Phaethon's conversation and internal metadata in that managed context, not in the project.\n\n${mode}`;

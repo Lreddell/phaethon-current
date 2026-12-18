@@ -26,6 +26,8 @@ export type SpeechStatus = {
   modelInstalled: boolean;
   /** Download size of each choice, for the picker. */
   choiceBytes: Record<SpeechModelChoice, number>;
+  /** The model behind each choice, by name: "Whisper Large v3 Turbo". */
+  choiceNames: Record<SpeechModelChoice, string>;
   /** Another verified model that transcribes until the chosen one is downloaded. */
   fallback?: { name: string; older: boolean };
   /** Any speech model file is on this device. */

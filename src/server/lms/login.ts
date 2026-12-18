@@ -15,7 +15,7 @@ import { log } from "../log.ts";
 import { Refusal } from "../rpc/registry.ts";
 import { loginResult, loginUrl } from "./adapters/index.ts";
 import { fill } from "./csrf.ts";
-import { CANCELLED, type Cookie, type Credential, type Site } from "./types.ts";
+import { CANCELLED, type Cookie, type Credential, type LoginNav, type Site } from "./types.ts";
 
 export { dataStoreId, partitionFor };
 
@@ -99,7 +99,7 @@ export function setLoginTimingForTests(
 }
 
 /** The cookies a browser would send to `site`: one per name, the most specific domain winning. */
-export function siteCookies(site: Site, all: { name: string; value: string; domain: string | null; secure: boolean }[]): Cookie[] {
+export function siteCookies(site: { base: URL }, all: { name: string; value: string; domain: string | null; secure: boolean }[]): Cookie[] {
   const h = site.base.hostname.toLowerCase();
   const https = site.base.protocol === "https:";
   const picked: { len: number; c: Cookie }[] = [];
@@ -135,6 +135,26 @@ function where(u: string): string {
 }
 
 /**
+ * A site to sign in to, as the sign-in window needs it: the page to open and
+ * how to tell the person is in. A course site's comes from its adapter; other
+ * sites the school signs the person in to (a degree audit) bring their own.
+ */
+export type Door = {
+  base: URL;
+  loginUrl: URL;
+  /** The credential once the person is signed in (null: not yet). Called after each page load and every 1.5 s. */
+  loginResult(nav: LoginNav): Credential | null;
+  /** Fills in what the credential still lacks (a CSRF token). Must not throw. */
+  fill?(credential: Credential): Promise<Credential>;
+  /** What the person is told when the first page doesn't load. */
+  loadFailed?: string;
+};
+
+export function signIn(site: Site, title: string, partition: string, options: SignInOptions = {}): Promise<Credential> {
+  return signInThrough({ base: site.base, loginUrl: loginUrl(site), loginResult: (nav) => loginResult(site, nav), fill: (c) => fill(site, c) }, title, partition, options);
+}
+
+/**
  * Open the sign-in window for `site` and wait until the site's adapter sees the
  * person signed in (the credential, CSRF token filled in where it can be), or
  * the window is closed or times out (`"cancelled"`). One window at a time.
@@ -146,7 +166,7 @@ function where(u: string): string {
  * window is shown for them to finish in (`reveal`), or the sign-in ends with
  * `NeedsInteraction`.
  */
-export async function signIn(site: Site, title: string, partition: string, options: SignInOptions = {}): Promise<Credential> {
+export async function signInThrough(site: Door, title: string, partition: string, options: SignInOptions = {}): Promise<Credential> {
   const show = options.show ?? true;
   // Hidden until it signs in, or until the person is needed and it is shown to them.
   let silent = !show;
@@ -189,7 +209,7 @@ export async function signIn(site: Site, title: string, partition: string, optio
     });
     windowId = await host().call<number>({
       op: "windowOpen",
-      url: loginUrl(site).href,
+      url: site.loginUrl.href,
       title,
       partition,
       width: 960,
@@ -209,7 +229,7 @@ export async function signIn(site: Site, title: string, partition: string, optio
         else if (e.kind === "quitting") closed = true;
         else if (e.kind === "windowLoadFailed" && e.window === windowId) {
           log.debug("[lms-login] page load failed", { code: e.code });
-          throw new Refusal("The course sign-in page couldn’t load. Try signing in again.");
+          throw new Refusal(site.loadFailed ?? "The course sign-in page couldn’t load. Try signing in again.");
         }
         else if (e.kind === "windowNavigated" && e.window === windowId) {
           watch.navigated(e.url);
@@ -248,8 +268,8 @@ export async function signIn(site: Site, title: string, partition: string, optio
               site,
               jar.map((c) => ({ name: c.name, value: c.value, domain: c.domain || null, secure: c.secure })),
             );
-            const credential = loginResult(site, { url, cookies });
-            if (credential) return await fill(site, credential);
+            const credential = site.loginResult({ url, cookies });
+            if (credential) return site.fill ? await site.fill(credential) : credential;
             if (useSavedIuCredentials && !autofillState.attempted && isIuLoginHost(url.hostname)) {
               await tryAutofillIuWindow(windowId, at, autofillState, forceSavedIuCredentials ? { force: true } : {});
             }

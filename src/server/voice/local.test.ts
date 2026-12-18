@@ -10,8 +10,8 @@ import { editFolder, folderRoots, folders } from "../notebooks/folders.ts";
 import { handlerFor, Refusal } from "../rpc/registry.ts";
 import { createSpace } from "../spaces/meta.ts";
 import { transcribeBundled } from "./bundled.ts";
-import { decodeSpeechWav } from "./local.ts";
-import { installVerifiedFile, speechModelFor, speechModelPath, type SpeechModel } from "./model.ts";
+import { decodeSpeechWav, downloadLimitMs } from "./local.ts";
+import { installVerifiedFile, speechModelFor, speechModelPath, SPEECH_MODEL_TABLE, type SpeechModel } from "./model.ts";
 
 // The speech engine itself is native; these tests cover what happens around it.
 vi.mock("./bundled.ts", () => ({ bundledSpeechError: () => undefined, releaseBundledSpeech: async () => {}, transcribeBundled: vi.fn() }));
@@ -136,12 +136,25 @@ describe("local speech input", () => {
     }
   });
 
+  it("gives every model's download a time limit a timer accepts", () => {
+    // A model's size over 100 is a fraction for all three, and a timer refuses a fraction: no model could be downloaded.
+    for (const model of SPEECH_MODEL_TABLE) {
+      const ms = downloadLimitMs(model);
+      expect(Number.isInteger(ms)).toBe(true);
+      expect(ms).toBeGreaterThanOrEqual(Math.max(300_000, model.bytes / 100));
+      expect(() => AbortSignal.timeout(ms)).not.toThrow();
+    }
+    expect(downloadLimitMs({ bytes: 574_041_195 })).toBe(5_740_412);
+    expect(downloadLimitMs({ bytes: 1 })).toBe(300_000);
+  });
+
   it("means Standard when no model was chosen, and saves the choice readably", async () => {
     const settingsFile = path.join(env.appData, "speech", "settings.json");
     setHost(desktop());
     try {
       expect(await call("speech_status")).toMatchObject({ choice: "standard", model: "Whisper Small multilingual", modelBytes: 190_085_487,
-        choiceBytes: { fast: 32_152_673, standard: 190_085_487, best: 574_041_195 }, ready: false, downloaded: false });
+        choiceBytes: { fast: 32_152_673, standard: 190_085_487, best: 574_041_195 },
+        choiceNames: { fast: "Whisper Tiny multilingual", standard: "Whisper Small multilingual", best: "Whisper Large v3 Turbo" }, ready: false, downloaded: false });
       expect(await call("speech_set_model", { model: "fast" })).toMatchObject({ choice: "fast", model: "Whisper Tiny multilingual", modelBytes: 32_152_673 });
       expect(await call("speech_set_model", { model: "best" })).toMatchObject({ choice: "best", model: "Whisper Large v3 Turbo", modelBytes: 574_041_195 });
       const text = fs.readFileSync(settingsFile, "utf8");

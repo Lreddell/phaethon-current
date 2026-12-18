@@ -7,6 +7,7 @@
  * ended), `signin-cancelled` (the sign-in window is closed).
  */
 import { applyImportEvent, finishRun, newRun, type Run } from "#shared/course-import.ts";
+import type { Degree, DegreeView } from "#shared/degree.ts";
 import type { MockChannel } from "../mock-core";
 import { mockScenario } from "../mock-core";
 
@@ -619,7 +620,131 @@ let iuCreds: { saved: boolean; username: string | null; autoFill: boolean; updat
 
 // ---- Handlers ----
 
+/** The learner record, for Study's Topics section. */
+let learnerTopics: import("#shared/study-plan.ts").TopicView[] = [
+  { key: "eigenvectors", label: "Eigenvectors", standing: "weak", right: 1, wrong: 2, last: Date.now() - 3_600_000, miscalibrated: true, notes: [{ kind: "misconception", text: "Treats every vector on the line as a different eigenvector", at: Date.now() - 3_600_000 }] },
+  { key: "row reduction", label: "Row reduction", standing: "forming", right: 2, wrong: 1, last: Date.now() - 86_400_000, miscalibrated: false, notes: [] },
+  { key: "determinants", label: "Determinants", standing: "solid", right: 4, wrong: 0, last: Date.now() - 6 * 86_400_000, miscalibrated: false, notes: [{ kind: "strength", text: "Expands along the row with the most zeros without being told", at: Date.now() - 6 * 86_400_000 }] },
+];
+
+/** The degree audit (Settings › Courses): connected with a saved copy, or nothing in the `empty` scenarios. */
+const degreeSample = (): Degree => ({
+  readAt: Date.now() - 3 * 3_600_000,
+  student: { name: "Jo Student", level: "Junior", school: "College of Arts & Sciences", department: "Mathematics", joined: "Fall 2024", graduation: "Spring 2028", advisors: ["Dana Reyes"] },
+  gpa: 3.412,
+  units: { earned: 78, inProgress: 15, planned: 12, remaining: 15 },
+  unitsLabel: "credits",
+  programs: [
+    {
+      name: "Mathematics B.S.",
+      kind: "Major",
+      catalog: "Fall 2024",
+      status: "inProgress",
+      units: { earned: 21, inProgress: 6, planned: 3, remaining: 6, total: 36 },
+      gpa: 3.5,
+      requirements: [
+        {
+          name: "Core courses",
+          status: "inProgress",
+          rule: "Fulfill all of the following",
+          left: 1,
+          courses: [
+            { code: "MATH-M 211", title: "Calculus I", units: 4, grade: "A-", term: "Fall 2024", status: "taken" },
+            { code: "MATH-M 212", title: "Calculus II", units: 4, grade: "B+", term: "Spring 2025", status: "taken" },
+            { code: "MATH-M 301", title: "Linear Algebra and Applications", units: 3, term: "Fall 2026", status: "inProgress" },
+            { code: "MATH-M 303", title: "Linear Algebra for Undergraduates", units: 3, status: "needed" },
+          ],
+          parts: [],
+        },
+        {
+          name: "Upper-level electives",
+          status: "inProgress",
+          rule: "Fulfill any 3 of the following · At the 400 level",
+          left: 2,
+          courses: [{ code: "MATH-M 403", title: "Modern Algebra I", units: 3, term: "Spring 2027", status: "planned" }],
+          parts: [],
+        },
+      ],
+    },
+    {
+      name: "Computer Science Minor",
+      kind: "Minor",
+      catalog: "Fall 2025",
+      status: "done",
+      units: { earned: 15, total: 15 },
+      gpa: 4,
+      requirements: [{ name: "Programming", status: "done", rule: "Fulfill all of the following", courses: [{ code: "CSCI-C 200", title: "Intro to Computers and Programming", units: 4, grade: "A", term: "Fall 2024", status: "taken" }], parts: [] }],
+    },
+    {
+      name: "General Education",
+      general: true,
+      status: "inProgress",
+      requirements: [
+        { name: "English Composition", status: "inProgress", courses: [{ code: "ENG-W 131", title: "Reading, Writing and Inquiry", units: 3, term: "Fall 2026", status: "inProgress" }], parts: [] },
+        { name: "World Languages", status: "remaining", rule: "Complete 6 credits", units: { total: 6 }, left: 2, courses: [], parts: [] },
+      ],
+    },
+  ],
+  terms: [
+    {
+      name: "Fall 2024",
+      gpa: 3.85,
+      future: false,
+      courses: [
+        { code: "MATH-M 211", title: "Calculus I", units: 4, grade: "A-", status: "taken" },
+        { code: "CSCI-C 200", title: "Intro to Computers and Programming", units: 4, grade: "A", status: "taken" },
+      ],
+    },
+    { name: "Spring 2025", gpa: 3.3, future: false, courses: [{ code: "MATH-M 212", title: "Calculus II", units: 4, grade: "B+", status: "taken" }] },
+    {
+      name: "Fall 2026",
+      future: false,
+      courses: [
+        { code: "MATH-M 301", title: "Linear Algebra and Applications", units: 3, status: "inProgress" },
+        { code: "ENG-W 131", title: "Reading, Writing and Inquiry", units: 3, status: "inProgress" },
+      ],
+    },
+    { name: "Spring 2027", future: true, courses: [{ code: "MATH-M 403", title: "Modern Algebra I", units: 3, status: "planned" }] },
+  ],
+  transfer: [{ code: "HIST-H 105", title: "American History I", units: 3, grade: "T", status: "taken", note: "transfer" }],
+  tests: [{ title: "AP Calculus AB", score: "5" }],
+  notes: [],
+});
+let degree: DegreeView = empty
+  ? { connection: null, degree: null, spaces: [] }
+  : { connection: { address: "https://stellic.state.edu", schoolName: "State University", signedIn: scenario !== "signedout", readAt: Date.now() - 3 * 3_600_000 }, degree: degreeSample(), spaces: ["school"] };
+
 export default {
+  degree_status: () => structuredClone(degree),
+  degree_connect: async (args: Args) => {
+    await sleep(1800);
+    if (scenario === "signin-cancelled") throw "cancelled";
+    const sample = degreeSample();
+    degree = {
+      connection: { address: String(args.address).replace(/\/+$/, ""), schoolName: "State University", signedIn: true, readAt: Date.now() },
+      degree: { ...sample, readAt: Date.now() },
+      spaces: degree.connection ? degree.spaces : typeof args.space === "string" ? [args.space] : [],
+    };
+    return structuredClone(degree);
+  },
+  degree_connect_cancel: () => null,
+  degree_refresh: async () => {
+    await sleep(1200);
+    if (!degree.connection || !degree.degree) throw "Your degree audit isn’t connected.";
+    degree = { ...degree, connection: { ...degree.connection, signedIn: true, readAt: Date.now() }, degree: { ...degree.degree, readAt: Date.now() } };
+    return structuredClone(degree);
+  },
+  degree_disconnect: () => {
+    degree = { connection: null, degree: null, spaces: [] };
+    return null;
+  },
+  degree_access_set: (args: Args) => {
+    spaceOk(args);
+    const space = String(args.space);
+    degree = { ...degree, spaces: args.allow === true ? [...new Set([...degree.spaces, space])] : degree.spaces.filter((s) => s !== space) };
+    return structuredClone(degree);
+  },
+
   app_events: (args: Args) => {
     const listener = args.onEvent as MockChannel;
     appListeners.add(listener);
@@ -838,6 +963,15 @@ export default {
     return courseInfos()
       .filter((c) => (access[String(args.space)]?.[c.key]?.length ?? 0) > 0)
       .map((c) => ({ name: c.name, folder: c.folder, ...(c.code ? { code: c.code } : {}), syllabus: true, assignments: true, files: true, readings: c.courseId !== "103" }));
+  },
+  study_learner: (args: Args) => {
+    spaceOk(args);
+    return learnerTopics;
+  },
+  study_learner_forget: (args: Args) => {
+    spaceOk(args);
+    learnerTopics = args.topic === undefined ? [] : learnerTopics.filter((t) => t.key !== args.topic);
+    return learnerTopics;
   },
   study_overview: async (args: Args) => {
     spaceOk(args);

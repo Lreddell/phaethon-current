@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { CHANNEL, IDENTITY } from "../shared/channel.ts";
 import { desktopFlowRunUrl } from "../shared/desktop-flow.ts";
+import { INTERACTIVE_FRAME_CSP, isInteractiveFramePath } from "../shared/interactive.ts";
 import type { AppNotification, AppTarget, HostOp, TrayState } from "../shared/host.ts";
 import { SCHEDULER_FLAG } from "../shared/os-scheduler.ts";
 import { BackgroundLauncher } from "./background-launcher.ts";
@@ -38,6 +39,11 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: 
 // that wrote it may read. Builds are signed ad hoc, so every update asked for the login password.
 // Sign-in cookies are copied to the core's own keychain entry, so the browser profile can do without.
 if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");
+
+// A <link rel="dns-prefetch"> looks a name up without any request a content policy could refuse, so a
+// page could pass data out in the name. Nothing here needs the head start: the app's pages load from
+// the app itself, and an interactive figure (src/shared/interactive.ts) must reach nothing at all.
+app.commandLine.appendSwitch("blink-settings", "dnsPrefetchingEnabled=false");
 
 // A dev build installs beside the release: its own name, so its own userData (browser profile,
 // window state) and single-instance lock. electron-builder.dev.yml names the packaged app the same.
@@ -109,7 +115,8 @@ function serveApp(): void {
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, "index.html");
     const response = await net.fetch(pathToFileURL(file).toString());
     const headers = new Headers(response.headers);
-    headers.set("Content-Security-Policy", csp());
+    // An interactive figure's frame gets its own policy in place of the app's (no network at all, an opaque origin).
+    headers.set("Content-Security-Policy", isInteractiveFramePath(pathname) ? INTERACTIVE_FRAME_CSP : csp());
     headers.set("X-Content-Type-Options", "nosniff");
     return new Response(response.body, { status: response.status, headers });
   });
@@ -144,7 +151,43 @@ function hardenContents(window: BrowserWindow, allowedOrigin: string): void {
       if (isSafeExternal(url)) void shell.openExternal(url).catch(() => {});
     }
   });
+  // A frame inside the page (an interactive figure runs whatever a model wrote) may only ever load the
+  // app's own documents: it can't be sent to a web address carrying what it was shown. The page's
+  // frame-src says the same; this holds in development too, where the page has no policy.
+  window.webContents.on("will-frame-navigate", (event) => {
+    if (event.isMainFrame) return;
+    let permitted = false;
+    try {
+      const target = new URL(event.url);
+      permitted = (target.protocol === allowed.protocol && target.host === allowed.host) || event.url === "about:blank" || event.url === "about:srcdoc";
+    } catch {
+      // Not a URL: never navigate to it.
+    }
+    if (!permitted) event.preventDefault();
+  });
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  // WebRTC opens sockets no content policy governs. With this it may only go through the session's
+  // proxy, and closeAppNetwork gives the app's session one that leads nowhere.
+  window.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+}
+
+/**
+ * The app's own pages are served by the app (or by Vite on this computer in development) and reach the
+ * core over a port, never the network; everything that does go out goes from the core or from the
+ * sign-in and web-reading windows, which have sessions of their own. So this session's traffic is sent
+ * to a proxy that isn't there: whatever a page or a figure inside it tries beyond its content policy
+ * (WebRTC, a request a policy missed) has nowhere to go. In development this computer's own addresses
+ * stay reachable, for Vite. One thing Chromium itself fetches with this session is kept: the spelling
+ * dictionary for the message box, which Linux (and Windows, for a language it has none for) downloads
+ * from Google's file servers. Nothing a figure could send there reaches anyone.
+ */
+const SPELLING_DICTIONARIES = "*.gvt1.com";
+async function closeAppNetwork(): Promise<void> {
+  await session.defaultSession.setProxy({
+    mode: "fixed_servers",
+    proxyRules: "http://127.0.0.1:9",
+    proxyBypassRules: devUrl ? SPELLING_DICTIONARIES : `<-loopback>;${SPELLING_DICTIONARIES}`,
+  });
 }
 
 let recording = false;
@@ -860,6 +903,7 @@ if (hasSingleInstanceLock && scheduledLaunch && !launcher.optedIn()) {
 
   app.whenReady().then(async () => {
     lockPermissions(session.defaultSession, APP_PERMISSIONS, true);
+    await closeAppNetwork();
     core = await startCore({
       entry: path.join(distDir, "server", "main.mjs"),
       appVersion: app.getVersion(),

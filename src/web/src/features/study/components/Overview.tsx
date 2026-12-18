@@ -24,6 +24,7 @@ import type { StudyScreen } from "../StudyView";
 import { useLoad } from "../use-load";
 import { ConfirmDelete } from "./ConfirmDelete";
 import { runningIn, useMakeJobs } from "../jobs";
+import { LearnerSection } from "./LearnerSection";
 import { MakeDialog } from "./MakeDialog";
 import { MakingRow } from "./MakingRow";
 import { EASE } from "./motion";
@@ -108,10 +109,14 @@ export function Overview({ space, open }: { space: SpaceView; open: (s: StudyScr
             onMake={() => startMake("deck")}
             onWrite={() => open({ kind: "deck", path: null })}
           />
-        ) : data ? (
+        ) : null}
+        {/* What chats have shown stands on its own: it can exist before any deck or quiz does. */}
+        {nothing ? <LearnerSection space={space.id} active={active} /> : null}
+        {nothing ? null : data ? (
           <>
             <DueCard data={data} onReview={() => open({ kind: "review", paths: null })} onQuiz={(path) => open({ kind: "quiz", path })} onMake={() => startMake("deck")} />
             <Stats data={data} />
+            <LearnerSection space={space.id} active={active} />
             <Section icon={icons.deck} label="Decks" count={data.decks.length} action="Make cards" onAction={() => startMake("deck")}>
               {data.decks.length ? (
                 <Shelves

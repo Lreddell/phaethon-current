@@ -55,8 +55,11 @@ export const STALE_EDIT =
 /** `pinned` is when it was pinned (ms), absent when it isn't; `renamed` when the title was given by hand; `allowWrites` when its writes were allowed without asking. */
 export type ThreadSummary = { id: string; title: string; updated: number; messages: number; pinned?: number; renamed?: boolean; allowWrites?: number };
 
+/** The title a conversation shows: the person's own, else the one Phaethon wrote for it, else the start of its first message. */
+export const shownTitle = (meta: ThreadMeta, fromContent: string): string => meta.title ?? meta.auto ?? fromContent;
+
 /** What the person set on a conversation by hand. `allowWrites` is when they let it write files in its space without asking. */
-export type ThreadMeta = { title?: string; pinned?: number; allowWrites?: number };
+export type ThreadMeta = { title?: string; auto?: string; autoAt?: number; pinned?: number; allowWrites?: number };
 
 /** A store failure with the kind the Rust `io::ErrorKind` carried (callers and tests match on it). */
 export class StoreError extends Error {
@@ -343,10 +346,15 @@ function readMetaAt(p: string): ThreadMeta {
   const raw = readSmall(p);
   if (raw === undefined) return {};
   try {
-    const v = JSON.parse(raw) as { title?: unknown; pinned?: unknown; allowWrites?: unknown } | null;
+    const v = JSON.parse(raw) as { title?: unknown; auto?: unknown; autoAt?: unknown; pinned?: unknown; allowWrites?: unknown } | null;
     if (!v || typeof v !== "object") return {};
     const out: ThreadMeta = {};
     if (typeof v.title === "string" && v.title.trim()) out.title = cleanTitle(v.title);
+    if (typeof v.auto === "string" && v.auto.trim()) {
+      out.auto = cleanTitle(v.auto);
+      const at = positive(v.autoAt);
+      if (at) out.autoAt = at;
+    }
     const pinned = positive(v.pinned);
     if (pinned) out.pinned = pinned;
     const writes = positive(v.allowWrites);
@@ -368,22 +376,25 @@ export function readMetaIn(dir: string, id: string): ThreadMeta {
   return readMetaAt(metaPath(dir, id));
 }
 
-/** Merges `change` into a conversation's meta; an empty title or a null clears that part. */
-export function updateMetaIn(dir: string, id: string, change: { title?: string | null; pinned?: number | null; allowWrites?: number | null }): ThreadMeta {
+/** Merges `change` into a conversation's meta; an empty title or a null clears that part. `auto` is the title Phaethon wrote, `autoAt` the message count it was written at. */
+export function updateMetaIn(dir: string, id: string, change: { title?: string | null; auto?: string | null; autoAt?: number | null; pinned?: number | null; allowWrites?: number | null }): ThreadMeta {
   const p = metaOf(dir, id);
   const next = readMetaAt(p);
-  if (change.title !== undefined) {
-    const t = change.title === null ? "" : cleanTitle(change.title);
-    if (t) next.title = t;
-    else delete next.title;
+  for (const key of ["title", "auto"] as const) {
+    const v = change[key];
+    if (v === undefined) continue;
+    const t = v === null ? "" : cleanTitle(v);
+    if (t) next[key] = t;
+    else delete next[key];
   }
-  for (const key of ["pinned", "allowWrites"] as const) {
+  for (const key of ["pinned", "allowWrites", "autoAt"] as const) {
     const v = change[key];
     if (v === undefined) continue;
     if (v === null) delete next[key];
     else next[key] = Math.floor(v);
   }
-  if (next.title === undefined && next.pinned === undefined && next.allowWrites === undefined) {
+  if (next.auto === undefined) delete next.autoAt;
+  if (next.title === undefined && next.auto === undefined && next.pinned === undefined && next.allowWrites === undefined) {
     removeIfThere(p);
     return next;
   }
@@ -547,7 +558,7 @@ function contentOf(p: string): Content {
 const SOURCES: Sources = { content: contentOf, meta: readMetaAt };
 
 function summaryOf(r: Row): ThreadSummary {
-  const out: ThreadSummary = { id: r.id, title: r.meta.title ?? r.title, updated: Math.floor(r.mtimeMs), messages: r.messages };
+  const out: ThreadSummary = { id: r.id, title: shownTitle(r.meta, r.title), updated: Math.floor(r.mtimeMs), messages: r.messages };
   if (r.meta.title) out.renamed = true;
   if (r.meta.pinned) out.pinned = r.meta.pinned;
   if (r.meta.allowWrites) out.allowWrites = r.meta.allowWrites;

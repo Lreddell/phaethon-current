@@ -47,7 +47,7 @@ export const chatKey = (space: string, thread: string) => `${space}/${thread}`;
 type Load<T> = { data?: T; error?: string; loading: boolean };
 
 /** A listed conversation, plus rows the UI added before the core lists them (a just-sent new chat). */
-export type ThreadRow = ThreadListed & { optimistic?: true };
+export type ThreadRow = ThreadListed & { optimistic?: true; /** A new title is being written for it. */ titling?: true };
 
 /**
  * A space's conversations as far as they are loaded: the first page (every
@@ -150,6 +150,8 @@ type Nav = {
   adoptDraft(space: string, id: string, title: string): void;
   deleteThread(space: string, id: string): Promise<void>;
   renameThread(space: string, id: string, title: string): Promise<void>;
+  /** Has the conversation's model name it: quietly when it is due a title (after a reply), or anyway with `force` ("Regenerate title"), which throws when it fails. */
+  titleThread(space: string, id: string, force?: boolean): Promise<void>;
   pinThread(space: string, id: string, pinned: boolean): Promise<void>;
   /** Moves a conversation to the top of its space's list (a message was just sent). */
   bumpThread(space: string, id: string): void;
@@ -677,6 +679,20 @@ export const useNav = create<Nav>((set, get) => {
       }
       // An emptied title goes back to the automatic one, which only the core knows.
       if (!t) void get().refreshThread(space, id).catch(() => {});
+    },
+
+    async titleThread(space, id, force = false) {
+      const mark = (on: boolean) => setRows(space, (rows) => rows.map((x) => (x.id === id ? { ...x, titling: on ? (true as const) : undefined } : x)));
+      if (force) mark(true);
+      try {
+        const t = await api.titleThread(space, id, force);
+        // Only the title is taken: the row's place and state are whatever they are by now.
+        if (t) setRows(space, (rows) => rows.map((x) => (x.id === id ? { ...x, title: t.title, renamed: t.renamed } : x)));
+      } catch (e) {
+        if (force) throw e;
+      } finally {
+        if (force) mark(false);
+      }
     },
 
     async pinThread(space, id, pinned) {

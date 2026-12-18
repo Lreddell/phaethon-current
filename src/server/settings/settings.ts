@@ -35,6 +35,8 @@ export type VaultSettings = {
   appearance?: unknown;
   /** Raw JSON: the model last picked for a conversation (threads/pick.ts), which new conversations start with. */
   lastModel?: unknown;
+  /** Raw JSON: the model that writes conversation titles (threads/title-model.ts); absent means the smallest of the conversation's provider. */
+  titleModel?: unknown;
   /** Raw JSON: space id → when the person let Phaethon write files in that space without asking (grants/writes.ts). */
   allowWrites?: unknown;
   /** Raw JSON: memory settings, checked by `parseMemorySettings` (memory/items.ts). */
@@ -78,7 +80,7 @@ function optString(value: unknown): string | null | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "allowWrites", "memory", "digest", "notifications", "background", "lms"] as const;
+const RAW_KEYS = ["agentInstances", "activeAgentInstances", "providerModels", "providerUrls", "appearance", "lastModel", "titleModel", "allowWrites", "memory", "digest", "notifications", "background", "lms"] as const;
 
 let settingsCache: { file: string; stamp: string; value: VaultSettings } | undefined;
 

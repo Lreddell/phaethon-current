@@ -169,7 +169,8 @@ export const LESSON_TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         role: { type: "string", enum: ["probe", "predict", "check"], description: '"probe" to measure what they know before a plan, "predict" before teaching a step, "check" after it.' },
-        nodeId: { type: "string", description: "The plan_lesson node this question is about, when there is a plan." },
+        nodeId: { type: "string", description: "The plan item this question is about (a plan_lesson node or a study_plan item id), when there is a plan: the answer then counts toward that item." },
+        topic: { type: "string", description: 'The concept this tests, 1 to 5 words, worded the same each time it comes up (e.g. "chain rule"). Phaethon keeps the user\'s strengths and weak spots by it.' },
         question: { type: "string", description: "The question, in Markdown; math in KaTeX." },
         options: {
           type: "array",
@@ -202,7 +203,8 @@ export const LESSON_TOOLS: ToolDef[] = [
     input_schema: {
       type: "object",
       properties: {
-        nodeId: { type: "string", description: "The plan_lesson node this is about, when there is a plan." },
+        nodeId: { type: "string", description: "The plan item this is about (a plan_lesson node or a study_plan item id), when there is a plan." },
+        topic: { type: "string", description: 'The concept, 1 to 5 words, worded the same each time (e.g. "chain rule"). After you grade the answer, record how it went with note_learning under this topic.' },
         question: { type: "string", description: "What to explain, in Markdown." },
         modelAnswer: { type: "string", description: "The complete answer you will grade against, with its reasoning, written now and not changed later." },
       },

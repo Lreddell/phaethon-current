@@ -120,7 +120,8 @@ export async function startCore(
         child.kill("SIGTERM");
         await new Promise((r) => child.once("exit", r));
       }
-      fs.rmSync(home, { recursive: true, force: true });
+      // Windows lets go of a folder a moment after the last process in it exits (an MCP server the core started, say).
+      fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     },
   };
 }

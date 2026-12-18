@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isNotFound, lstatOrNull, prettyJson, writeFileAtomic } from "./fsx.ts";
 import { spaceDir } from "./vault.ts";
-import type { QuestionRole } from "../../shared/agent.ts";
+import type { QuestionRole, StudyPlanItem } from "../../shared/agent.ts";
 
 /**
  * One conversation of a space, `<space>/.phaethon/threads/<id>.json`: an
@@ -44,7 +44,9 @@ export type Record_ =
   | { kind: "imported"; from: string; session: string; title?: string }
   // New in the TypeScript core: lesson tools (see src/server/agent).
   | { kind: "lessonPlan"; id: string; goal: string; map: string; nodes: { id: string; label: string }[] }
-  | { kind: "check"; id: string; question: string; answered?: boolean; correct?: boolean; confidence?: number }
+  | { kind: "check"; id: string; question: string; answered?: boolean; correct?: boolean; confidence?: number; nodeId?: string; topic?: string; role?: QuestionRole }
+  | { kind: "studyPlan"; id: string; title: string; items: StudyPlanItem[] }
+  | { kind: "learning"; topic: string; noteKind: "strength" | "weakness" | "misconception" | "resolved"; text: string }
   | { kind: "progress"; text: string }
   // Memory, people, mail and schedules (see docs/MEMORY-MAIL-AUTOMATIONS.md).
   | { kind: "memory"; action: "saved" | "updated" | "closed"; id: string; text: string; memoryKind: string; scope: "space" | "vault"; when?: number; until?: number; status?: string; outcome?: string }
@@ -56,7 +58,7 @@ export type Record_ =
   | { kind: "schedule"; id: string; title: string; when: string }
   | { kind: "handoff"; from: string; to: string; reason: string };
 
-export const RECORD_KINDS = new Set(["tool", "approval", "access", "read", "stopped", "deniedEarlier", "imported", "lessonPlan", "check", "progress", "memory", "person", "profile", "mailDraft", "textDraft", "mailAction", "schedule", "handoff"]);
+export const RECORD_KINDS = new Set(["tool", "approval", "access", "read", "stopped", "deniedEarlier", "imported", "lessonPlan", "check", "studyPlan", "learning", "progress", "memory", "person", "profile", "mailDraft", "textDraft", "mailAction", "schedule", "handoff"]);
 /** Records kept on disk but never shown. */
 export const HIDDEN_RECORDS = new Set(["deniedEarlier", "imported"]);
 

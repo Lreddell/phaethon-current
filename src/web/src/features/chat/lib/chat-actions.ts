@@ -33,8 +33,8 @@ export const CHAT_ACTION_IDS = [
 
 export type ChatActionId = (typeof CHAT_ACTION_IDS)[number];
 
-/** Settings sections (useNav's SettingsSection) by action id. Accessibility lives with Appearance. */
-export const SETTINGS_SECTION: Partial<Record<ChatActionId, "assistant" | "appearance" | "spaces" | "courses" | "memory" | "people" | "mail" | "calendar" | "messages" | "automations" | "about">> = {
+/** Settings sections (useNav's SettingsSection) by action id. Accessibility lives with Appearance, calendar apps with Mail & connectors. */
+export const SETTINGS_SECTION: Partial<Record<ChatActionId, "assistant" | "appearance" | "spaces" | "courses" | "memory" | "people" | "mail" | "messages" | "automations" | "about">> = {
   "settings-assistant": "assistant",
   "settings-appearance": "appearance",
   "settings-accessibility": "appearance",
@@ -43,7 +43,7 @@ export const SETTINGS_SECTION: Partial<Record<ChatActionId, "assistant" | "appea
   "settings-memory": "memory",
   "settings-people": "people",
   "settings-mail": "mail",
-  "settings-calendar": "calendar",
+  "settings-calendar": "mail",
   "settings-messages": "messages",
   "settings-automations": "automations",
   "settings-about": "about",
@@ -77,9 +77,8 @@ export function actionLabel(id: ChatActionId, fileManager: string): string {
     case "settings-people":
       return "Settings: People";
     case "settings-mail":
-      return "Settings: Mail & connectors";
     case "settings-calendar":
-      return "Settings: Calendar";
+      return "Settings: Mail & connectors";
     case "settings-messages":
       return "Settings: Messages";
     case "settings-automations":

@@ -3,7 +3,8 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tempHome } from "../../../tests/harness.ts";
 import { ensureVault, spaceDir } from "../core/vault.ts";
-import { STUDY_CHAT_PROMPT, STUDY_FENCE, scopePromptSection, studyPromptForCli, studyPromptSection } from "./prompt.ts";
+import { recordNote, recordOutcomes } from "./learner.ts";
+import { progressPromptSection, STUDY_CHAT_PROMPT, STUDY_FENCE, STUDY_PLAN_PROMPT, scopePromptSection, studyPromptForCli, studyPromptSection } from "./prompt.ts";
 import { ALL, fixture, put } from "./testing.ts";
 
 const env = tempHome();
@@ -47,6 +48,15 @@ describe("study prompt sections", () => {
     const cli = studyPromptForCli("school");
     expect(cli.indexOf(scope)).toBe(0);
     expect(cli).toContain(study);
-    expect(cli.endsWith(STUDY_CHAT_PROMPT)).toBe(true);
+    expect(cli).toContain(STUDY_CHAT_PROMPT);
+    // A space that studies also gets how a session is kept on its list, and what the student has shown so far.
+    expect(cli.endsWith(STUDY_PLAN_PROMPT)).toBe(true);
+    expect(progressPromptSection("work", false)).toBeNull();
+
+    recordOutcomes("school", [{ topic: "Truth tables", correct: false, source: "check" }]);
+    recordNote("school", { topic: "Truth tables", kind: "misconception", note: "Reads an implication as its converse" });
+    const withRecord = studyPromptForCli("school");
+    expect(withRecord).toContain("# What this student has shown");
+    expect(withRecord).toContain("- Truth tables (0 of 1 right, last today); misconception: Reads an implication as its converse");
   });
 });

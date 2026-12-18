@@ -10,6 +10,7 @@ import { isWithin } from "../core/fsx.ts";
 import { vaultName } from "../core/vault.ts";
 import { isGeminiIneligible, type Outcome } from "./cli.ts";
 import { abortion, finishChild, type DriveContext, type Driver, type Invocation } from "./drive.ts";
+import { updatePrefix } from "./prompt-updates.ts";
 import { cliCommand, configRoot, noHome, type CliCommand } from "./instances.ts";
 import { JsonRpcPeer, RpcError } from "./jsonrpc.ts";
 import { exitWithin, sleep, spawnInGroup, stopGroup, type GroupChild } from "./process.ts";
@@ -618,7 +619,7 @@ export const drive: Driver = async (gc, ctx, emit) => {
   const outcome = await runSession(gc, {
     workingDir: ctx.workingDir,
     system: ctx.mode || null,
-    prompt: ctx.prompt,
+    prompt: (ctx.update ? updatePrefix(ctx.update) : "") + ctx.prompt,
     resume: ctx.resume,
     model: ctx.model,
     reasoning: ctx.reasoning,

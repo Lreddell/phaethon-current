@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { RowHighlightGroup } from "@/components/ui/row-highlight";
+import { invoke } from "@/lib/core";
+import { useQuery } from "@/lib/query";
 import { cn } from "@/lib/utils";
 import { PrivacySection } from "@/features/telemetry/Privacy";
 import { AboutSection } from "./AboutSection";
@@ -60,11 +62,17 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: IconData; gro
   { id: "about", label: "About", icon: icons.info, group: "Phaethon" },
 ];
 
-/** The sections this computer has: Messages only on Mac, Desktop integrations only on Windows. */
+/**
+ * The sections this computer has: Messages only on Mac, Desktop integrations
+ * only on Windows. Calendar only while a calendar account is signed in to
+ * Phaethon directly, so it can be disconnected: nothing reads such an account
+ * yet, and calendar apps for chat are connected under Mail & connectors.
+ */
 function useSections(): typeof SECTIONS {
   const messages = useMessagesHere();
   const corePlatform = useCorePlatform();
-  return SECTIONS.filter((s) => (s.id !== "messages" || messages) && (s.id !== "desktop" || corePlatform === "win32"));
+  const calendar = useQuery<{ accounts: unknown[] }>(["calendar:status"], () => invoke("calendar_status")).data?.accounts.length;
+  return SECTIONS.filter((s) => (s.id !== "messages" || messages) && (s.id !== "desktop" || corePlatform === "win32") && (s.id !== "calendar" || !!calendar));
 }
 
 type Marker = { kind: "dot"; tone: "success" | "warning" | "info"; label: string } | { kind: "count"; text: string };

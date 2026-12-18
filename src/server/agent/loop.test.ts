@@ -17,6 +17,7 @@ import { providerFor } from "../providers/build.ts";
 import { parseRef } from "../providers/presets.ts";
 import { CONTINUE_INSTRUCTION } from "./continuation.ts";
 import { COMPACT_TYPE } from "./compaction.ts";
+import { FIGURE_NOTE } from "./figure-note.ts";
 import { PAGE_GATE_BLIND } from "./tools/files.ts";
 import "./commands.ts";
 
@@ -96,7 +97,7 @@ describe("a turn over HTTP", () => {
 
     const first = srv.seen[0].json;
     expect(first.system.map((b: { text: string }) => b.text).join("\n")).toContain("Keep it short.");
-    expect(first.tools.map((t: { name: string }) => t.name)).toEqual(["list_files", "read_file", "read_page", "search_files", "write_file", "request_access", "app_guide", "study_attempt", "send_to_user", "recall", "person", "web_search", "web_fetch", "remember", "update_memory", "update_person", "note_profile", "schedule_task"]);
+    expect(first.tools.map((t: { name: string }) => t.name)).toEqual(["list_files", "read_file", "read_page", "search_files", "write_file", "request_access", "app_guide", "study_attempt", "send_to_user", "recall", "person", "web_search", "web_fetch", "remember", "update_memory", "update_person", "note_profile", "schedule_task", "study_plan", "note_learning"]);
     expect(first.output_config).toEqual({ effort: "medium" });
     const second = srv.seen[1].json.messages;
     expect(second[1].content[1].input.path).toBe("plans/week.md");
@@ -238,6 +239,27 @@ describe("a turn over HTTP", () => {
   });
 });
 
+describe("a message that asks for a picture", () => {
+  it("goes to the model with a note to draw it live, on every step of the turn, and is saved as the user wrote it", async () => {
+    save("school", T, [
+      { role: "user", content: [{ type: "text", text: "show the projection" }], at: 1 },
+      { role: "assistant", content: [{ type: "text", text: "Here.\n\n```tikz\n\\begin{tikzpicture}\\end{tikzpicture}\n```" }], at: 2 },
+    ]);
+    const srv = await anthropic([anthropicReply([{ type: "tool_use", id: "l1", name: "list_files", input: {} }], "tool_use"), anthropicReply([{ type: "text", text: "Drawn." }])]);
+    await send({ prompt: "that is pretty badly rendered" });
+    const noted = { role: "user", content: [{ type: "text", text: `that is pretty badly rendered\n\n${FIGURE_NOTE}` }] };
+    expect(srv.seen[0].json.messages[2]).toMatchObject(noted);
+    // The same on the step after a tool call, so the cached conversation is unchanged within the turn.
+    expect(srv.seen[1].json.messages[2]).toMatchObject(noted);
+    expect(JSON.stringify(load("school", T))).not.toContain("Phaethon:");
+
+    // The next message asks for none: it goes as it is, and the earlier one goes as it was written.
+    const next = await anthropic([anthropicReply([{ type: "text", text: "Next." }])]);
+    await send({ prompt: "ok whats next" });
+    expect(JSON.stringify(next.seen[0].json.messages)).not.toContain("Phaethon:");
+  });
+});
+
 describe("model sight", () => {
   it("lets read_page through for Claude, also when continuing a stopped reply, and refuses blind models", async () => {
     fs.writeFileSync(path.join(spaceDir("school"), "notes.pdf"), "%PDF-1.4");
@@ -347,7 +369,7 @@ describe("lessons", () => {
     expect(ch.messages[ch.messages.length - 1]).toEqual({ kind: "end", sessionId: null });
     const after = toUi(load("school", T));
     expect(after[after.length - 1].pending).toBeUndefined();
-    expect(after.flatMap((m) => m.records).find((r) => r.kind === "check")).toEqual({ kind: "check", id: "q1", question: goodCheck.question, answered: true, correct: true, confidence: 70 });
+    expect(after.flatMap((m) => m.records).find((r) => r.kind === "check")).toEqual({ kind: "check", id: "q1", question: goodCheck.question, nodeId: "power-rule", role: "check", answered: true, correct: true, confidence: 70 });
   });
 
   it("closes an open question when the user moves on", async () => {

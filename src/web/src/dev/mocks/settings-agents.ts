@@ -73,6 +73,7 @@ const settings = {
   provider: "anthropic" as ProviderId,
   anthropicModel: null as string | null,
   autoFallback: true,
+  titleModel: null as { backend: string; model: string | null; effort: null } | null,
   school: null as string | null,
   active: {} as Record<string, string>,
 };
@@ -178,6 +179,7 @@ function settingsView() {
     providerReady: chosen.ready && !!chosen.model,
     providers,
     autoFallback: settings.autoFallback,
+    titleModel: settings.titleModel,
     school: settings.school,
     appearance: {},
     vaultPath: "/Users/student/Phaethon/default",
@@ -254,6 +256,10 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   async settings_set_auto_fallback({ enabled }) {
     settings.autoFallback = Boolean(enabled);
+  },
+  async settings_set_title_model({ pick }) {
+    const p = pick as { backend: string; model: string | null } | null;
+    settings.titleModel = p ? { backend: p.backend, model: p.model, effort: null } : null;
   },
   async settings_set_school({ school }) {
     settings.school = school ? String(school) : null;

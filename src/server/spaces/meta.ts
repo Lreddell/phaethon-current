@@ -382,6 +382,26 @@ function view(id: string, dir: string): SpaceView {
   };
 }
 
+/** Whether study tools are on in space `id` (its setting, else the space default); false for a space that can't be read. */
+export function educationOn(id: string): boolean {
+  try {
+    const dir = spaceDir(id);
+    return metaOf(id, dir).educationEnabled ?? defaultEducation(id, dir);
+  } catch {
+    return false;
+  }
+}
+
+/** A space that studies: study tools on, or a tutor mode chosen (saved only while one is on). */
+export function studies(id: string): boolean {
+  if (educationOn(id)) return true;
+  try {
+    return !!readSpaceMeta(id).tutorMode;
+  } catch {
+    return false;
+  }
+}
+
 function compareBytes(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
 }

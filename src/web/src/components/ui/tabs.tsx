@@ -25,7 +25,8 @@ function TabsList({ className, children, size = "default", ...props }: TabsPrimi
         {children}
         <TabsPrimitive.Indicator
           data-slot="tabs-indicator"
-          className="absolute top-(--active-tab-top) left-(--active-tab-left) -z-10 h-(--active-tab-height) w-(--active-tab-width) rounded-md bg-background transition-[left,width] duration-200 ease-out-soft dark:bg-accent"
+          // Forced colours drop the fill, so the chosen tab is ringed there.
+          className="absolute top-(--active-tab-top) left-(--active-tab-left) -z-10 h-(--active-tab-height) w-(--active-tab-width) rounded-md bg-background transition-[left,width] duration-200 ease-out-soft dark:bg-accent forced-colors:border-2 forced-colors:border-[Highlight]"
         />
       </TabsPrimitive.List>
     </TabsSize>

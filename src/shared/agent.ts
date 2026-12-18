@@ -35,7 +35,11 @@ export type UiRecord =
   | { kind: "read"; space: string; path: string; tool: "read" | "list" | "search"; query?: string }
   | { kind: "stopped" }
   | { kind: "lessonPlan"; id: string; goal: string; map: string; nodes: { id: string; label: string }[] }
-  | { kind: "check"; id: string; question: string; answered?: boolean; correct?: boolean; confidence?: number }
+  | { kind: "check"; id: string; question: string; answered?: boolean; correct?: boolean; confidence?: number; /** The plan item it was about, its topic and its role, so the plan can show progress. */ nodeId?: string; topic?: string; role?: QuestionRole }
+  /** The session's checklist as the model last set it (`study_plan`); the newest one in a conversation is pinned above it. */
+  | { kind: "studyPlan"; id: string; title: string; items: StudyPlanItem[] }
+  /** Something the assistant recorded about how the student stands on a topic (`note_learning`). */
+  | { kind: "learning"; topic: string; noteKind: "strength" | "weakness" | "misconception" | "resolved"; text: string }
   /** A progress note the model wrote between tool calls (saved so a reload shows what was streamed). */
   | { kind: "progress"; text: string }
   /** Something the agent remembered, changed or closed on the front burner (Undo dismisses it). */
@@ -55,6 +59,10 @@ export type UiRecord =
   | { kind: "handoff"; from: string; to: string; reason: string };
 
 export type QuestionRole = "probe" | "predict" | "check";
+
+/** todo: not reached; doing: the one being worked on; done: the student showed they hold it; weak: covered but missed, to come back to; skipped: left out. */
+export type StudyPlanStatus = "todo" | "doing" | "done" | "weak" | "skipped";
+export type StudyPlanItem = { id: string; label: string; status: StudyPlanStatus; note?: string };
 
 /** A graded question the model asked with the `check` tool; the turn ends until it's answered. */
 export type CheckQuestion = {
