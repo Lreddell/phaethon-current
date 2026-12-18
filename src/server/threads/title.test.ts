@@ -110,6 +110,19 @@ describe("a conversation's written title", () => {
     expect(await call("thread_title", { space: "school", thread: "3000" })).toBeNull();
   });
 
+  it("waits before asking again when the first title is unusable", async () => {
+    const messages = [userMessage("what is a limit?"), reply("A value a function approaches.")];
+    saveIn(dir(), "3500", messages);
+    let calls = 0;
+    const ask = async () => (++calls === 1 ? " " : "Limits and continuity");
+    expect(await ensureTitle("school", "3500", { ask })).toBeNull();
+    saveIn(dir(), "3500", [...messages, userMessage("and continuity?"), reply("Start with the limit.")]);
+    expect(await ensureTitle("school", "3500", { ask })).toBeNull();
+    expect(calls).toBe(1);
+    expect(await ensureTitle("school", "3500", { force: true, ask })).toMatchObject({ title: "Limits and continuity" });
+    expect(calls).toBe(2);
+  });
+
   it("a title model that fails isn't started again after every reply, and the menu says where to change it", async () => {
     saveIn(dir(), "4000", [userMessage("what is a basis?"), reply("A spanning set that is independent.")]);
     let asked = 0;

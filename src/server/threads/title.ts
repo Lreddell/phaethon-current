@@ -131,18 +131,20 @@ export async function ensureTitle(space: string, thread: string, opts: TitleOpti
     let reply: string;
     try {
       reply = await ask(TITLE_SYSTEM, excerpt);
-      failedAt.delete(key);
     } catch (e) {
       failedAt.set(key, ui.length);
       throw e;
     }
     const title = tidyTitle(reply);
     if (!title) {
+      // A blank or rejected first title should back off just like a failed request.
+      failedAt.set(key, ui.length);
       if (opts.force) throw new Refusal("The model didn’t come back with a title. Try again, or rename the conversation yourself.");
       // Marked as tried at this length, so a model that won't name it isn't asked after every reply.
       if (meta.auto) updateMetaIn(dir, thread, { autoAt: Math.max(ui.length, RENAME_AT) });
       return null;
     }
+    failedAt.delete(key);
     updateMetaIn(dir, thread, { auto: title, autoAt: Math.max(1, ui.length), ...(opts.force ? { title: null } : {}) });
     return threadSummaryIn(dir, thread);
   })();
