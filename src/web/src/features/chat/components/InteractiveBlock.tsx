@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { INTERACTIVE_FRAME_PATH } from "#shared/interactive";
 import { useTheme } from "@/app/theme";
-import { RowError } from "@/components/errors";
+import { Icon } from "@/components/icon";
+import { icons } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   CHANNEL,
@@ -19,7 +20,10 @@ import {
   type Layout,
   type ThemeKey,
 } from "@/features/interactive/protocol";
+import { chatKey, useOpenThread } from "@/app/store";
+import { invoke } from "@/lib/core";
 import { cn } from "@/lib/utils";
+import { useChats } from "../store";
 import { CodeBlock } from "./CodeBlock";
 
 /**
@@ -31,6 +35,11 @@ import { CodeBlock } from "./CodeBlock";
  * own that forbids every request. All it can do is post messages, and each
  * one is checked here: it must come from this frame's window and be one of
  * four known shapes, its height is clamped, and its text is shown as text.
+ *
+ * How the figure ran is reported to the core (ran clean, ran with problems,
+ * did not run), which tells the model with the user's next message
+ * (src/server/agent/figure-report.ts): the model wrote the figure without
+ * seeing it, and otherwise never learns that it failed or why.
  */
 
 /** The app's tokens, under the names a figure uses for them. */
@@ -45,6 +54,8 @@ const TOKENS: Record<ThemeKey, string> = {
   input: "--input",
   accent: "--primary",
   "accent-fg": "--primary-foreground",
+  ink: "--ink",
+  "ink-fg": "--ink-foreground",
   hover: "--accent",
   code: "--code",
   error: "--error",
@@ -82,16 +93,23 @@ function onThemeChange(fn: () => void): () => void {
 /** Heights figures settled at, by source: a conversation opened again holds their place at once. */
 const heights = new Map<string, number>();
 
+/** As many problems as a figure is shown with. The frame stops itself at five; this holds whatever the frame does. */
+const MAX_PROBLEMS = 8;
+
 const TOOL = "rounded-md px-1.5 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function InteractiveBlock({ code, streaming }: { code: string; streaming: boolean }) {
+export function InteractiveBlock({ code, streaming, space, messageKey }: { code: string; streaming: boolean; space: string; messageKey: string }) {
+  const thread = useOpenThread(space);
+  // The model is told about the figures of the reply it is answering, so a fix can be asked for only while this is that reply.
+  const latest = useChats((s) => Boolean(space) && s.convs[chatKey(space, thread)]?.messages.at(-1)?.key === messageKey);
   const dark = useTheme((s) => s.dark);
   const [showSource, setShowSource] = useState(false);
   const [expanded, setExpanded] = useState(false);
   /** Counts restarts: each is a fresh frame, so nothing of the last run is left. */
   const [run, setRun] = useState(0);
   const [fatal, setFatal] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** What failed without stopping the figure, in the order it happened. */
+  const [problems, setProblems] = useState<string[]>([]);
   const [rendered, setRendered] = useState(false);
   const [height, setHeight] = useState(() => heights.get(code) ?? DEFAULT_HEIGHT);
   /** A figure far down a long conversation isn't loaded until it is nearly in view. */
@@ -110,7 +128,7 @@ export function InteractiveBlock({ code, streaming }: { code: string; streaming:
 
   const restart = () => {
     setFatal(null);
-    setNotice(null);
+    setProblems([]);
     setRendered(false);
     setRun((n) => n + 1);
   };
@@ -156,7 +174,7 @@ export function InteractiveBlock({ code, streaming }: { code: string; streaming:
       } else if (message.fatal) {
         setFatal(message.message);
       } else {
-        setNotice(message.message);
+        setProblems((list) => (list.includes(message.message) || list.length >= MAX_PROBLEMS ? list : [...list, message.message]));
       }
     };
     window.addEventListener("message", onMessage);
@@ -171,11 +189,30 @@ export function InteractiveBlock({ code, streaming }: { code: string; streaming:
     if (rendered) send({ channel: CHANNEL, type: "layout", layout });
   }, [layout, rendered]);
 
+  const report = () => invoke("figure_report", { space, source: code, problems: fatal ? [fatal] : problems, fatal: fatal !== null }).catch(() => {});
+  // Told once the figure has had a moment to fail in (its first frames, its controls' first callbacks), and
+  // again if something fails later, while the person is using it.
+  useEffect(() => {
+    if (streaming || !space || (!fatal && !rendered)) return;
+    const timer = setTimeout(() => void report(), fatal ? 0 : 1800);
+    return () => clearTimeout(timer);
+  }, [streaming, space, code, fatal, rendered, problems]);
+
+  /** Asks for the figure again, in the person's name: the core sends what failed along with it. */
+  const askForFix = async () => {
+    await report();
+    const chats = useChats.getState();
+    const prompt = fatal ? "The figure didn’t run. Fix it." : "Part of the figure failed. Fix it.";
+    // Like the composer: sent now, or after whatever is already waiting.
+    if (chats.queues[chatKey(space, thread)]?.items.length) chats.enqueue(space, prompt, [], thread);
+    else await chats.send(space, { prompt, uploads: [], shown: [] }, thread);
+  };
+
   if (streaming) return <Skeleton data-pending="" className="my-3 h-40 w-full rounded-lg" />;
   if (fatal) {
     return (
       <div className="my-3 flex flex-col gap-1.5" data-interactive="failed">
-        <Problem title="Couldn’t run this figure" detail={fatal} onRetry={restart} />
+        <Problem title="Couldn’t run this figure" details={[fatal]} onFix={latest ? askForFix : undefined} onRetry={restart} />
         <CodeBlock code={code} lang="html" />
       </div>
     );
@@ -223,17 +260,45 @@ export function InteractiveBlock({ code, streaming }: { code: string; streaming:
           />
         ) : null}
       </div>
-      {notice ? <Problem title="Something in this figure failed" detail={notice} /> : null}
+      {problems.length ? <Problem title="Part of this figure failed" details={problems} onFix={latest ? askForFix : undefined} /> : null}
     </figure>
   );
 }
 
-/** What went wrong, in full: the message says how to fix the call, and it is what gets pasted back to the model. */
-function Problem({ title, detail, onRetry }: { title: string; detail: string; onRetry?: () => void }) {
+const ACTION = "shrink-0 rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/** What went wrong, in full: each message names the call and how to write it, and it is what the model is sent. */
+function Problem({ title, details, onFix, onRetry }: { title: string; details: string[]; onFix?: () => void; onRetry?: () => void }) {
+  const [asked, setAsked] = useState(false);
   return (
     <div className="flex flex-col gap-0.5" role="group" aria-label={title}>
-      <RowError message={title} onRetry={onRetry} />
-      <p className="select-text whitespace-pre-wrap break-words pl-5.5 text-muted-foreground text-xs">{detail}</p>
+      <div className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+        <Icon icon={icons.error} className="size-3.5 shrink-0 text-error" />
+        <span className="min-w-0 truncate">{title}</span>
+        {onFix ? (
+          <button
+            type="button"
+            className={cn(ACTION, "disabled:text-muted-foreground disabled:no-underline")}
+            disabled={asked}
+            onClick={() => {
+              setAsked(true);
+              onFix();
+            }}
+          >
+            {asked ? "Asked" : "Ask for a fix"}
+          </button>
+        ) : null}
+        {onRetry ? (
+          <button type="button" className={ACTION} onClick={onRetry}>
+            Retry
+          </button>
+        ) : null}
+      </div>
+      {details.map((detail) => (
+        <div key={detail} className="select-text whitespace-pre-wrap break-words pl-5.5 text-muted-foreground text-xs">
+          {detail}
+        </div>
+      ))}
     </div>
   );
 }

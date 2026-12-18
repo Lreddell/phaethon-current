@@ -25,7 +25,7 @@ const MAX_TEXT = 600;
 export const MAX_SOURCE = 400_000;
 
 /** The app's colours, by the names a figure uses for them (`var(--fg)` and so on). */
-export const THEME_KEYS = ["bg", "surface", "fg", "muted", "subtle", "border", "border-strong", "input", "accent", "accent-fg", "hover", "code", "error", "success", "warning"] as const;
+export const THEME_KEYS = ["bg", "surface", "fg", "muted", "subtle", "border", "border-strong", "input", "accent", "accent-fg", "ink", "ink-fg", "hover", "code", "error", "success", "warning"] as const;
 export type ThemeKey = (typeof THEME_KEYS)[number];
 /** `fontSize` is the app's root font size in pixels, so the figure's text follows the interface scale. */
 export type FrameTheme = { dark: boolean; colors: Partial<Record<ThemeKey, string>>; fontSize?: number };

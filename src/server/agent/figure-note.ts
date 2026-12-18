@@ -1,4 +1,5 @@
 import type { Block, Message } from "../core/thread.ts";
+import { figureReportNote } from "./figure-report.ts";
 
 /**
  * A note sent with a message that asks for a picture, telling the model to
@@ -43,17 +44,26 @@ const textOf = (m: Message) =>
     .join("\n");
 
 /**
- * The note for the message a turn is about to answer: the conversation's last message, when the user wrote
+ * Everything about figures that goes with a message in `space`: how the figures of the reply it answers ran
+ * (figure-report.ts), then the note to draw this one as an interactive figure, if either applies.
+ */
+export function figureNotes(space: string, text: string, previousReply = ""): string | null {
+  const notes = [figureReportNote(space, previousReply), figureNote(text, previousReply)].filter(Boolean);
+  return notes.length ? notes.join("\n\n") : null;
+}
+
+/**
+ * The notes for the message a turn is about to answer: the conversation's last message, when the user wrote
  * it. Read once, before the turn's first step; an answer to a question card or a continued reply has none.
  */
-export function figureNoteFor(msgs: Message[]): string | null {
+export function figureNoteFor(msgs: Message[], space: string): string | null {
   const last = msgs.at(-1);
   if (!last || last.role !== "user") return null;
   const text = textOf(last);
   if (!text.trim()) return null;
   let previous = "";
   for (let j = msgs.length - 2; j >= 0 && !previous; j--) if (msgs[j]!.role === "assistant") previous = textOf(msgs[j]!);
-  return figureNote(text, previous);
+  return figureNotes(space, text, previous);
 }
 
 /** `wire` with the note after the text of the newest message the user wrote; the same array when there is no note. */

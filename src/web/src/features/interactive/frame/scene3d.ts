@@ -3,8 +3,9 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
-import { guarded, h } from "./dom";
-import { apply3, ease, fail, fmt, fromOf, fn as checkFn, IDENTITY3, lerp3, mat3, type Mat3, niceStep, num, range as checkRange, show, vec3, type Vec3 } from "./math";
+import { guarded, h, isSettingUp } from "./dom";
+import { apply3, bag, defined, ease, fail, fmt, fn as checkFn, IDENTITY3, lerp3, mat3, type Mat3, niceStep, num, place3, range as checkRange, show, splitArgs, vec3, type Vec3 } from "./math";
+import { caught, warn } from "./problems";
 import { createStage, mayAnimate, watchVisible, wheelZooms } from "./stage";
 import { colors, onTheme, opaque, reducedMotion, rgba } from "./theme";
 
@@ -26,10 +27,20 @@ type Common = { color?: unknown; fixed?: boolean };
 type Item = {
   object: THREE.Object3D;
   fixed: boolean;
-  /** Draws the item again from its mathematics, under the scene's current map. */
-  rebuild(): void;
+  /**
+   * Draws the item again from its mathematics, under the scene's current map.
+   * Returns false when there is nothing to draw: one of its numbers is NaN or
+   * infinite (the point where a slider divides by zero), so it stays out of
+   * the picture until they are numbers again.
+   */
+  rebuild(): boolean | void;
   recolor(): void;
   dispose(): void;
+  label?: Label & { remove(): void };
+  /** Hidden with `.show(false)`. */
+  off?: boolean;
+  /** Its last rebuild had something to draw. */
+  ok?: boolean;
 };
 type Label = { el: HTMLElement; at: Vec3; fixed: boolean; dx: number; dy: number; visible: boolean };
 
@@ -87,11 +98,26 @@ export type Scene3DOptions = { el?: unknown; height?: unknown; range?: unknown; 
 
 export function scene3d(options: Scene3DOptions = {}) {
   const call = "viz.scene3d({ range, camera, axes, grid, rotate })";
-  if (!options || typeof options !== "object") fail(call, `the options must be an object, got ${show(options)}`, "For example viz.scene3d({ range: 3 }), or no argument at all.");
-  const R = options.range === undefined ? 4 : num(options.range, call, "range");
-  if (!(R > 0)) fail(call, `range must be positive, got ${show(options.range)}`, "range is how far the axes reach from the origin, for example range: 3.");
-  const home = options.camera === undefined ? ([R * 2.65, R * 1.6, R * 1.35] as Vec3) : vec3(options.camera, call, "camera");
-  const homeTarget = options.target === undefined ? ([0, 0, 0] as Vec3) : vec3(options.target, call, "target");
+  // A number alone is the range; anything else that isn't options is none.
+  options = typeof options === "number" ? { range: options } : bag<Scene3DOptions>(options);
+  // What can't be used falls back to what the scene would have had, and says so: a scene always appears.
+  const usable = <T,>(name: string, read: () => T, fallback: T, example: string): T => {
+    try {
+      return read();
+    } catch {
+      warn(call, `${name} can't be ${show((options as Record<string, unknown>)[name])}`, `For example ${example}, or leave it out.`);
+      return fallback;
+    }
+  };
+  let R = 4;
+  if (options.range !== undefined) {
+    // [min, max] means "this far".
+    const given = Array.isArray(options.range) ? Math.max(...options.range.map((x) => Math.abs(Number(x)))) : options.range;
+    if (typeof given === "number" && Number.isFinite(given) && given > 0) R = given;
+    else warn(call, `range must be a positive number, got ${show(options.range)}`, "range is how far the axes reach from the origin, for example range: 3.");
+  }
+  const home = options.camera === undefined ? ([R * 2.65, R * 1.6, R * 1.35] as Vec3) : usable("camera", () => place3(options.camera, call, "camera"), [R * 2.65, R * 1.6, R * 1.35] as Vec3, "camera: [8, 5, 4]");
+  const homeTarget = options.target === undefined ? ([0, 0, 0] as Vec3) : usable("target", () => place3(options.target, call, "target"), [0, 0, 0] as Vec3, "target: [0, 0, 0]");
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 2, R / 100, R * 200);
@@ -232,7 +258,7 @@ export function scene3d(options: Scene3DOptions = {}) {
       } catch (e) {
         // A loop that throws would throw sixty times a second: stop it and say why.
         animations.delete(fn);
-        reportError(e);
+        caught(e);
       }
     }
     if (tween) {
@@ -351,7 +377,18 @@ export function scene3d(options: Scene3DOptions = {}) {
     return label;
   }
 
+  /** Shown when it hasn't been hidden and has something to draw; its label goes with it. */
+  function sync(item: Item): void {
+    item.object.visible = !item.off && item.ok !== false;
+    if (item.label) item.label.visible = item.object.visible;
+  }
+
   function register<T extends Item>(item: T, into = items, parent = content): T {
+    const rebuild = item.rebuild.bind(item);
+    item.rebuild = () => {
+      item.ok = rebuild() !== false;
+      sync(item);
+    };
     into.add(item);
     parent.add(item.object);
     item.rebuild();
@@ -359,15 +396,44 @@ export function scene3d(options: Scene3DOptions = {}) {
     return item;
   }
 
+  /** While the figure is being set up, a thing with no numbers to draw from is worth a word: later it is the mathematics. */
+  function undefinedAtStart(at: string, parts: Array<[string, readonly number[]]>): void {
+    if (!isSettingUp()) return;
+    const bad = parts.find(([, value]) => !defined(value));
+    if (bad) warn(at, `${bad[0]} is ${show([...bad[1]])}, so it isn't drawn until it is given numbers`, "Check for a division by zero or the square root of a negative number.");
+  }
+
+  /** Says one thing about a function that returns the wrong kind of value, however many points it is sampled at; the point is a gap. */
+  function once(at: string): (problem: string, fix: string) => null {
+    let told = false;
+    return (problem, fix) => {
+      if (!told) warn(at, problem, fix);
+      told = true;
+      return null;
+    };
+  }
+
+  /** A colour a `.set` was given, checked; undefined when it gave none. */
+  function colorFrom(o: Record<string, unknown>, where: string): unknown {
+    if (o.color === undefined) return undefined;
+    threeColor(o.color, where);
+    return o.color;
+  }
+
+  /** Changes an item's label, or gives it one. */
+  function relabel(item: Item, text: unknown, spec: unknown, where: string, dx = 0, dy = 0): void {
+    if (item.label) item.label.el.textContent = String(text);
+    else item.label = makeLabel(text, [0, 0, 0], true, spec, where, dx, dy);
+  }
+
   /** What every handle offers besides its own `set`. */
-  function handle<T extends object>(item: Item, extra: T, label?: Label & { remove(): void }) {
-    return {
+  function handle<T extends object>(item: Item, extra: T) {
+    const base = {
       object: item.object,
-      ...extra,
       /** Hides or shows it without removing it. */
-      show(on = true) {
-        item.object.visible = Boolean(on);
-        if (label) label.visible = Boolean(on);
+      show(on: unknown = true) {
+        item.off = !on;
+        sync(item);
         invalidate();
         return this;
       },
@@ -375,26 +441,29 @@ export function scene3d(options: Scene3DOptions = {}) {
         if (!items.delete(item)) referenceItems.delete(item);
         item.object.removeFromParent();
         item.dispose();
-        label?.remove();
+        item.label?.remove();
         invalidate();
       },
     };
+    // Descriptors, not a spread: a getter in `extra` has to stay one.
+    return Object.defineProperties(base, Object.getOwnPropertyDescriptors(extra)) as typeof base & T;
   }
 
-  function arrow(opts: Common & { width?: number }, at: string) {
-    const material = new THREE.MeshBasicMaterial({ color: threeColor(opts.color ?? colors.blue, at) });
+  function arrow(spec: unknown, width2: number, at: string) {
+    const material = new THREE.MeshBasicMaterial({ color: threeColor(spec, at) });
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 12), material);
     const head = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 20), material);
     const object = new THREE.Group().add(shaft, head);
-    const w = opts.width ?? 1;
+    const w = Number.isFinite(width2) && width2 > 0 ? width2 : 1;
     return {
       object,
       material,
       place(from: Vec3, to: Vec3) {
         const dir = new THREE.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
         const length = dir.length();
-        object.visible = length > unit * 1e-6;
-        if (!object.visible) return;
+        // The zero vector has no arrow to draw, though it keeps its label.
+        shaft.visible = head.visible = length > unit * 1e-6;
+        if (!shaft.visible) return;
         dir.divideScalar(length);
         const headLength = Math.min(unit * 0.11 * Math.sqrt(w), length * 0.45);
         const body = length - headLength;
@@ -414,6 +483,18 @@ export function scene3d(options: Scene3DOptions = {}) {
     };
   }
 
+  /** Segment pairs through `points`, leaving out any segment with an end that isn't a point. */
+  function definedPairs(points: Vec3[], closed: boolean): Float32Array {
+    const out: number[] = [];
+    const n = closed ? points.length : points.length - 1;
+    for (let i = 0; i < n; i++) {
+      const a = points[i]!;
+      const b = points[(i + 1) % points.length]!;
+      if (defined(a) && defined(b)) out.push(...a, ...b);
+    }
+    return new Float32Array(out);
+  }
+
   const api = {
     THREE,
     /** The three.js scene, camera and controls, for anything the helpers don't cover. Call `render()` after changing them. */
@@ -430,8 +511,8 @@ export function scene3d(options: Scene3DOptions = {}) {
 
     /** Moves the camera to `position`, looking at `target` (the origin unless given). */
     view(position: unknown, target?: unknown) {
-      camera.position.set(...vec3(position, "scene.view(position, target)", "position"));
-      if (target !== undefined) controls.target.set(...vec3(target, "scene.view(position, target)", "target"));
+      camera.position.set(...place3(position, "scene.view(position, target)", "position"));
+      if (target !== undefined) controls.target.set(...place3(target, "scene.view(position, target)", "target"));
       controls.update();
       invalidate();
       return api;
@@ -527,101 +608,123 @@ export function scene3d(options: Scene3DOptions = {}) {
       return gridHandle;
     },
 
-    /** An arrow for the vector `v`, from the origin unless `from` is given. `.set(v, from)` moves it. */
-    vector(v: unknown, opts: Common & { from?: unknown; label?: unknown; width?: number } = {}) {
+    /** An arrow for the vector `v`, from the origin unless `from` is given. `.set(v, { from, color, label })` changes it. */
+    vector(v: unknown, options: Common & { from?: unknown; label?: unknown; width?: number } = {}) {
       const at = "scene.vector(v, { from, color, label })";
+      const opts = bag<typeof options>(options);
       let vec = vec3(v, at, "v");
       let from = opts.from === undefined ? ([0, 0, 0] as Vec3) : vec3(opts.from, at, "from");
+      let spec: unknown = opts.color ?? colors.blue;
       const fixed = opts.fixed === true;
-      const shape = arrow(opts, at);
-      const label = opts.label === undefined ? undefined : makeLabel(opts.label, [0, 0, 0], true, opts.color ?? colors.blue, at);
+      const shape = arrow(spec, opts.width ?? 1, at);
       const item: Item = {
         object: shape.object,
         fixed,
+        label: opts.label === undefined ? undefined : makeLabel(opts.label, [0, 0, 0], true, spec, at),
         rebuild() {
           const a = P(from, fixed);
           const b = P([from[0] + vec[0], from[1] + vec[1], from[2] + vec[2]], fixed);
+          if (!defined(a) || !defined(b)) return false;
           shape.place(a, b);
-          if (label) {
+          if (item.label) {
             const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
             const push = unit * 0.07;
-            label.at = [b[0] + ((b[0] - a[0]) / length) * push, b[1] + ((b[1] - a[1]) / length) * push, b[2] + ((b[2] - a[2]) / length) * push];
+            item.label.at = [b[0] + ((b[0] - a[0]) / length) * push, b[1] + ((b[1] - a[1]) / length) * push, b[2] + ((b[2] - a[2]) / length) * push];
           }
         },
-        recolor: () => void shape.material.color.copy(threeColor(opts.color ?? colors.blue, at)),
+        recolor: () => void shape.material.color.copy(threeColor(spec, at)),
         dispose: shape.dispose,
       };
+      undefinedAtStart(at, [["v", vec], ["from", from]]);
       register(item);
-      return handle(
-        item,
-        {
-          set(next: unknown, nextFrom?: unknown) {
-            vec = vec3(next, "vector.set(v, from)", "v");
-            const origin = fromOf(nextFrom);
-            if (origin !== undefined) from = vec3(origin, "vector.set(v, from)", "from");
-            item.rebuild();
-            invalidate();
-            return this;
-          },
+      return handle(item, {
+        /** `set(v)`, `set(v, from)`, or with what the vector was made with: `set(v, { from, color, label })`. */
+        set(...args: unknown[]) {
+          const where = "vector.set(v, { from, color, label })";
+          const { pos, opts: o } = splitArgs(args);
+          if (pos[0] !== undefined) vec = vec3(pos[0], where, "v");
+          const origin = o.from ?? pos[1];
+          if (origin !== undefined) from = vec3(origin, where, "from");
+          const next = colorFrom(o, where);
+          if (next !== undefined) {
+            spec = next;
+            item.recolor();
+            if (item.label) item.label.el.style.color = String(spec);
+          }
+          if (o.label !== undefined) relabel(item, o.label, spec, where);
+          item.rebuild();
+          invalidate();
+          return this;
         },
-        label,
-      );
+      });
     },
 
-    /** A dot at `p`. `.set(p)` moves it. */
-    point(p: unknown, opts: Common & { label?: unknown; size?: number } = {}) {
+    /** A dot at `p`. `.set(p, { color, label })` changes it. */
+    point(p: unknown, options: Common & { label?: unknown; size?: number } = {}) {
       const at = "scene.point(p, { color, label, size })";
+      const opts = bag<typeof options>(options);
       let pos = vec3(p, at, "p");
+      let spec: unknown = opts.color ?? colors.orange;
       const fixed = opts.fixed === true;
-      const material = new THREE.MeshBasicMaterial({ color: threeColor(opts.color ?? colors.orange, at) });
-      const geometry = new THREE.SphereGeometry(unit * 0.028 * (opts.size ?? 1), 20, 14);
+      const material = new THREE.MeshBasicMaterial({ color: threeColor(spec, at) });
+      const size2 = typeof opts.size === "number" && opts.size > 0 ? opts.size : 1;
+      const geometry = new THREE.SphereGeometry(unit * 0.028 * size2, 20, 14);
       const object = new THREE.Mesh(geometry, material);
-      const label = opts.label === undefined ? undefined : makeLabel(opts.label, pos, true, opts.color ?? colors.orange, at, 0, -14);
       const item: Item = {
         object,
         fixed,
+        label: opts.label === undefined ? undefined : makeLabel(opts.label, pos, true, spec, at, 0, -14),
         rebuild() {
           const q = P(pos, fixed);
+          if (!defined(q)) return false;
           object.position.set(q[0], q[1], q[2]);
-          if (label) label.at = q;
+          if (item.label) item.label.at = q;
         },
-        recolor: () => void material.color.copy(threeColor(opts.color ?? colors.orange, at)),
+        recolor: () => void material.color.copy(threeColor(spec, at)),
         dispose() {
           geometry.dispose();
           material.dispose();
         },
       };
+      undefinedAtStart(at, [["p", pos]]);
       register(item);
-      return handle(
-        item,
-        {
-          set(next: unknown) {
-            pos = vec3(next, "point.set(p)", "p");
-            item.rebuild();
-            invalidate();
-            return this;
-          },
+      return handle(item, {
+        set(...args: unknown[]) {
+          const where = "point.set(p, { color, label })";
+          const { pos: given, opts: o } = splitArgs(args);
+          if (given[0] !== undefined) pos = vec3(given[0], where, "p");
+          const next = colorFrom(o, where);
+          if (next !== undefined) {
+            spec = next;
+            item.recolor();
+            if (item.label) item.label.el.style.color = String(spec);
+          }
+          if (o.label !== undefined) relabel(item, o.label, spec, where, 0, -14);
+          item.rebuild();
+          invalidate();
+          return this;
         },
-        label,
-      );
+      });
     },
 
     /** A path through `points`. `.set(points)` replaces them. */
-    polyline(points: unknown, opts: Common & { width?: number; dashed?: boolean; closed?: boolean; opacity?: number } = {}) {
+    polyline(points: unknown, options: Common & { width?: number; dashed?: boolean; closed?: boolean; opacity?: number } = {}) {
       const at = "scene.polyline(points, { color, width, dashed, closed })";
+      const opts = bag<typeof options>(options);
       const read = (value: unknown, where: string): Vec3[] => {
-        if (!Array.isArray(value) || value.length < 2) fail(where, `points must be a list of at least two points, got ${show(value)}`, "For example [[0, 0, 0], [1, 0, 0], [1, 1, 1]].");
+        if (!Array.isArray(value)) fail(where, `points must be a list of points, got ${show(value)}`, "For example [[0, 0, 0], [1, 0, 0], [1, 1, 1]].");
         return value.map((q, i) => vec3(q, where, `point ${i}`));
       };
       let pts = read(points, at);
       const fixed = opts.fixed === true;
-      const spec = opts.color ?? colors.blue;
+      let spec: unknown = opts.color ?? colors.blue;
       const material = lineMaterial(spec, at, opts.width ?? 2, opts.dashed === true, opts.opacity ?? 1);
       const object = new LineSegments2(new LineSegmentsGeometry(), material);
       const item: Item = {
         object,
         fixed,
-        rebuild: () => setSegments(object, pairs(pts.map((q) => P(q, fixed)), opts.closed === true)),
+        // A point that isn't one (a NaN in it) leaves a gap, as it does in a curve.
+        rebuild: () => setSegments(object, definedPairs(pts.map((q) => P(q, fixed)), opts.closed === true)),
         recolor: () => void material.color.copy(threeColor(spec, at)),
         dispose() {
           object.geometry.dispose();
@@ -630,8 +733,15 @@ export function scene3d(options: Scene3DOptions = {}) {
       };
       register(item);
       return handle(item, {
-        set(next: unknown) {
-          pts = read(next, "polyline.set(points)");
+        set(...args: unknown[]) {
+          const where = "polyline.set(points, { color })";
+          const { pos, opts: o } = splitArgs(args);
+          if (pos[0] !== undefined) pts = read(pos[0], where);
+          const next = colorFrom(o, where);
+          if (next !== undefined) {
+            spec = next;
+            item.recolor();
+          }
           item.rebuild();
           invalidate();
           return this;
@@ -640,39 +750,49 @@ export function scene3d(options: Scene3DOptions = {}) {
     },
 
     /** The segment from `a` to `b`. `.set(a, b)` moves it. */
-    line(a: unknown, b: unknown, opts: Common & { width?: number; dashed?: boolean; opacity?: number } = {}) {
+    line(a: unknown, b: unknown, options: Common & { width?: number; dashed?: boolean; opacity?: number } = {}) {
       const at = "scene.line(a, b, { color, width, dashed })";
-      const line = api.polyline([vec3(a, at, "a"), vec3(b, at, "b")], opts);
-      const { set, ...rest } = line;
-      return {
-        ...rest,
-        set(a2: unknown, b2: unknown) {
-          set.call(line, [vec3(a2, "line.set(a, b)", "a"), vec3(b2, "line.set(a, b)", "b")]);
+      let ends: [Vec3, Vec3] = [vec3(a, at, "a"), vec3(b, at, "b")];
+      const line = api.polyline(ends, options);
+      const set = line.set;
+      return Object.assign(line, {
+        /** `set(a, b)`, or with the options the line was made with: `set(a, b, { color })`. */
+        set(...args: unknown[]) {
+          const where = "line.set(a, b, { color })";
+          const { pos, opts: o } = splitArgs(args);
+          ends = [pos[0] === undefined ? ends[0] : vec3(pos[0], where, "a"), pos[1] === undefined ? ends[1] : vec3(pos[1], where, "b")];
+          set.call(line, ends, o);
           return this;
         },
-      };
+      });
     },
 
     /** The curve `t => [x, y, z]` for t from t0 to t1. `.set(fn, [t0, t1])` redraws it. */
-    curve(f: unknown, tRange?: unknown, opts: Common & { width?: number; dashed?: boolean; steps?: number; opacity?: number } = {}) {
+    curve(f: unknown, tRange?: unknown, options: Common & { width?: number; dashed?: boolean; steps?: number; opacity?: number } = {}) {
       const at = "scene.curve(t => [x, y, z], [t0, t1], { color, steps })";
+      // scene.curve(f, { color }) leaves the range out.
+      const opts = bag<typeof options>(Array.isArray(tRange) || tRange === undefined ? options : tRange);
       let func = checkFn(f, at, "t => [Math.cos(t), Math.sin(t), t / 4]");
-      let span = checkRange(tRange, at, "the range", [0, 1]);
-      const steps = Math.min(4000, Math.max(2, Math.round(opts.steps ?? 240)));
+      let span = checkRange(Array.isArray(tRange) ? tRange : (opts as { t?: unknown }).t, at, "the range", [0, 1]);
+      const steps = Math.min(4000, Math.max(2, Math.round(Number.isFinite(opts.steps) ? opts.steps! : 240)));
       const fixed = opts.fixed === true;
-      const spec = opts.color ?? colors.blue;
+      let spec: unknown = opts.color ?? colors.blue;
       const material = lineMaterial(spec, at, opts.width ?? 2.5, opts.dashed === true, opts.opacity ?? 1);
       const object = new LineSegments2(new LineSegmentsGeometry(), material);
       let base: Array<Vec3 | null> = [];
+      let told = false;
       const sample = () => {
         base = [];
         for (let i = 0; i <= steps; i++) {
           const t = span[0] + ((span[1] - span[0]) * i) / steps;
           const q = func(t);
           const ok = Array.isArray(q) && q.length >= 2 && q.length <= 3 && q.every((x) => typeof x === "number");
-          if (!ok) fail(at, `the function must return [x, y, z], but at t = ${fmt(t, 4)} it returned ${show(q)}`, "Return an array of three numbers for every t in the range.");
-          const pt: Vec3 = [q[0] as number, q[1] as number, (q[2] as number | undefined) ?? 0];
-          base.push(pt.every(Number.isFinite) ? pt : null);
+          if (!ok && !told) {
+            told = true;
+            warn(at, `the function must return [x, y, z], but at t = ${fmt(t, 4)} it returned ${show(q)}`, "Return an array of three numbers for every t in the range.");
+          }
+          const pt: Vec3 | null = ok ? [q[0] as number, q[1] as number, (q[2] as number | undefined) ?? 0] : null;
+          base.push(pt && defined(pt) ? pt : null);
         }
       };
       const item: Item = {
@@ -697,9 +817,20 @@ export function scene3d(options: Scene3DOptions = {}) {
       sample();
       register(item);
       return handle(item, {
-        set(nextFn?: unknown, nextRange?: unknown) {
-          if (nextFn !== undefined) func = checkFn(nextFn, "curve.set(fn, [t0, t1])", "t => [Math.cos(t), Math.sin(t), t / 4]");
-          if (nextRange !== undefined) span = checkRange(nextRange, "curve.set(fn, [t0, t1])", "the range");
+        /** `set(fn)`, `set(fn, [t0, t1])` or `set([t0, t1])`; with no argument it samples the same function again. */
+        set(...args: unknown[]) {
+          const where = "curve.set(fn, [t0, t1])";
+          const { pos, opts: o } = splitArgs(args);
+          for (const value of pos) {
+            if (typeof value === "function") func = checkFn(value, where, "t => [Math.cos(t), Math.sin(t), t / 4]");
+            else if (value !== undefined) span = checkRange(value, where, "the range");
+          }
+          const next = colorFrom(o, where);
+          if (next !== undefined) {
+            spec = next;
+            item.recolor();
+          }
+          told = false;
           sample();
           item.rebuild();
           invalidate();
@@ -709,40 +840,55 @@ export function scene3d(options: Scene3DOptions = {}) {
     },
 
     /** The plane through `point` with the given `normal`, drawn as a patch. `.set({ normal, point })` moves it. */
-    plane(opts: Common & { normal?: unknown; point?: unknown; size?: unknown; opacity?: number } = {}) {
+    plane(options: Common & { normal?: unknown; point?: unknown; size?: unknown; opacity?: number } = {}, second?: unknown) {
       const at = "scene.plane({ normal, point, size, color })";
-      const half = opts.size === undefined ? R * 0.85 : num(opts.size, at, "size");
-      const corners = (normal: unknown, point: unknown): Vec3[] => {
-        const n = new THREE.Vector3(...vec3(normal ?? [0, 0, 1], at, "normal"));
-        if (n.lengthSq() === 0) fail(at, "the normal is the zero vector", "Give a non-zero normal such as [0, 0, 1].");
+      // scene.plane(normal, point) says the same thing without the braces.
+      const opts = Array.isArray(options) ? ({ ...bag<object>(second), normal: options, ...(Array.isArray(second) ? { point: second } : {}) } as typeof options) : bag<typeof options>(options);
+      const half = typeof opts.size === "number" && opts.size > 0 ? opts.size : R * 0.85;
+      let normal: unknown = opts.normal ?? [0, 0, 1];
+      let point: unknown = opts.point ?? [0, 0, 0];
+      // No corners when the normal is zero or not a number: there is no such plane to draw.
+      const corners = (where: string): Vec3[] | null => {
+        const n = new THREE.Vector3(...vec3(normal, where, "normal"));
+        const p = vec3(point, where, "point");
+        if (!(n.lengthSq() > 0) || !defined(p)) return null;
         n.normalize();
-        const p = vec3(point ?? [0, 0, 0], at, "point");
         // Two directions in the plane; start from whichever axis is least like the normal.
         const seed = Math.abs(n.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
         const u = new THREE.Vector3().crossVectors(seed, n).normalize().multiplyScalar(half);
         const w = new THREE.Vector3().crossVectors(n, u).normalize().multiplyScalar(half);
         return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [p[0] + u.x * i! + w.x * j!, p[1] + u.y * i! + w.y * j!, p[2] + u.z * i! + w.z * j!]);
       };
-      return patch(corners(opts.normal, opts.point), opts, at, (set) => ({
-        set(next: { normal?: unknown; point?: unknown } = {}) {
-          set(corners(next.normal ?? opts.normal, next.point ?? opts.point));
+      const start = corners(at);
+      if (!start && isSettingUp()) warn(at, `there is no plane with normal ${show(normal)} through ${show(point)}, so none is drawn until there is`, "Give a non-zero normal such as [0, 0, 1].");
+      return patch(start, opts, at, (set, recolor) => ({
+        /** `set({ normal, point })` with either or both, or `set(normal, point)`. */
+        set(...args: unknown[]) {
+          const where = "plane.set({ normal, point })";
+          const { pos, opts: o } = splitArgs(args);
+          normal = o.normal ?? pos[0] ?? normal;
+          point = o.point ?? pos[1] ?? point;
+          const next = colorFrom(o, where);
+          if (next !== undefined) recolor(next);
+          set(corners(where));
           return this;
         },
       }));
     },
 
     /** The parallelogram on `u` and `v`, and faintly the plane they span. `.set(u, v)` redraws it. */
-    span(u: unknown, v: unknown, opts: Common & { plane?: boolean; opacity?: number } = {}) {
+    span(u: unknown, v: unknown, options: Common & { plane?: boolean; opacity?: number } = {}) {
       const at = "scene.span(u, v, { color, plane })";
+      const opts = bag<typeof options>(options);
       const fixed = opts.fixed === true;
       const spec = opts.color ?? colors.purple;
-      const corners = (a: Vec3, b: Vec3): Vec3[] => [[0, 0, 0], a, [a[0] + b[0], a[1] + b[1], a[2] + b[2]], b];
-      // The plane itself: a patch through the origin, far wider than the parallelogram.
+      const corners = (a: Vec3, b: Vec3): Vec3[] | null => (defined(a) && defined(b) ? [[0, 0, 0], a, [a[0] + b[0], a[1] + b[1], a[2] + b[2]], b] : null);
+      // The plane itself: a patch through the origin, far wider than the parallelogram. Parallel vectors span no plane.
       const wide = (a: Vec3, b: Vec3): Vec3[] | null => {
         const x = new THREE.Vector3(...a);
         const y = new THREE.Vector3(...b);
         const n = new THREE.Vector3().crossVectors(x, y);
-        if (n.length() < 1e-9 * Math.max(1, x.length() * y.length())) return null;
+        if (!(n.length() >= 1e-9 * Math.max(1, x.length() * y.length()))) return null;
         x.normalize();
         y.crossVectors(n, x).normalize();
         const s = R * 0.95;
@@ -750,23 +896,29 @@ export function scene3d(options: Scene3DOptions = {}) {
       };
       let a = vec3(u, at, "u");
       let b = vec3(v, at, "v");
+      undefinedAtStart(at, [["u", a], ["v", b]]);
       const near = patch(corners(a, b), { ...opts, color: spec, opacity: opts.opacity ?? 0.32 }, at, () => ({}));
-      const far = opts.plane === false ? null : patch(wide(a, b) ?? corners(a, b), { color: spec, fixed, opacity: 0.09, outline: false }, at, () => ({}));
-      far?.show(wide(a, b) !== null);
+      const far = opts.plane === false ? null : patch(wide(a, b), { color: spec, fixed, opacity: 0.09, outline: false }, at, () => ({}));
       return {
         object: near.object,
-        set(nextU: unknown, nextV: unknown) {
-          a = vec3(nextU, "span.set(u, v)", "u");
-          b = vec3(nextV, "span.set(u, v)", "v");
+        /** `set(u, v)`, or with the options the span was made with: `set(u, v, { color })`. */
+        set(...args: unknown[]) {
+          const where = "span.set(u, v)";
+          const { pos, opts: o } = splitArgs(args);
+          if (pos[0] !== undefined) a = vec3(pos[0], where, "u");
+          if (pos[1] !== undefined) b = vec3(pos[1], where, "v");
+          const next = colorFrom(o, where);
+          if (next !== undefined) {
+            near.recolor(next);
+            far?.recolor(next);
+          }
           near.points(corners(a, b));
-          const w = wide(a, b);
-          if (far && w) far.points(w);
-          far?.show(w !== null);
+          far?.points(wide(a, b));
           return this;
         },
-        show(on = true) {
+        show(on: unknown = true) {
           near.show(on);
-          far?.show(on && wide(a, b) !== null);
+          far?.show(on);
           return this;
         },
         remove() {
@@ -777,14 +929,13 @@ export function scene3d(options: Scene3DOptions = {}) {
     },
 
     /** The unit cube (or one of side `size` at `corner`), as edges and faint faces: the thing to watch under `transform`. */
-    cube(opts: Common & { size?: unknown; corner?: unknown; opacity?: number } = {}) {
+    cube(options: Common & { size?: unknown; corner?: unknown; opacity?: number } = {}) {
       const at = "scene.cube({ size, corner, color })";
-      const s = opts.size === undefined ? 1 : num(opts.size, at, "size");
-      const o = opts.corner === undefined ? ([0, 0, 0] as Vec3) : vec3(opts.corner, at, "corner");
+      const opts = bag<typeof options>(typeof options === "number" ? { size: options } : options);
+      let s = opts.size === undefined ? 1 : num(opts.size, at, "size");
+      let o = opts.corner === undefined ? ([0, 0, 0] as Vec3) : vec3(opts.corner, at, "corner");
       const fixed = opts.fixed === true;
-      const spec = opts.color ?? colors.blue;
-      const base: Vec3[] = [];
-      for (const k of [0, 1]) for (const j of [0, 1]) for (const i of [0, 1]) base.push([o[0] + i * s, o[1] + j * s, o[2] + k * s]);
+      let spec: unknown = opts.color ?? colors.blue;
       const edges = [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7];
       const faces = [0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5];
       const fill = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(24), 3)).setIndex(faces), new THREE.MeshBasicMaterial({ color: threeColor(spec, at), transparent: true, opacity: opts.opacity ?? 0.12, side: THREE.DoubleSide, depthWrite: false }));
@@ -794,6 +945,9 @@ export function scene3d(options: Scene3DOptions = {}) {
         object,
         fixed,
         rebuild() {
+          if (!defined(o) || !Number.isFinite(s)) return false;
+          const base: Vec3[] = [];
+          for (const k of [0, 1]) for (const j of [0, 1]) for (const i of [0, 1]) base.push([o[0] + i * s, o[1] + j * s, o[2] + k * s]);
           const pts = base.map((q) => P(q, fixed));
           const position = fill.geometry.getAttribute("position") as THREE.BufferAttribute;
           pts.forEach((q, i) => position.setXYZ(i, q[0], q[1], q[2]));
@@ -815,12 +969,29 @@ export function scene3d(options: Scene3DOptions = {}) {
         },
       };
       register(item);
-      return handle(item, {});
+      return handle(item, {
+        set(...args: unknown[]) {
+          const where = "cube.set({ size, corner, color })";
+          const next = splitArgs(args).opts;
+          if (typeof next.size === "number") s = next.size;
+          if (next.corner !== undefined) o = vec3(next.corner, where, "corner");
+          const colour = colorFrom(next, where);
+          if (colour !== undefined) {
+            spec = colour;
+            item.recolor();
+          }
+          item.rebuild();
+          invalidate();
+          return this;
+        },
+      });
     },
 
     /** The graph z = f(x, y) over a rectangle. `.set(f)` redraws it. */
-    surface(f: unknown, opts: Common & { x?: unknown; y?: unknown; z?: unknown; steps?: number; wire?: boolean; opacity?: number } = {}) {
+    surface(f: unknown, options: Common & { x?: unknown; y?: unknown; z?: unknown; steps?: number; wire?: boolean; opacity?: number } = {}) {
       const at = "scene.surface((x, y) => z, { x: [a, b], y: [c, d] })";
+      const opts = bag<typeof options>(options);
+      const said = once(at);
       let func = checkFn(f, at, "(x, y) => x * x - y * y");
       const xs = checkRange(opts.x, at, "x", [-R, R]);
       const ys = checkRange(opts.y, at, "y", [-R, R]);
@@ -831,7 +1002,7 @@ export function scene3d(options: Scene3DOptions = {}) {
           const x = xs[0] + (xs[1] - xs[0]) * i;
           const y = ys[0] + (ys[1] - ys[0]) * j;
           const z = func(x, y);
-          if (typeof z !== "number") fail(at, `the function must return a number, but at (${fmt(x)}, ${fmt(y)}) it returned ${show(z)}`, "Return the height z for every x and y; for a parametric surface use scene.parametric((u, v) => [x, y, z]).");
+          if (typeof z !== "number") return said(`the function must return a number, but at (${fmt(x)}, ${fmt(y)}) it returned ${show(z)}`, "Return the height z for every x and y; for a parametric surface use scene.parametric((u, v) => [x, y, z]).");
           return Number.isFinite(z) && z >= zs[0] && z <= zs[1] ? [x, y, z] : null;
         },
         opts,
@@ -841,8 +1012,10 @@ export function scene3d(options: Scene3DOptions = {}) {
     },
 
     /** The surface `(u, v) => [x, y, z]`, u and v from 0 to 1 unless given. `.set(f)` redraws it. */
-    parametric(f: unknown, opts: Common & { u?: unknown; v?: unknown; steps?: number; wire?: boolean; opacity?: number } = {}) {
+    parametric(f: unknown, options: Common & { u?: unknown; v?: unknown; steps?: number; wire?: boolean; opacity?: number } = {}) {
       const at = "scene.parametric((u, v) => [x, y, z], { u: [a, b], v: [c, d] })";
+      const opts = bag<typeof options>(options);
+      const said = once(at);
       let func = checkFn(f, at, "(u, v) => [Math.cos(u) * Math.sin(v), Math.sin(u) * Math.sin(v), Math.cos(v)]");
       const us = checkRange(opts.u, at, "u", [0, 1]);
       const vs = checkRange(opts.v, at, "v", [0, 1]);
@@ -852,7 +1025,7 @@ export function scene3d(options: Scene3DOptions = {}) {
           const v = vs[0] + (vs[1] - vs[0]) * j;
           const q = func(u, v);
           const ok = Array.isArray(q) && q.length === 3 && q.every((x) => typeof x === "number");
-          if (!ok) fail(at, `the function must return [x, y, z], but at (${fmt(u)}, ${fmt(v)}) it returned ${show(q)}`, "Return an array of three numbers for every u and v.");
+          if (!ok) return said(`the function must return [x, y, z], but at (${fmt(u)}, ${fmt(v)}) it returned ${show(q)}`, "Return an array of three numbers for every u and v.");
           return (q as number[]).every(Number.isFinite) ? (q as Vec3) : null;
         },
         opts,
@@ -862,18 +1035,28 @@ export function scene3d(options: Scene3DOptions = {}) {
     },
 
     /** Text that stays at a point in space as the scene turns. `.set(text, position)` changes it. */
-    label(text: unknown, position: unknown, opts: Common & { offset?: [number, number] } = {}) {
+    label(text: unknown, position: unknown, options: Common & { offset?: [number, number] } = {}) {
       const at = "scene.label(text, position, { color })";
+      const opts = bag<typeof options>(options);
+      // scene.label([1, 2, 0], "v") is the same label.
+      if (typeof position === "string" || typeof position === "number") [text, position] = [position, text];
       if (text === undefined || text === null || typeof text === "object") fail(at, `the text must be a string, got ${show(text)}`, 'For example scene.label("v", [1, 2, 0]).');
       const label = makeLabel(text, vec3(position, at, "position"), opts.fixed === true, opts.color, at, opts.offset?.[0] ?? 0, opts.offset?.[1] ?? 0);
       invalidate();
       return {
         el: label.el,
         /** `set(text, position)`, or just one of them: a string is the text, an array the position. */
-        set(a: unknown, b?: unknown) {
-          const position = b !== undefined ? b : typeof a === "string" || typeof a === "number" ? undefined : a;
-          if (b !== undefined || position === undefined) label.el.textContent = String(a);
-          if (position !== undefined) label.at = vec3(position, "label.set(text, position)", "position");
+        set(...args: unknown[]) {
+          const where = "label.set(text, position)";
+          const { pos, opts: o } = splitArgs(args);
+          for (const value of pos) {
+            if (typeof value === "string" || typeof value === "number") label.el.textContent = String(value);
+            else if (value !== undefined && value !== null) label.at = vec3(value, where, "position");
+          }
+          if (o.color !== undefined) {
+            rgba(o.color, where);
+            label.el.style.color = String(o.color);
+          }
           invalidate();
           return this;
         },
@@ -881,7 +1064,7 @@ export function scene3d(options: Scene3DOptions = {}) {
           label.el.textContent = String(next);
           return this;
         },
-        show(on = true) {
+        show(on: unknown = true) {
           label.visible = Boolean(on);
           invalidate();
           return this;
@@ -901,8 +1084,8 @@ export function scene3d(options: Scene3DOptions = {}) {
     transform(matrix: unknown, opts: { animate?: boolean; duration?: number } = {}) {
       const at = "scene.transform(M, { animate, duration })";
       const to = mat3(matrix, at);
-      const seconds = opts.duration === undefined ? 1.2 : num(opts.duration, at, "duration");
-      if (opts.animate === false || seconds <= 0 || !mayAnimate()) {
+      const seconds = typeof opts?.duration === "number" && Number.isFinite(opts.duration) ? opts.duration : 1.2;
+      if (opts?.animate === false || seconds <= 0 || !mayAnimate()) {
         tween = null;
         map = to;
         rebuildAll();
@@ -942,7 +1125,8 @@ export function scene3d(options: Scene3DOptions = {}) {
 
     /** Removes one thing a scene method returned. */
     remove(target: unknown) {
-      if (!target || typeof (target as { remove?: unknown }).remove !== "function") fail("scene.remove(handle)", `expected something a scene method returned, got ${show(target)}`, "Keep what scene.vector(…) returns and pass that, or call its own .remove().");
+      if (target === undefined || target === null) return api;
+      if (typeof (target as { remove?: unknown }).remove !== "function") fail("scene.remove(handle)", `expected something a scene method returned, got ${show(target)}`, "Keep what scene.vector(…) returns and pass that, or call its own .remove().");
       (target as { remove(): void }).remove();
       return api;
     },
@@ -963,11 +1147,15 @@ export function scene3d(options: Scene3DOptions = {}) {
     },
   };
 
-  /** A flat four-cornered patch: translucent, outlined, shown under the map by mapping its corners. */
-  function patch<T extends object>(start: Vec3[], opts: Common & { opacity?: number; outline?: boolean }, at: string, extra: (set: (corners: Vec3[]) => void) => T) {
+  /**
+   * A flat four-cornered patch: translucent, outlined, shown under the map by
+   * mapping its corners. With no corners (there is no such plane right now) it
+   * is left out until it is given some.
+   */
+  function patch<T extends object>(start: Vec3[] | null, opts: Common & { opacity?: number; outline?: boolean }, at: string, extra: (set: (corners: Vec3[] | null) => void, recolor: (spec: unknown) => void) => T) {
     let corners = start;
     const fixed = opts.fixed === true;
-    const spec = opts.color ?? colors.green;
+    let spec: unknown = opts.color ?? colors.green;
     const fill = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(12), 3)).setIndex([0, 1, 2, 0, 2, 3]), new THREE.MeshBasicMaterial({ color: threeColor(spec, at), transparent: true, opacity: opts.opacity ?? 0.22, side: THREE.DoubleSide, depthWrite: false }));
     const outline = opts.outline === false ? null : new LineSegments2(new LineSegmentsGeometry(), lineMaterial(spec, at, 1.5, false, 0.8));
     const object = new THREE.Group().add(fill);
@@ -976,7 +1164,9 @@ export function scene3d(options: Scene3DOptions = {}) {
       object,
       fixed,
       rebuild() {
+        if (!corners) return false;
         const pts = corners.map((q) => P(q, fixed));
+        if (!pts.every(defined)) return false;
         const position = fill.geometry.getAttribute("position") as THREE.BufferAttribute;
         pts.forEach((q, i) => position.setXYZ(i, q[0], q[1], q[2]));
         position.needsUpdate = true;
@@ -995,18 +1185,24 @@ export function scene3d(options: Scene3DOptions = {}) {
       },
     };
     register(item);
-    const points = (next: Vec3[]) => {
+    const points = (next: Vec3[] | null) => {
       corners = next;
       item.rebuild();
       invalidate();
     };
-    return { ...handle(item, extra(points)), points };
+    const recolor = (next: unknown) => {
+      spec = next;
+      item.recolor();
+      invalidate();
+    };
+    return Object.assign(handle(item, extra(points, recolor)), { points, recolor });
   }
 
   /** A surface sampled on a grid of the unit square: shaded, coloured by height unless given a colour, with a few grid lines to show its shape. */
   function sheet(sample: (i: number, j: number) => Vec3 | null, opts: Common & { steps?: number; wire?: boolean; opacity?: number }, at: string, replace: (next: unknown) => void) {
-    const n = Math.min(160, Math.max(4, Math.round(opts.steps ?? 48)));
+    const n = Math.min(160, Math.max(4, Math.round(Number.isFinite(opts.steps) ? opts.steps! : 48)));
     const fixed = opts.fixed === true;
+    let tint = opts.color;
     const side = n + 1;
     const base = new Float32Array(side * side * 3);
     const valid = new Uint8Array(side * side);
@@ -1049,7 +1245,7 @@ export function scene3d(options: Scene3DOptions = {}) {
         }
       }
       geometry.setIndex(index);
-      const fixedColour = opts.color === undefined ? null : threeColor(opts.color, at);
+      const fixedColour = tint === undefined ? null : threeColor(tint, at);
       for (let k = 0; k < side * side; k++) {
         if (fixedColour) c.copy(fixedColour);
         else ramp(high > low ? (base[k * 3 + 2]! - low) / (high - low) : 0.5, c);
@@ -1086,9 +1282,7 @@ export function scene3d(options: Scene3DOptions = {}) {
       },
       recolor() {
         wireMaterial.color.copy(threeColor("var(--fg)", at));
-        if (opts.color !== undefined) {
-          evaluate();
-        }
+        if (tint !== undefined) evaluate();
       },
       dispose() {
         geometry.dispose();
@@ -1100,8 +1294,12 @@ export function scene3d(options: Scene3DOptions = {}) {
     evaluate();
     register(item);
     return handle(item, {
-      set(next: unknown) {
-        replace(next);
+      /** `set(f)` draws another function; with no argument the same one is sampled again (it reads something that changed). */
+      set(...args: unknown[]) {
+        const { pos, opts: o } = splitArgs(args);
+        if (pos[0] !== undefined) replace(pos[0]);
+        const next = colorFrom(o, at);
+        if (next !== undefined) tint = next;
         evaluate();
         item.rebuild();
         invalidate();

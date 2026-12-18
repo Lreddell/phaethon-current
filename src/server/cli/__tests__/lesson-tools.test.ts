@@ -158,4 +158,21 @@ describe("a question asked by Claude Code", () => {
     await send(request("claude", "school", "ok whats next"));
     expect(log.text(`stdin-${log.runs()}`)).toBe("ok whats next");
   });
+
+  it("the agent hears how the figure in its last reply ran, with the line that failed", async () => {
+    await send(request("claude", "school", "fenceplease"));
+    const drawn = load("school", THREAD).filter((m) => m.role === "assistant").at(-1)!;
+    const source = /```interactive\n([\s\S]*?)\n```/.exec(drawn.content.map((b) => String(b.text ?? "")).join(""))![1]!;
+    // The chat ran it and one call failed.
+    await call("figure_report", { space: "school", source, problems: ['scene.vector(v, { from, color, label }): v must be three numbers, got "up". Write it as an array like [1, 2, 0]. (line 4)'], fatal: false });
+    await send(request("claude", "school", "why is one missing?"));
+    const told = log.text(`stdin-${log.runs()}`);
+    expect(told.startsWith("why is one missing?\n\n(Phaethon ran the interactive figure in your last reply.")).toBe(true);
+    expect(told).toContain("“Two arrows” ran, but part of it failed.");
+    expect(told).toContain('(line 4: `s.vector("up");`)');
+    // Saved as the user wrote it, and said once: the reply that followed has no figure.
+    expect(JSON.stringify(load("school", THREAD).filter((m) => m.role === "user").at(-1)!.content)).not.toContain("Phaethon ran");
+    await send(request("claude", "school", "ok"));
+    expect(log.text(`stdin-${log.runs()}`)).toBe("ok");
+  });
 });

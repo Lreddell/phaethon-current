@@ -1,4 +1,5 @@
 import { fail, show } from "./math";
+import { caught } from "./problems";
 
 /** The page furniture `viz` builds on: where things mount, what runs once the figure is set up, what is read aloud. */
 
@@ -21,13 +22,29 @@ export function root(): HTMLElement {
 
 let panel: HTMLElement | undefined;
 
-/** The one panel every control goes in: always after the figure, wrapping as the width allows. */
-export function controlsPanel(): HTMLElement {
+/** The panel's parts, in the order they are shown whatever order the script made them in. */
+export type PanelPart = "readouts" | "fields" | "actions";
+const PARTS: PanelPart[] = ["readouts", "fields", "actions"];
+const parts = new Map<PanelPart, HTMLElement>();
+
+/**
+ * The one panel under the figure: what it reads out, then the things to
+ * change, then the buttons. Each part is made when the first thing goes in.
+ */
+export function controlsPanel(part: PanelPart): HTMLElement {
   if (!panel || !panel.isConnected) {
-    panel = h("div", { class: "viz-controls", role: "group", "aria-label": "Controls" });
+    panel = h("div", { class: "viz-panel", role: "group", "aria-label": "Controls" });
+    parts.clear();
     root().append(panel);
   }
-  return panel;
+  let el = parts.get(part);
+  if (!el || !el.isConnected) {
+    el = h("div", { class: `viz-${part}` });
+    parts.set(part, el);
+    const next = PARTS.slice(PARTS.indexOf(part) + 1).map((name) => parts.get(name)).find((other) => other?.isConnected);
+    panel.insertBefore(el, next ?? null);
+  }
+  return el;
 }
 
 /** An element the figure named (`el: "#plot"` or the element itself), or a new block above the controls. */
@@ -60,12 +77,22 @@ export function afterSetup(fn: () => void): void {
   else queueMicrotask(() => guarded(fn));
 }
 
+/**
+ * Runs something the figure wrote (a control's callback). If it throws, the
+ * figure is still there with everything drawn so far, so the failure is said
+ * beside it rather than in its place.
+ */
 export function guarded(fn: () => void): void {
   try {
     fn();
   } catch (e) {
-    reportError(e);
+    caught(e);
   }
+}
+
+/** Whether the figure's scripts are still running for the first time. */
+export function isSettingUp(): boolean {
+  return settingUp;
 }
 
 export function finishSetup(): void {

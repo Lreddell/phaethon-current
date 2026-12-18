@@ -26,13 +26,13 @@ describe("the note sent with a message that asks for a picture", () => {
   test("it is read off the message a turn is about to answer and the reply before it", () => {
     const user = (text: string) => ({ role: "user" as const, content: [{ type: "text", text }] });
     const reply = (text: string) => ({ role: "assistant" as const, content: [{ type: "text", text }] });
-    expect(figureNoteFor([user("hi"), reply("hello"), user("visualize this in 3d")])).toBe(FIGURE_NOTE);
-    expect(figureNoteFor([user("visualize this"), reply(TIKZ_REPLY), user("ok whats next")])).toBeNull();
-    expect(figureNoteFor([user("visualize this"), reply(TIKZ_REPLY), user("that looks bad")])).toBe(FIGURE_NOTE);
+    expect(figureNoteFor([user("hi"), reply("hello"), user("visualize this in 3d")], "school")).toBe(FIGURE_NOTE);
+    expect(figureNoteFor([user("visualize this"), reply(TIKZ_REPLY), user("ok whats next")], "school")).toBeNull();
+    expect(figureNoteFor([user("visualize this"), reply(TIKZ_REPLY), user("that looks bad")], "school")).toBe(FIGURE_NOTE);
     // An answer to a question card is not a message the user wrote, whatever they wrote before it.
-    expect(figureNoteFor([user("plot it"), { role: "assistant", content: [{ type: "tool_use", id: "t", name: "check", input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "B" }] }])).toBeNull();
-    expect(figureNoteFor([user("plot it"), reply("done")])).toBeNull();
-    expect(figureNoteFor([])).toBeNull();
+    expect(figureNoteFor([user("plot it"), { role: "assistant", content: [{ type: "tool_use", id: "t", name: "check", input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "B" }] }], "school")).toBeNull();
+    expect(figureNoteFor([user("plot it"), reply("done")], "school")).toBeNull();
+    expect(figureNoteFor([], "school")).toBeNull();
   });
 
   test("it rides on the message's text without touching what is saved", () => {

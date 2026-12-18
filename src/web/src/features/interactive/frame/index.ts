@@ -3,7 +3,9 @@ import { button, matrixInput, readout, select, slider, toggle } from "./controls
 import { finishSetup, root, watchInput } from "./dom";
 import { complex, fmt, fmtComplex, la } from "./math";
 import { plot2d } from "./plot2d";
+import { onProblem } from "./problems";
 import { OrbitControls, scene3d, THREE } from "./scene3d";
+import { soften, softenMath } from "./soft";
 import { applyTheme, color, colors, onTheme, reducedMotion, theme, watchSystemColors } from "./theme";
 
 /**
@@ -16,9 +18,14 @@ import { applyTheme, color, colors, onTheme, reducedMotion, theme, watchSystemCo
  * these messages, and the page checks each one.
  */
 
-const viz = {
-  scene3d,
-  plot2d,
+/*
+ * Everything a figure calls goes through `soften`: a call that can't do what
+ * it was asked reports why and returns something harmless, and the script
+ * carries on to draw the rest (soft.ts).
+ */
+const viz = soften({
+  scene3d: (...args: Parameters<typeof scene3d>) => soften(scene3d(...args)),
+  plot2d: (...args: Parameters<typeof plot2d>) => soften(plot2d(...args)),
   slider,
   toggle,
   select,
@@ -32,10 +39,10 @@ const viz = {
   get reducedMotion() {
     return reducedMotion();
   },
-  complex: { ...complex, fmt: fmtComplex },
-  la,
+  complex: softenMath({ ...complex, fmt: fmtComplex }),
+  la: softenMath(la),
   fmt,
-};
+});
 Object.assign(window, { THREE, OrbitControls, viz });
 
 function post(message: Record<string, unknown>): void {
@@ -63,9 +70,12 @@ function sourceLine(stack: string | undefined, file: string | undefined, line: n
   return null;
 }
 
+const said = new Set<string>();
+
 function report(message: string, fatal: boolean): void {
-  // A loop that fails every frame says so once, not sixty times a second.
-  if (++reported > 5) return;
+  // A callback that fails on every move of a slider says so once, and a figure full of mistakes names five.
+  if (said.has(message) || ++reported > 5) return;
+  said.add(message);
   post({ type: "error", message, fatal });
 }
 
@@ -89,6 +99,11 @@ window.addEventListener("unhandledrejection", (event) => {
   const line = sourceLine(reason instanceof Error ? reason.stack : undefined, undefined, undefined);
   const message = describe(reason, "A promise in the figure’s script was rejected.");
   report(line ? `${message} (line ${line})` : message, !settled);
+});
+// What `viz` reports without stopping: the figure still runs, short of whatever the call was for.
+onProblem((message, stack) => {
+  const line = sourceLine(stack, undefined, undefined);
+  report(line ? `${message} (line ${line})` : message, false);
 });
 document.addEventListener("securitypolicyviolation", (event) => {
   const what = event.blockedURI && !["inline", "eval"].includes(event.blockedURI) ? event.blockedURI.slice(0, 120) : "something";

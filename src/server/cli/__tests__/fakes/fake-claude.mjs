@@ -215,7 +215,9 @@ if (args[0] === "auth") {
       setInterval(() => {}, 1000);
       return;
     }
-    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: `Reply ${n}.` } } });
-    out({ type: "result", subtype: "success", is_error: false, result: `Reply ${n}.`, session_id: sid });
+    // A reply with a figure in it, for what the app says about how the figure ran.
+    const text = stdin.includes("fenceplease") ? 'Here.\n\n```interactive\n<title>Two arrows</title>\n<script>\nconst s = viz.scene3d();\ns.vector("up");\n</script>\n```' : `Reply ${n}.`;
+    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+    out({ type: "result", subtype: "success", is_error: false, result: text, session_id: sid });
   });
 }

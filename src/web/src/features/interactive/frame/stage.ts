@@ -22,17 +22,19 @@ export function createStage(options: { el?: unknown; height?: unknown }, call: s
     box.style.height = `calc(${height}px * var(--viz-stage-k, 1))`;
   }
   const surface = h("div", { class: "viz-surface", tabindex: 0, role: "application", "aria-roledescription": kind === "3d" ? "3D figure" : "plot", "aria-label": label });
-  const button = (text: string, name: string, run: () => void) => {
-    const b = h("button", { type: "button", class: "viz-tool", "aria-label": name, title: name }, text);
+  const button = (icon: string, name: string, run: () => void) => {
+    const b = h("button", { type: "button", class: "viz-tool", "aria-label": name, title: name });
+    // Our own markup, never a figure's: three small line icons.
+    b.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>`;
     b.addEventListener("click", run);
     return b;
   };
   const tools = h(
     "div",
     { class: "viz-tools", role: "group", "aria-label": "View" },
-    button("−", "Zoom out", () => view.zoom(1.25)),
-    button("+", "Zoom in", () => view.zoom(0.8)),
-    button("⟲", "Reset view", () => view.reset()),
+    button('<path d="M3.5 8h9"/>', "Zoom out", () => view.zoom(1.25)),
+    button('<path d="M3.5 8h9M8 3.5v9"/>', "Zoom in", () => view.zoom(0.8)),
+    button('<path d="M3 8a5 5 0 1 0 1.6-3.7"/><path d="M3 3v3h3"/>', "Reset view", () => view.reset()),
   );
   box.append(surface, tools);
   return {

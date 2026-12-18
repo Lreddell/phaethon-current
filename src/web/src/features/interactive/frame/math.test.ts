@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { complex as C, complexResult, ease, fmt, fmtComplex, fromOf, la, mat2, mat3, niceStep, range, vec2, vec3 } from "./math";
+import { bag, complex as C, complexResult, defined, ease, fmt, fmtComplex, fromOf, isOptions, la, mat2, mat3, niceStep, place3, range, splitArgs, vec2, vec3 } from "./math";
 
 const close = (a: number[], b: number[], digits = 9) => {
   expect(a.length).toBe(b.length);
@@ -28,16 +28,51 @@ describe("argument checks", () => {
     expect(range(undefined, "f", "x", [-1, 1])).toEqual([-1, 1]);
   });
   it("say which call, what was wrong and how to fix it", () => {
-    expect(() => vec3("up", "scene.vector(v)", "v")).toThrow('scene.vector(v): v must be three finite numbers, got "up". Write it as an array like [1, 2, 0]');
-    expect(() => vec3([1, Number.NaN, 0], "scene.point(p)")).toThrow(/got \[1,"NaN",0\].*check for NaN/);
-    expect(() => vec3([1, 2, 3, 4], "f")).toThrow(/three finite numbers/);
-    expect(() => vec2([1, 2, 3], "plot.point(p)")).toThrow(/two finite numbers.*\[1, 2\]/);
+    expect(() => vec3("up", "scene.vector(v)", "v")).toThrow('scene.vector(v): v must be three numbers, got "up". Write it as an array like [1, 2, 0]');
+    expect(() => vec3([1, 2, 3, 4], "f")).toThrow(/three numbers/);
+    expect(() => vec2([1, 2, 3], "plot.point(p)")).toThrow(/two numbers.*\[1, 2\]/);
+    expect(() => place3([1, Number.NaN, 0], "scene.view(position)", "position")).toThrow(/position must be three finite numbers, got \[1,"NaN",0\]/);
     expect(() => mat3([[1, 2], [3]], "scene.transform(M)")).toThrow(/scene\.transform\(M\): the matrix must be 3×3.*\[\[a, b, c\]/);
     expect(() => mat2([[1, 2, 3], [4, 5, 6], [7, 8, 9]], "plot.gridTransform(M)")).toThrow(/2×2.*\[\[a, b\], \[c, d\]\]/);
-    expect(() => range([3, 1], "plot.fn(f)", "domain")).toThrow(/domain must be \[min, max\] with min < max, got \[3,1\]/);
-    expect(() => la.inv([[1, 2], [2, 4]])).toThrow(/singular.*viz\.la\.det/);
-    expect(() => la.apply([[1, 0], [0, 1]], [1, 2, 3])).toThrow(/2×2 matrix can't act on a vector with 3 entries/);
+    expect(() => range([3, 3], "plot.fn(f)", "domain")).toThrow(/domain must be \[min, max\] with min < max, got \[3,3\]/);
+    expect(() => la.dot("u", [1, 2])).toThrow(/a vector must be 2 or 3 numbers, got "u"/);
     expect(() => C.mul("i", 2)).toThrow(/a complex number is \[re, im\] or a real number, got "i"/);
+  });
+
+  it("read what a figure is likely to write instead, rather than refuse it", () => {
+    // A three.js vector, a typed array, a complex number, a point of the plane given in space.
+    expect(vec3(new Float32Array([1, 2, 3]), "f")).toEqual([1, 2, 3]);
+    expect(vec2({ re: 1, im: -2 }, "f")).toEqual([1, -2]);
+    expect(vec2([1, 2, 0], "f")).toEqual([1, 2]);
+    // A range the wrong way round, or a reach either side of zero.
+    expect(range([3, 1], "f", "x")).toEqual([1, 3]);
+    expect(range(4, "f", "x")).toEqual([-4, 4]);
+  });
+
+  it("let a point that isn't a number through, to be left out of the drawing", () => {
+    // A slider at the one position where the figure divides by zero: nothing to refuse, nothing to draw.
+    const p = vec3([1, Number.NaN, 0], "scene.point(p)");
+    expect(defined(p)).toBe(false);
+    expect(defined(vec3([1, 2, 3], "f"))).toBe(true);
+    expect(defined(vec2([1 / 0, 0], "f"))).toBe(false);
+  });
+
+  it("tell a call's options from its positions, in whatever a .set is handed", () => {
+    expect(isOptions({ color: "#8b5cf6", label: "a2" })).toBe(true);
+    expect(isOptions({ x: 1, y: 2 })).toBe(false);
+    expect(isOptions({ re: 1, im: 2 })).toBe(false);
+    expect(isOptions([1, 2])).toBe(false);
+    expect(isOptions(new Float32Array(3))).toBe(false);
+    expect(isOptions(new (class Vector3 {})())).toBe(false);
+    expect(isOptions(null)).toBe(false);
+    // vector.set(v, { color, label }): what the arrow was made with.
+    expect(splitArgs([[1, 2, 0], { color: "#8b5cf6", label: "a2" }])).toEqual({ pos: [[1, 2, 0]], opts: { color: "#8b5cf6", label: "a2" } });
+    expect(splitArgs([[1, 2, 0], [0, 0, 1]])).toEqual({ pos: [[1, 2, 0], [0, 0, 1]], opts: {} });
+    expect(splitArgs([{ color: "red" }])).toEqual({ pos: [], opts: { color: "red" } });
+    expect(splitArgs([[1, 2], undefined])).toEqual({ pos: [[1, 2]], opts: {} });
+    expect(bag(null)).toEqual({});
+    expect(bag("red")).toEqual({});
+    expect(bag({ size: 2 })).toEqual({ size: 2 });
   });
 });
 
@@ -99,8 +134,24 @@ describe("viz.la", () => {
     close(la.normalize([0, 3, 4]), [0, 0.6, 0.8]);
     close(la.proj([2, 3], [1, 0]), [2, 0]);
     expect(la.angle([1, 0], [0, 2])).toBeCloseTo(Math.PI / 2);
-    expect(() => la.add([1, 2], [1, 2, 3])).toThrow(/2 and 3 entries/);
-    expect(() => la.normalize([0, 0, 0])).toThrow(/zero vector/);
+    // A vector of the plane beside one of space has z = 0.
+    expect(la.add([1, 2], [1, 2, 3])).toEqual([2, 4, 3]);
+    expect(la.dot([1, 2, 3], [4, 5])).toBe(14);
+  });
+  it("answers NaN where there is no answer, so a figure dragged there keeps running", () => {
+    // The Gram–Schmidt figure with a2 pulled onto a1: v2 is zero and has no direction.
+    expect(la.normalize([0, 0, 0])).toEqual([Number.NaN, Number.NaN, Number.NaN]);
+    expect(la.proj([1, 2], [0, 0])).toEqual([Number.NaN, Number.NaN]);
+    expect(la.angle([1, 0], [0, 0])).toBeNaN();
+    expect(la.inv([[1, 2], [2, 4]])).toEqual([[Number.NaN, Number.NaN], [Number.NaN, Number.NaN]]);
+    expect(la.eig([[Number.NaN, 0], [0, 1]])).toEqual([]);
+    // NaN goes in as easily as it comes out.
+    expect(la.scale([Number.NaN, 1], 2)).toEqual([Number.NaN, 2]);
+    expect(la.norm([Number.NaN, 1])).toBeNaN();
+    expect(fmt(la.angle([1, 0], [0, 0]))).toBe("undefined");
+    // A 2×2 matrix moves x and y of a vector in space; a 3×3 one takes a vector of the plane as z = 0.
+    expect(la.apply([[0, -1], [1, 0]], [1, 2, 3])).toEqual([-2, 1, 3]);
+    expect(la.apply([[1, 0, 0], [0, 1, 0], [1, 1, 1]], [2, 3])).toEqual([2, 3, 5]);
   });
   it("does matrix arithmetic", () => {
     expect(la.apply([[2, 0], [0, 3]], [1, 1])).toEqual([2, 3]);

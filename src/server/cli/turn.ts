@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { log as coreLog } from "../log.ts";
 import type { AgentEvent, ErrorCode, LessonAnswer, UiRecord } from "../../shared/agent.ts";
-import { figureNote } from "../agent/figure-note.ts";
+import { figureNotes } from "../agent/figure-note.ts";
 import { answerPrompt, applyAnswer, closeOpenQuestion } from "../agent/lesson.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { claim, release, turnKey, type Run } from "../core/runs.ts";
@@ -240,8 +240,9 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   } else {
     // A question left waiting is closed by a new message; the CLI expected the answer next, so it is told.
     const movedOn = closeOpenQuestion(msgs);
-    // A message that asks for a picture goes with a note to draw it as an interactive figure (agent/figure-note.ts).
-    const figure = figureNote(req.prompt, [...toUi(msgs)].reverse().find((m) => m.role === "assistant")?.text ?? "");
+    // A message goes with how the last reply's figures ran, and, when it asks for a picture, a note to draw it
+    // as an interactive figure (agent/figure-note.ts).
+    const figure = figureNotes(req.space, req.prompt, [...toUi(msgs)].reverse().find((m) => m.role === "assistant")?.text ?? "");
     ask = (movedOn ? `${MOVED_ON_NOTE}\n\n` : "") + req.prompt + attachmentNote(req.attachments, req.spaceDir, external) + (figure ? `\n\n${figure}` : "");
   }
   const tag = sessionTag(cli, req.configDir);

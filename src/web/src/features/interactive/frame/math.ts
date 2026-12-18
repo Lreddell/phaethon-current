@@ -30,14 +30,49 @@ export function fail(call: string, problem: string, fix: string): never {
 }
 
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const numeric = (x: unknown): x is number => typeof x === "number";
 
+/** The numbers of a point however it was written: an array, a typed array, `{ x, y, z }` (a three.js vector is one) or `{ re, im }`. */
 function xyz(value: unknown): unknown[] | null {
   if (Array.isArray(value)) return value;
-  if (value && typeof value === "object" && "x" in value && "y" in value) {
-    const o = value as { x: unknown; y: unknown; z?: unknown };
-    return o.z === undefined ? [o.x, o.y] : [o.x, o.y, o.z];
+  if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return Array.from(value as unknown as ArrayLike<number>);
+  if (value && typeof value === "object") {
+    if ("x" in value && "y" in value) {
+      const o = value as { x: unknown; y: unknown; z?: unknown };
+      return o.z === undefined ? [o.x, o.y] : [o.x, o.y, o.z];
+    }
+    if ("re" in value && "im" in value) return [(value as { re: unknown }).re, (value as { im: unknown }).im];
   }
   return null;
+}
+
+/**
+ * Whether a value is a bag of options: a plain object that isn't a point
+ * (`{ x, y }`, `{ re, im }`), a list, a typed array or an object of some class.
+ */
+export function isOptions(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !("x" in value && "y" in value) && !("re" in value && "im" in value);
+}
+
+/** The options a call was given, or none: `null`, a string or a list where options go is nothing to read. */
+export function bag<T extends object>(value: unknown): T {
+  return (isOptions(value) ? value : {}) as T;
+}
+
+/**
+ * The arguments of a `.set(…)`, split into what comes before the options and
+ * the options. A model hands `.set` what it handed the call that made the
+ * thing (`arrow.set(v, { color, label })`), sometimes the options alone, so
+ * every `.set` reads both.
+ */
+export function splitArgs(args: readonly unknown[]): { pos: unknown[]; opts: Record<string, unknown> } {
+  const at = args.findIndex(isOptions);
+  const pos = at < 0 ? [...args] : args.slice(0, at);
+  while (pos.length && pos[pos.length - 1] === undefined) pos.pop();
+  return { pos, opts: at < 0 ? {} : (args[at] as Record<string, unknown>) };
 }
 
 /**
@@ -46,35 +81,51 @@ function xyz(value: unknown): unknown[] | null {
  * one (its `from`, if it has any) and never as a point.
  */
 export function fromOf(second: unknown): unknown {
-  if (second && typeof second === "object" && !Array.isArray(second) && !ArrayBuffer.isView(second) && !("x" in second)) return (second as { from?: unknown }).from;
-  return second;
+  return isOptions(second) ? second.from : second;
 }
 
-/** A point or vector in space: `[x, y, z]`, `[x, y]` (z = 0) or anything with x, y, z. */
+/** Whether every coordinate is a real number: a point with a NaN in it is somewhere the mathematics isn't defined. */
+export function defined(point: readonly number[]): boolean {
+  return point.every(Number.isFinite);
+}
+
+/**
+ * A point or vector in space: `[x, y, z]`, `[x, y]` (z = 0) or anything with
+ * x, y, z. Its numbers may be NaN or infinite (a division by zero at one
+ * position of a slider): whatever draws it leaves it out until they aren't.
+ */
 export function vec3(value: unknown, call: string, name = "the vector"): Vec3 {
   const a = xyz(value);
-  if (!a || a.length < 2 || a.length > 3 || !a.every(finite)) {
-    fail(call, `${name} must be three finite numbers, got ${show(value)}`, "Write it as an array like [1, 2, 0]; check for NaN from a division or a square root.");
+  if (!a || a.length < 2 || a.length > 3 || !a.every(numeric)) {
+    fail(call, `${name} must be three numbers, got ${show(value)}`, "Write it as an array like [1, 2, 0].");
   }
   return [a[0] as number, a[1] as number, (a[2] as number | undefined) ?? 0];
 }
 
-/** A point or vector in the plane: `[x, y]` (a complex number is one too). */
+/** A point or vector in the plane: `[x, y]` (a complex number is one too). A third number is dropped when it is 0. */
 export function vec2(value: unknown, call: string, name = "the point"): Vec2 {
   const a = xyz(value);
-  if (!a || a.length !== 2 || !a.every(finite)) {
-    fail(call, `${name} must be two finite numbers, got ${show(value)}`, "Write it as an array like [1, 2]; check for NaN from a division or a square root.");
+  if (!a || !(a.length === 2 || (a.length === 3 && a[2] === 0)) || !a.every(numeric)) {
+    fail(call, `${name} must be two numbers, got ${show(value)}`, "Write it as an array like [1, 2].");
   }
   return [a[0] as number, a[1] as number];
 }
 
-/** `[min, max]` with min < max. */
+/** A point that has to be somewhere (a camera, a corner): `vec3` with every number finite. */
+export function place3(value: unknown, call: string, name: string): Vec3 {
+  const p = vec3(value, call, name);
+  if (!defined(p)) fail(call, `${name} must be three finite numbers, got ${show(value)}`, "Check for NaN from a division or a square root.");
+  return p;
+}
+
+/** `[min, max]`. Written the other way round it is turned; a positive number alone reaches that far either side of zero. */
 export function range(value: unknown, call: string, name: string, fallback?: Vec2): Vec2 {
   if (value === undefined && fallback) return fallback;
-  if (!Array.isArray(value) || value.length !== 2 || !value.every(finite) || value[0] >= value[1]) {
+  if (finite(value) && value > 0) return [-value, value];
+  if (!Array.isArray(value) || value.length !== 2 || !value.every(finite) || value[0] === value[1]) {
     fail(call, `${name} must be [min, max] with min < max, got ${show(value)}`, `For example ${name}: [-3, 3].`);
   }
-  return [value[0] as number, value[1] as number];
+  return value[0] < value[1] ? [value[0] as number, value[1] as number] : [value[1] as number, value[0] as number];
 }
 
 export function fn(value: unknown, call: string, example: string): (...args: number[]) => unknown {
@@ -89,11 +140,11 @@ export function num(value: unknown, call: string, name: string): number {
 
 function rows(value: unknown, n: number): number[][] | null {
   if (!Array.isArray(value)) return null;
-  if (value.length === n * n && value.every(finite)) return Array.from({ length: n }, (_, r) => (value as number[]).slice(r * n, r * n + n));
+  if (value.length === n * n && value.every(numeric)) return Array.from({ length: n }, (_, r) => (value as number[]).slice(r * n, r * n + n));
   if (value.length !== n) return null;
   const out: number[][] = [];
   for (const row of value) {
-    if (!Array.isArray(row) || row.length !== n || !row.every(finite)) return null;
+    if (!Array.isArray(row) || row.length !== n || !row.every(numeric)) return null;
     out.push([...(row as number[])]);
   }
   return out;
@@ -105,13 +156,13 @@ export function mat3(value: unknown, call: string): Mat3 {
   if (three) return three as Mat3;
   const two = rows(value, 2);
   if (two) return [[two[0]![0]!, two[0]![1]!, 0], [two[1]![0]!, two[1]![1]!, 0], [0, 0, 1]];
-  return fail(call, `the matrix must be 3×3 rows of finite numbers, got ${show(value)}`, "Write it as [[a, b, c], [d, e, f], [g, h, i]] (rows), or a 2×2 [[a, b], [c, d]].");
+  return fail(call, `the matrix must be 3×3 rows of numbers, got ${show(value)}`, "Write it as [[a, b, c], [d, e, f], [g, h, i]] (rows), or a 2×2 [[a, b], [c, d]].");
 }
 
 /** A 2×2 matrix as rows. */
 export function mat2(value: unknown, call: string): Mat2 {
   const two = rows(value, 2);
-  if (!two) fail(call, `the matrix must be 2×2 rows of finite numbers, got ${show(value)}`, "Write it as [[a, b], [c, d]] (rows).");
+  if (!two) fail(call, `the matrix must be 2×2 rows of numbers, got ${show(value)}`, "Write it as [[a, b], [c, d]] (rows).");
   return two as Mat2;
 }
 
@@ -237,22 +288,37 @@ export function complexResult(value: unknown): Complex | null {
 
 /* ---------- linear algebra on small matrices ---------- */
 
+/*
+ * These helpers run inside a figure's own callbacks, on whatever the person
+ * has dragged or typed: a vector pulled to zero, a matrix made singular. So
+ * they refuse only what isn't a vector or a matrix at all. Where the
+ * mathematics has no answer (the direction of the zero vector, the inverse
+ * of a singular matrix) the answer is NaN, which draws as nothing and reads
+ * as "undefined", and the rest of the callback carries on.
+ */
+
 function vector(value: unknown, call: string): number[] {
   const a = xyz(value);
-  if (!a || a.length < 2 || a.length > 3 || !a.every(finite)) fail(call, `a vector must be 2 or 3 finite numbers, got ${show(value)}`, "Write it as [x, y] or [x, y, z].");
+  if (!a || a.length < 2 || a.length > 3 || !a.every(numeric)) fail(call, `a vector must be 2 or 3 numbers, got ${show(value)}`, "Write it as [x, y] or [x, y, z].");
   return a as number[];
 }
 
+/** Two vectors of the same length: one in the plane beside one in space gets z = 0. */
 function pair(a: unknown, b: unknown, call: string): [number[], number[]] {
   const x = vector(a, call);
   const y = vector(b, call);
-  if (x.length !== y.length) fail(call, `the two vectors have ${x.length} and ${y.length} entries`, "Give both the same length.");
-  return [x, y];
+  if (x.length === y.length) return [x, y];
+  return [x.length < y.length ? [...x, 0] : x, y.length < x.length ? [...y, 0] : y];
+}
+
+function anyNumber(value: unknown, call: string, name: string): number {
+  if (typeof value !== "number") fail(call, `${name} must be a number, got ${show(value)}`, "Check for a missing value.");
+  return value;
 }
 
 function square(value: unknown, call: string): number[][] {
   const m = rows(value, 3) ?? rows(value, 2);
-  if (!m) fail(call, `the matrix must be 2×2 or 3×3 rows of finite numbers, got ${show(value)}`, "Write it as [[a, b], [c, d]] (rows).");
+  if (!m) fail(call, `the matrix must be 2×2 or 3×3 rows of numbers, got ${show(value)}`, "Write it as [[a, b], [c, d]] (rows).");
   return m;
 }
 
@@ -345,7 +411,7 @@ export const la = {
   },
   scale: (v: unknown, k: unknown): number[] => {
     const x = vector(v, "viz.la.scale(v, k)");
-    const f = num(k, "viz.la.scale(v, k)", "k");
+    const f = anyNumber(k, "viz.la.scale(v, k)", "k");
     return x.map((e) => e * f);
   },
   dot: (a: unknown, b: unknown): number => {
@@ -361,29 +427,31 @@ export const la = {
   normalize: (v: unknown): number[] => {
     const x = vector(v, "viz.la.normalize(v)");
     const length = Math.hypot(...x);
-    if (length === 0) fail("viz.la.normalize(v)", "the zero vector has no direction", "Check the vector isn't [0, 0, 0] before normalizing it.");
-    return x.map((e) => e / length);
+    // The zero vector has no direction: NaN, so what is drawn from it isn't.
+    return x.map((e) => (length === 0 ? Number.NaN : e / length));
   },
   /** The projection of u onto v. */
   proj: (u: unknown, v: unknown): number[] => {
     const [x, y] = pair(u, v, "viz.la.proj(u, v)");
     const d = y.reduce((sum, e) => sum + e * e, 0);
-    if (d === 0) fail("viz.la.proj(u, v)", "can't project onto the zero vector", "Make v non-zero.");
     const k = x.reduce((sum, e, i) => sum + e * y[i]!, 0) / d;
-    return y.map((e) => e * k);
+    // Onto the zero vector there is no projection.
+    return y.map((e) => (d === 0 ? Number.NaN : e * k));
   },
   /** The angle between u and v, in radians. */
   angle: (u: unknown, v: unknown): number => {
     const [x, y] = pair(u, v, "viz.la.angle(u, v)");
     const d = Math.hypot(...x) * Math.hypot(...y);
-    if (d === 0) fail("viz.la.angle(u, v)", "the zero vector makes no angle", "Make both vectors non-zero.");
+    if (d === 0) return Number.NaN;
     return Math.acos(Math.min(1, Math.max(-1, x.reduce((sum, e, i) => sum + e * y[i]!, 0) / d)));
   },
   apply: (m: unknown, v: unknown): number[] => {
     const a = square(m, "viz.la.apply(M, v)");
     const x = vector(v, "viz.la.apply(M, v)");
-    if (x.length !== a.length) fail("viz.la.apply(M, v)", `a ${a.length}×${a.length} matrix can't act on a vector with ${x.length} entries`, "Give the vector as many entries as the matrix has columns.");
-    return a.map((row) => row.reduce((sum, e, i) => sum + e * x[i]!, 0));
+    // A 2×2 matrix moves x and y of a vector in space and leaves z; a 3×3 one takes a vector in the plane as z = 0.
+    if (a.length === 2 && x.length === 3) return [a[0]![0]! * x[0]! + a[0]![1]! * x[1]!, a[1]![0]! * x[0]! + a[1]![1]! * x[1]!, x[2]!];
+    const full = x.length < a.length ? [...x, 0] : x;
+    return a.map((row) => row.reduce((sum, e, i) => sum + e * full[i]!, 0));
   },
   mul: (a: unknown, b: unknown): number[][] => {
     const x = square(a, "viz.la.mul(A, B)");
@@ -399,7 +467,8 @@ export const la = {
   inv: (m: unknown): number[][] => {
     const a = square(m, "viz.la.inv(M)");
     const d = det(a);
-    if (Math.abs(d) < 1e-12 * Math.max(1, ...a.flat().map(Math.abs)) ** a.length) fail("viz.la.inv(M)", "the matrix is singular (its determinant is 0)", "Check viz.la.det(M) first and show that case in words.");
+    // A singular matrix has no inverse.
+    if (Math.abs(d) < 1e-12 * Math.max(1, ...a.flat().map(Math.abs)) ** a.length) return a.map((row) => row.map(() => Number.NaN));
     if (a.length === 2) return [[a[1]![1]! / d, -a[0]![1]! / d], [-a[1]![0]! / d, a[0]![0]! / d]];
     const cof = (r: number, col: number) => {
       const sub = a.filter((_, i) => i !== r).map((row) => row.filter((_, j) => j !== col));
@@ -410,14 +479,13 @@ export const la = {
   identity: (n = 3): number[][] => Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_x, col) => (r === col ? 1 : 0))),
   /** A rotation by `angle` radians: 2×2 with no axis, 3×3 about `axis` ("x", "y", "z" or a vector). */
   rotation: (angle: unknown, axis?: unknown): number[][] => {
-    const t = num(angle, "viz.la.rotation(angle, axis)", "angle");
+    const t = anyNumber(angle, "viz.la.rotation(angle, axis)", "angle");
     const cs = Math.cos(t);
     const sn = Math.sin(t);
     if (axis === undefined) return [[cs, -sn], [sn, cs]];
     const named: Record<string, Vec3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
     const raw = typeof axis === "string" && named[axis] ? named[axis]! : vec3(axis, "viz.la.rotation(angle, axis)", "axis");
     const length = Math.hypot(...raw);
-    if (length === 0) fail("viz.la.rotation(angle, axis)", "the axis is the zero vector", 'Use "x", "y", "z" or a non-zero vector.');
     const [x, y, z] = raw.map((e) => e / length) as Vec3;
     const k = 1 - cs;
     return [
@@ -433,6 +501,7 @@ export const la = {
    */
   eig: (m: unknown): Array<{ value: number; vector: number[] }> => {
     const a = square(m, "viz.la.eig(M)");
+    if (!a.flat().every(Number.isFinite)) return [];
     const scale = Math.max(1e-300, ...a.flat().map(Math.abs));
     const out: Array<{ value: number; vector: number[] }> = [];
     for (const value of realEigenvalues(a)) {

@@ -74,12 +74,14 @@ test("a figure runs in a frame that may only run scripts, and its slider moves i
   await expect(readout).toHaveText("5");
   await slider.fill("2");
   await expect(readout).toHaveText("8");
-  await expect(slider).toHaveAttribute("aria-valuetext", "2");
+  // What is shown beside it, which keeps its decimals so nothing shifts as it moves.
+  await expect(slider).toHaveAttribute("aria-valuetext", "2.00");
+  await expect(frame.locator(".viz-slider output")).toHaveText("2.00");
 
   // The frame is as tall as what is in it: the plot and its controls, with nothing to scroll.
   const box = await iframe.boundingBox();
   expect(box!.height).toBeGreaterThan(340);
-  expect(box!.height).toBeLessThan(480);
+  expect(box!.height).toBeLessThan(520);
   expect(await frame.locator("html").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
 });
 
@@ -306,7 +308,130 @@ viz.button("Turn u", () => u.set([2, 1], { label: "u" }));
   await expect(frame.getByText("(2, 3, 2)")).toBeVisible();
   await frame.getByRole("button", { name: "Turn u" }).click();
   await expect(reply.locator("[data-interactive]")).toHaveAttribute("data-interactive", "ready");
-  await expect(reply.getByText("Something in this figure failed")).toHaveCount(0);
+  await expect(reply.getByText("Part of this figure failed")).toHaveCount(0);
+});
+
+test("set takes options alone, and a value that isn’t defined hides the thing instead of failing", async ({ page }) => {
+  // Gram–Schmidt as a model writes it: restyle with options only, and pass through a zero vector on the way.
+  const reply = await ask(
+    page,
+    `<title>Gram–Schmidt</title>
+<script>
+const p = viz.plot2d({ x: [-4, 4] });
+const a = p.vector([2, 1], { label: "a1" });
+const q = p.vector([1, 0], { label: "q" });
+a.set({ color: "#8b5cf6", label: "a2" });
+a.set([1, 2], { color: "#8b5cf6", label: "a2" });
+const s = viz.scene3d({ range: 3 });
+const w = s.vector([1, 1, 0], { label: "w" });
+const out = viz.readout("unit");
+viz.slider("length", { min: 0, max: 2, step: 1, value: 0 }, t => {
+  const u = viz.la.normalize([t, 0, 0]);
+  w.set(u, { color: "#8b5cf6", label: "u" });
+  q.set(viz.la.normalize([t, 0]));
+  out.set(u[0]);
+});
+</script>`,
+  );
+  await expect(reply.locator("[data-interactive]")).toHaveAttribute("data-interactive", "ready");
+  const frame = reply.frameLocator("iframe");
+  // At 0 there is no unit vector: the readout says so and nothing failed.
+  await expect(frame.locator(".viz-readout output")).toHaveText("undefined");
+  await frame.getByRole("slider", { name: "length" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(frame.locator(".viz-readout output")).toHaveText("1");
+  await page.keyboard.press("Home");
+  await expect(frame.locator(".viz-readout output")).toHaveText("undefined");
+  await expect(reply.getByText("Part of this figure failed")).toHaveCount(0);
+  await expect(reply.getByText("Couldn’t run this figure")).toHaveCount(0);
+});
+
+const CONTROLS = `<title>Controls</title>
+<script>
+const p = viz.plot2d({ x: [-4, 4] });
+const said = viz.readout("picked");
+viz.button("Reset", () => said.set("reset"), { primary: true });
+viz.toggle("Show grid", true, on => said.set(on ? "grid" : "bare"));
+viz.select("Basis", ["standard", "eigen"], v => said.set(v));
+viz.select("Method", ["Gram–Schmidt", "Householder reflections", "Givens rotations", "Cholesky", "SVD"], v => said.set(v));
+viz.slider("angle", { min: -180, max: 180, value: 30, unit: "°" }, v => said.set(v, 0));
+viz.matrixInput("A", [[1, 0], [0, 1]], () => {});
+</script>`;
+
+test("controls are one panel in the app’s style: readouts, then fields by kind, then buttons", async ({ page }) => {
+  const reply = await ask(page, CONTROLS);
+  const frame = reply.frameLocator("iframe");
+  const panel = frame.getByRole("group", { name: "Controls" });
+  await expect(panel).toHaveCount(1);
+  // Whatever order the script made them in.
+  expect(await panel.evaluate((el) => [...el.children].map((c) => c.className))).toEqual(["viz-readouts", "viz-fields", "viz-actions"]);
+  expect(await panel.locator(".viz-fields > *").evaluateAll((els) => els.map((el) => el.className.replace("viz-field ", "")))).toEqual(["viz-matrix", "viz-slider", "viz-choice", "viz-choice", "viz-toggles"]);
+
+  const picked = frame.locator(".viz-readout output");
+  // A slider: its value with its unit beside the label, and the same keys whatever the step.
+  const slider = frame.getByRole("slider", { name: "angle" });
+  await expect(slider).toHaveAttribute("aria-valuetext", "30°");
+  await slider.focus();
+  await page.keyboard.press("End");
+  await expect(picked).toHaveText("180");
+  await page.keyboard.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuetext", "−180°");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(picked).toHaveText("−144");
+
+  // A switch, by its name and with Space.
+  const grid = frame.getByRole("switch", { name: "Show grid" });
+  await expect(grid).toBeChecked();
+  await grid.focus();
+  await page.keyboard.press("Space");
+  await expect(grid).not.toBeChecked();
+  await expect(picked).toHaveText("bare");
+
+  // A few short choices are segments (a radio group moved through with arrows); many are a menu.
+  const basis = frame.getByRole("radiogroup", { name: "Basis" });
+  await expect(basis.getByRole("radio", { name: "standard" })).toBeChecked();
+  await basis.getByRole("radio", { name: "standard" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(basis.getByRole("radio", { name: "eigen" })).toBeChecked();
+  await expect(picked).toHaveText("eigen");
+  await frame.getByRole("combobox", { name: "Method" }).selectOption("Cholesky");
+  await expect(picked).toHaveText("Cholesky");
+
+  // The one button that matters most is the app's filled button: the app's own ink, not a colour of the figure's.
+  const reset = frame.getByRole("button", { name: "Reset", exact: true });
+  const ink = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--ink)";
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  });
+  expect(await reset.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(ink);
+  await reset.click();
+  await expect(picked).toHaveText("reset");
+  await expect(reply.getByText("Part of this figure failed")).toHaveCount(0);
+});
+
+test("a call that can’t do what it was asked says so and the rest of the figure still runs", async ({ page }) => {
+  const reply = await ask(
+    page,
+    `<title>One bad call</title>
+<p>Before.</p>
+<script>
+const s = viz.scene3d();
+const bad = s.vector("up");
+bad.set([1, 2, 3]).show(true);
+viz.readout("after").set("still here");
+</script>`,
+  );
+  await expect(reply.locator("[data-interactive]")).toHaveAttribute("data-interactive", "ready");
+  // Everything after the bad call ran, even the calls on what it would have returned.
+  await expect(reply.frameLocator("iframe").locator(".viz-readout output")).toHaveText("still here");
+  const note = reply.getByRole("group", { name: "Part of this figure failed" });
+  // The whole message, as text: which call, what it got, how to write it, and the line of the source.
+  await expect(note).toContainText('scene.vector(v, { from, color, label }): v must be three numbers, got "up". Write it as an array like [1, 2, 0]. (line 5)');
+  await expect(note.getByRole("button", { name: "Ask for a fix" })).toBeVisible();
 });
 
 test("a script that fails shows what went wrong, where, and the source", async ({ page }) => {
@@ -316,18 +441,53 @@ test("a script that fails shows what went wrong, where, and the source", async (
 <p>Before.</p>
 <script>
 const s = viz.scene3d();
-s.vector("up");
+const basis = gramSchmidt([[1, 2, 0]]);
 </script>`,
   );
   const failed = reply.locator('[data-interactive="failed"]');
   await expect(failed.getByText("Couldn’t run this figure")).toBeVisible();
-  // The whole message, as text: which call, what it got, how to fix it, and the line of the source.
-  await expect(failed).toContainText('scene.vector(v, { from, color, label }): v must be three finite numbers, got "up". Write it as an array like [1, 2, 0]; check for NaN from a division or a square root. (line 5)');
-  await expect(failed.locator(".md-code")).toContainText('s.vector("up");');
+  await expect(failed).toContainText("ReferenceError: gramSchmidt is not defined (line 5)");
+  await expect(failed.locator(".md-code")).toContainText("const basis = gramSchmidt([[1, 2, 0]]);");
   await expect(reply.locator("iframe")).toHaveCount(0);
   // Retry runs it again (and it fails again, the same way).
   await failed.getByRole("button", { name: "Retry" }).click();
   await expect(reply.locator('[data-interactive="failed"]')).toContainText("(line 5)");
+});
+
+test("the model is told how its figure ran, and Ask for a fix sends that to it", async ({ page }) => {
+  const figure = (body: string) => `Here it is.\n\n\`\`\`interactive\n<title>Two arrows</title>\n<script>\n${body}\n</script>\n\`\`\`\n\nTry it.`;
+  core = await startCore({
+    script: {
+      claude: true,
+      steps: [{ text: figure('const s = viz.scene3d();\ns.vector([1, 0, 0]);\ns.vector("up");') }, { text: `${figure("const s = viz.scene3d();\ns.vector([1, 0, 0]);\ns.vector([0, 0, 1]);")} Fixed.` }, { text: "Glad it helped." }],
+    },
+  });
+  await core.open(page);
+  const message = page.getByRole("textbox", { name: "Message" });
+  await message.fill("Show me two arrows");
+  await page.keyboard.press("Enter");
+  const first = page.locator('[data-role="assistant"]').first();
+  await first.getByRole("button", { name: "Ask for a fix" }).click();
+  await expect(page.locator('[data-role="user"]').last()).toContainText("Part of the figure failed. Fix it.");
+  await expect(page.locator('[data-role="assistant"]').last().getByText("Fixed.")).toBeVisible();
+  // Offered on the reply being answered only: that is the one the model hears about.
+  await expect(first.getByRole("button", { name: /Ask for a fix|Asked/ })).toHaveCount(0);
+
+  // The request that followed carried what the figure reported, with the line it came from quoted.
+  const sent = (n: number) => JSON.stringify(core!.requests()[n]);
+  expect(sent(1)).toContain("Phaethon ran the interactive figure in your last reply");
+  expect(sent(1)).toContain("“Two arrows” ran, but part of it failed.");
+  expect(sent(1)).toContain("v must be three numbers");
+  expect(sent(1)).toContain('s.vector(\\"up\\");');
+
+  // The fixed figure ran clean, and the model hears that too with whatever is said next.
+  await expect(page.locator('[data-role="assistant"]').last().locator("[data-interactive]")).toHaveAttribute("data-interactive", "ready");
+  await expect(page.locator('[data-role="assistant"]').last().getByText("Part of this figure failed")).toHaveCount(0);
+  await page.waitForTimeout(2200);
+  await message.fill("Thanks");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Glad it helped.")).toBeVisible();
+  expect(sent(2)).toContain("it ran without errors");
 });
 
 test("a syntax error and a stray import both say what to do", async ({ page }) => {
@@ -427,7 +587,7 @@ viz.button("Leave", () => { location.href = "${origin}/leave?secret=1"; });
     // The markup's own remote picture never loaded either.
     expect(await frame.locator("#pic").evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(0);
     // The page says what was refused, as a note beside the figure, which is still there.
-    await expect(reply.getByText("Something in this figure failed")).toBeVisible();
+    await expect(reply.getByText("Part of this figure failed")).toBeVisible();
     await expect(reply.locator("[data-interactive]")).toContainText("A figure can’t load");
     await expect(out).toBeVisible();
 

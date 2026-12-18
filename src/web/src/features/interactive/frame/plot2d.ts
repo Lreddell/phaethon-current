@@ -1,5 +1,6 @@
-import { guarded, h } from "./dom";
-import { complexResult, ease, fail, fmt, fromOf, fn as checkFn, mat2, type Mat2, niceStep, num, range as checkRange, show, vec2, type Vec2 } from "./math";
+import { guarded, h, isSettingUp } from "./dom";
+import { bag, complexResult, defined, ease, fail, fmt, fn as checkFn, mat2, type Mat2, niceStep, range as checkRange, show, splitArgs, vec2, type Vec2 } from "./math";
+import { caught, warn } from "./problems";
 import { createStage, mayAnimate, watchVisible, wheelZooms } from "./stage";
 import { colors, onTheme, rgba, type Rgba } from "./theme";
 
@@ -12,7 +13,7 @@ import { colors, onTheme, rgba, type Rgba } from "./theme";
  */
 
 type View = { x0: number; x1: number; y0: number; y1: number };
-type Layer = { z: number; visible: boolean; draw(g: Painter): void };
+type Layer = { z: number; visible: boolean; draw(g: Painter): void; /** Its drawing threw: left out until a `.set` gives it something else to draw. */ failed?: boolean };
 type Painter = {
   ctx: CanvasRenderingContext2D;
   view: View;
@@ -59,12 +60,22 @@ export type Plot2DOptions = { el?: unknown; height?: unknown; x?: unknown; y?: u
 
 export function plot2d(options: Plot2DOptions = {}) {
   const call = "viz.plot2d({ x: [a, b], y: [c, d], labels })";
-  if (!options || typeof options !== "object") fail(call, `the options must be an object, got ${show(options)}`, "For example viz.plot2d({ x: [-4, 4] }), or no argument at all.");
-  const xr = checkRange(options.x, call, "x", [-5, 5]);
-  const yr = options.y === undefined ? null : checkRange(options.y, call, "y");
-  const given = options.labels === undefined ? ["x", "y"] : options.labels;
-  if (!Array.isArray(given) || given.length !== 2) fail(call, `labels must be two names, got ${show(options.labels)}`, 'For example labels: ["Re", "Im"].');
-  const names = given as unknown[];
+  options = bag<Plot2DOptions>(options);
+  // What can't be used falls back to what the plot would have had, and says so: a plot always appears.
+  const span = (name: "x" | "y", fallback: Vec2 | null): Vec2 | null => {
+    let value: unknown = options[name];
+    if (value === undefined) return fallback;
+    // A number alone reaches that far either side of zero.
+    if (typeof value === "number" && value > 0) value = [-value, value];
+    if (Array.isArray(value) && value.length === 2 && value.every((v) => typeof v === "number" && Number.isFinite(v)) && value[0] !== value[1]) return value[0] < value[1] ? [value[0], value[1]] : [value[1], value[0]];
+    warn(call, `${name} must be [min, max], got ${show(options[name])}`, `For example ${name}: [-3, 3], or leave it out.`);
+    return fallback;
+  };
+  const xr = span("x", [-5, 5])!;
+  const yr = span("y", null);
+  let names: unknown[] = ["x", "y"];
+  if (Array.isArray(options.labels) && options.labels.length === 2) names = options.labels;
+  else if (options.labels !== undefined) warn(call, `labels must be two names, got ${show(options.labels)}`, 'For example labels: ["Re", "Im"].');
   const movable = options.pan !== false;
 
   const stage = createStage(options, call, "2d", typeof options.label === "string" && options.label ? options.label : movable ? "Plot. Arrow keys pan it, plus and minus zoom, Home resets the view." : "Plot.", {
@@ -212,9 +223,9 @@ export function plot2d(options: Plot2DOptions = {}) {
     ctx.clearRect(0, 0, width, height);
     const sorted = [...layers].sort((a, b) => a.z - b.z);
     // Pictures that fill the plot (a domain colouring) go under the grid; everything else over it.
-    for (const layer of sorted) if (layer.z < 0 && layer.visible) guardedDraw(layer);
+    for (const layer of sorted) if (layer.z < 0 && layer.visible && !layer.failed) guardedDraw(layer);
     drawFrame(painter);
-    for (const layer of sorted) if (layer.z >= 0 && layer.visible) guardedDraw(layer);
+    for (const layer of sorted) if (layer.z >= 0 && layer.visible && !layer.failed) guardedDraw(layer);
     for (const handle of dragHandles) handle.place();
   }
 
@@ -223,9 +234,9 @@ export function plot2d(options: Plot2DOptions = {}) {
     try {
       layer.draw(painter);
     } catch (e) {
-      // A layer that can't draw would fail on every frame: drop it and say why.
-      layers.splice(layers.indexOf(layer), 1);
-      reportError(e);
+      // A layer that can't draw would fail on every frame: leave it out and say why. A `.set` on it tries again.
+      layer.failed = true;
+      caught(e);
     } finally {
       ctx!.restore();
     }
@@ -243,7 +254,7 @@ export function plot2d(options: Plot2DOptions = {}) {
         fn(now / 1000, dt);
       } catch (e) {
         animations.delete(fn);
-        reportError(e);
+        caught(e);
       }
     }
     paint();
@@ -344,10 +355,9 @@ export function plot2d(options: Plot2DOptions = {}) {
   function add<T extends object>(layer: Layer, extra: T, cleanup?: () => void) {
     layers.push(layer);
     redraw();
-    return {
-      ...extra,
+    const base = {
       /** Hides or shows it without removing it. */
-      show(on = true) {
+      show(on: unknown = true) {
         layer.visible = Boolean(on);
         redraw();
         return this;
@@ -358,6 +368,39 @@ export function plot2d(options: Plot2DOptions = {}) {
         cleanup?.();
         redraw();
       },
+    };
+    // Descriptors, not a spread: `.value` and `.matrix` are getters and have to stay current.
+    const out = Object.defineProperties(base, Object.getOwnPropertyDescriptors(extra)) as typeof base & T;
+    const settable = out as unknown as { set?: (...args: unknown[]) => unknown };
+    const set = settable.set;
+    if (typeof set === "function") {
+      settable.set = function (this: unknown, ...args: unknown[]) {
+        layer.failed = false;
+        return set.apply(this, args);
+      };
+    }
+    return out;
+  }
+
+  /** What a `.set` gave besides positions (a colour, a label, a width), kept for the next drawing. */
+  function restyle(style: object, o: Record<string, unknown>, where: string): void {
+    if (o.color !== undefined) rgba(o.color, where);
+    for (const [key, value] of Object.entries(o)) if (value !== undefined && key !== "from" && key !== "drag") (style as Record<string, unknown>)[key] = value;
+  }
+
+  /** While the figure is being set up, a thing with no numbers to draw from is worth a word: later it is the mathematics. */
+  function undefinedAtStart(at: string, parts: Array<[string, readonly number[]]>): void {
+    if (!isSettingUp()) return;
+    const bad = parts.find(([, value]) => !defined(value));
+    if (bad) warn(at, `${bad[0]} is ${show([...bad[1]])}, so it isn't drawn until it is given numbers`, "Check for a division by zero or the square root of a negative number.");
+  }
+
+  /** Says one thing about a function that returns the wrong kind of value, however many points it is sampled at. */
+  function once(at: string): (problem: string, fix: string) => void {
+    let told = false;
+    return (problem, fix) => {
+      if (!told) warn(at, problem, fix);
+      told = true;
     };
   }
 
@@ -434,8 +477,8 @@ export function plot2d(options: Plot2DOptions = {}) {
     c.fill();
   }
 
-  function pointList(value: unknown, where: string, min = 1): Vec2[] {
-    if (!Array.isArray(value) || value.length < min) fail(where, `expected a list of at least ${min} point${min === 1 ? "" : "s"}, got ${show(value)}`, "For example [[0, 0], [1, 2], [2, 1]].");
+  function pointList(value: unknown, where: string): Vec2[] {
+    if (!Array.isArray(value)) fail(where, `expected a list of points, got ${show(value)}`, "For example [[0, 0], [1, 2], [2, 1]].");
     return value.map((p, i) => vec2(p, where, `point ${i}`));
   }
 
@@ -494,6 +537,7 @@ export function plot2d(options: Plot2DOptions = {}) {
     return {
       el,
       describe,
+      recolor: (next: unknown) => el.style.setProperty("--handle", String(next)),
       remove() {
         el.remove();
         dragHandles.delete(record);
@@ -530,10 +574,12 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** The graph of `x => y`. `.set(f)` replaces the function. */
-    fn(f: unknown, opts: Style & { domain?: unknown; label?: unknown } = {}) {
+    fn(f: unknown, options: Style & { domain?: unknown; label?: unknown } = {}) {
       const at = "plot.fn(x => y, { color, domain })";
+      const opts = { ...bag<typeof options>(options) };
       let func = checkFn(f, at, "x => Math.sin(x)");
       const domain = opts.domain === undefined ? null : checkRange(opts.domain, at, "domain");
+      const said = once(at);
       return add(
         {
           z: 1,
@@ -548,8 +594,9 @@ export function plot2d(options: Plot2DOptions = {}) {
             for (let i = 0; i <= n; i++) {
               const x = a + ((b - a) * i) / n;
               const y = func(x);
-              if (typeof y !== "number") fail(at, `the function must return a number, but at x = ${fmt(x, 4)} it returned ${show(y)}`, "Return y for every x; for a curve use plot.parametric(t => [x, y], [t0, t1]).");
-              pts.push(Number.isFinite(y) ? [x, y] : null);
+              // Anything but a number is a gap in the graph, said once.
+              if (typeof y !== "number") said(`the function must return a number, but at x = ${fmt(x, 4)} it returned ${show(y)}`, "Return y for every x; for a curve use plot.parametric(t => [x, y], [t0, t1]).");
+              pts.push(typeof y === "number" && Number.isFinite(y) ? [x, y] : null);
             }
             path(g, pts, true);
             if (opts.label !== undefined) {
@@ -560,8 +607,12 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
         },
         {
-          set(next: unknown) {
-            func = checkFn(next, "fn.set(f)", "x => Math.sin(x)");
+          /** `set(f)` draws another function, `set(f, { color, label })` restyles it too; with no argument the plot is drawn again. */
+          set(...args: unknown[]) {
+            const where = "fn.set(f)";
+            const { pos, opts: o } = splitArgs(args);
+            if (pos[0] !== undefined) func = checkFn(pos[0], where, "x => Math.sin(x)");
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -570,11 +621,14 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** The curve `t => [x, y]` for t from t0 to t1. `.set(f, [t0, t1])` replaces it. */
-    parametric(f: unknown, tRange?: unknown, opts: Style & { steps?: number; closed?: boolean } = {}) {
+    parametric(f: unknown, tRange?: unknown, options: Style & { steps?: number; closed?: boolean } = {}) {
       const at = "plot.parametric(t => [x, y], [t0, t1], { color })";
+      // plot.parametric(f, { color }) leaves the range out.
+      const opts = { ...bag<typeof options>(Array.isArray(tRange) || tRange === undefined ? options : tRange) };
       let func = checkFn(f, at, "t => [Math.cos(t), Math.sin(t)]");
-      let span = checkRange(tRange, at, "the range", [0, 1]);
-      const steps = Math.min(8000, Math.max(2, Math.round(opts.steps ?? 400)));
+      let span = checkRange(Array.isArray(tRange) ? tRange : (opts as { t?: unknown }).t, at, "the range", [0, 1]);
+      const steps = Math.min(8000, Math.max(2, Math.round(Number.isFinite(opts.steps) ? opts.steps! : 400)));
+      const said = once(at);
       return add(
         {
           z: 1,
@@ -587,14 +641,20 @@ export function plot2d(options: Plot2DOptions = {}) {
               const p = complexResult(func(t));
               pts.push(p);
             }
-            if (pts.every((p) => p === null)) fail(at, `the function must return [x, y], but at t = ${fmt(span[0], 4)} it returned ${show(func(span[0]))}`, "Return an array of two numbers for every t in the range.");
+            if (pts.every((p) => p === null)) said(`the function must return [x, y], but at t = ${fmt(span[0], 4)} it returned ${show(func(span[0]))}`, "Return an array of two numbers for every t in the range.");
             path(g, pts);
           },
         },
         {
-          set(next?: unknown, nextRange?: unknown) {
-            if (next !== undefined) func = checkFn(next, "parametric.set(f, [t0, t1])", "t => [Math.cos(t), Math.sin(t)]");
-            if (nextRange !== undefined) span = checkRange(nextRange, "parametric.set(f, [t0, t1])", "the range");
+          /** `set(f)`, `set(f, [t0, t1])` or `set([t0, t1])`. */
+          set(...args: unknown[]) {
+            const where = "parametric.set(f, [t0, t1])";
+            const { pos, opts: o } = splitArgs(args);
+            for (const value of pos) {
+              if (typeof value === "function") func = checkFn(value, where, "t => [Math.cos(t), Math.sin(t)]");
+              else if (value !== undefined) span = checkRange(value, where, "the range");
+            }
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -603,8 +663,9 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** Dots at each of `points`. `.set(points)` replaces them. */
-    points(points: unknown, opts: { color?: unknown; size?: number; labels?: unknown } = {}) {
+    points(points: unknown, options: { color?: unknown; size?: number; labels?: unknown } = {}) {
       const at = "plot.points([[x, y], …], { color, size })";
+      const opts = { ...bag<typeof options>(options) };
       let pts = pointList(points, at);
       return add(
         {
@@ -613,8 +674,9 @@ export function plot2d(options: Plot2DOptions = {}) {
           draw(g) {
             const c = g.ctx;
             c.fillStyle = g.css(opts.color ?? colors.orange);
-            const r = opts.size ?? 3.5;
+            const r = typeof opts.size === "number" && opts.size > 0 ? opts.size : 3.5;
             pts.forEach((p, i) => {
+              if (!defined(p)) return;
               c.beginPath();
               c.arc(g.sx(p[0]), g.sy(p[1]), r, 0, Math.PI * 2);
               c.fill();
@@ -624,8 +686,11 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
         },
         {
-          set(next: unknown) {
-            pts = pointList(next, "points.set(points)");
+          set(...args: unknown[]) {
+            const where = "points.set(points)";
+            const { pos, opts: o } = splitArgs(args);
+            if (pos[0] !== undefined) pts = pointList(pos[0], where);
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -634,11 +699,12 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** One dot, labelled if asked. With `drag` the person can move it; `.value` is where it is, `.set(p)` moves it. */
-    point(p: unknown, opts: { color?: unknown; size?: number; label?: unknown; drag?: unknown } = {}) {
+    point(p: unknown, options: { color?: unknown; size?: number; label?: unknown; drag?: unknown } = {}) {
       const at = "plot.point([x, y], { color, label, drag })";
+      const opts = { ...bag<typeof options>(options) };
       let pos = vec2(p, at);
-      const spec = opts.color ?? colors.orange;
-      rgba(spec, at);
+      rgba(opts.color ?? colors.orange, at);
+      const spec = () => opts.color ?? colors.orange;
       const onDrag = dragCallback(opts.drag, at);
       const grip = onDrag
         ? draggable(
@@ -648,31 +714,38 @@ export function plot2d(options: Plot2DOptions = {}) {
               pos = next;
               onDrag(pos);
             },
-            spec,
+            spec(),
           )
         : null;
+      undefinedAtStart(at, [["the point", pos]]);
       return add(
         {
           z: 3,
           visible: true,
           draw(g) {
+            if (!defined(pos)) return;
             const c = g.ctx;
-            const r = opts.size ?? (grip ? 5 : 4);
+            const r = typeof opts.size === "number" && opts.size > 0 ? opts.size : grip ? 5 : 4;
             if (!grip) {
-              c.fillStyle = g.css(spec);
+              c.fillStyle = g.css(spec());
               c.beginPath();
               c.arc(g.sx(pos[0]), g.sy(pos[1]), r, 0, Math.PI * 2);
               c.fill();
             }
-            if (opts.label !== undefined) text(g, String(opts.label), g.sx(pos[0]), g.sy(pos[1]) - r - (grip ? 15 : 10), spec);
+            if (opts.label !== undefined) text(g, String(opts.label), g.sx(pos[0]), g.sy(pos[1]) - r - (grip ? 15 : 10), spec());
           },
         },
         {
           get value(): Vec2 {
             return [pos[0], pos[1]];
           },
-          set(next: unknown) {
-            pos = vec2(next, "point.set([x, y])");
+          /** `set(p)`, or with what the point was made with: `set(p, { color, label })`. */
+          set(...args: unknown[]) {
+            const where = "point.set([x, y], { color, label })";
+            const { pos: given, opts: o } = splitArgs(args);
+            if (given[0] !== undefined) pos = vec2(given[0], where);
+            restyle(opts, o, where);
+            grip?.recolor(spec());
             grip?.describe();
             redraw();
             return this;
@@ -682,13 +755,14 @@ export function plot2d(options: Plot2DOptions = {}) {
       );
     },
 
-    /** An arrow for the vector `v`, from the origin unless `from` is given. With `drag` its tip can be moved. `.set(v, from)` changes it. */
-    vector(v: unknown, opts: { from?: unknown; color?: unknown; label?: unknown; width?: number; drag?: unknown } = {}) {
+    /** An arrow for the vector `v`, from the origin unless `from` is given. With `drag` its tip can be moved. `.set(v, { from, color, label })` changes it. */
+    vector(v: unknown, options: { from?: unknown; color?: unknown; label?: unknown; width?: number; drag?: unknown } = {}) {
       const at = "plot.vector([x, y], { from, color, label, drag })";
+      const opts = { ...bag<typeof options>(options) };
       let vec = vec2(v, at, "v");
       let from = opts.from === undefined ? ([0, 0] as Vec2) : vec2(opts.from, at, "from");
-      const spec = opts.color ?? colors.blue;
-      rgba(spec, at);
+      rgba(opts.color ?? colors.blue, at);
+      const spec = () => opts.color ?? colors.blue;
       const tip = (): Vec2 => [from[0] + vec[0], from[1] + vec[1]];
       const onDrag = dragCallback(opts.drag, at);
       const grip = onDrag
@@ -699,16 +773,18 @@ export function plot2d(options: Plot2DOptions = {}) {
               vec = [next[0] - from[0], next[1] - from[1]];
               onDrag(vec);
             },
-            spec,
+            spec(),
           )
         : null;
+      undefinedAtStart(at, [["v", vec], ["from", from]]);
       return add(
         {
           z: 2,
           visible: true,
           draw(g) {
             const end = tip();
-            arrowHead(g, from, end, spec, opts.width ?? 2.5);
+            if (!defined(from) || !defined(end)) return;
+            arrowHead(g, from, end, spec(), typeof opts.width === "number" && opts.width > 0 ? opts.width : 2.5);
             if (opts.label === undefined) return;
             const ax = g.sx(from[0]);
             const ay = g.sy(from[1]);
@@ -716,17 +792,22 @@ export function plot2d(options: Plot2DOptions = {}) {
             const by = g.sy(end[1]);
             const length = Math.hypot(bx - ax, by - ay) || 1;
             const gap = grip ? 22 : 14;
-            text(g, String(opts.label), bx + ((bx - ax) / length) * gap, by + ((by - ay) / length) * gap, spec);
+            text(g, String(opts.label), bx + ((bx - ax) / length) * gap, by + ((by - ay) / length) * gap, spec());
           },
         },
         {
           get value(): Vec2 {
             return [vec[0], vec[1]];
           },
-          set(next: unknown, nextFrom?: unknown) {
-            vec = vec2(next, "vector.set(v, from)", "v");
-            const origin = fromOf(nextFrom);
-            if (origin !== undefined) from = vec2(origin, "vector.set(v, from)", "from");
+          /** `set(v)`, `set(v, from)`, or with what the vector was made with: `set(v, { from, color, label })`. */
+          set(...args: unknown[]) {
+            const where = "vector.set(v, { from, color, label })";
+            const { pos, opts: o } = splitArgs(args);
+            if (pos[0] !== undefined) vec = vec2(pos[0], where, "v");
+            const origin = o.from ?? pos[1];
+            if (origin !== undefined) from = vec2(origin, where, "from");
+            restyle(opts, o, where);
+            grip?.recolor(spec());
             grip?.describe();
             redraw();
             return this;
@@ -737,8 +818,9 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** The segment from `a` to `b`. `.set(a, b)` moves it. */
-    segment(a: unknown, b: unknown, opts: Style = {}) {
+    segment(a: unknown, b: unknown, options: Style = {}) {
       const at = "plot.segment(a, b, { color, dashed })";
+      const opts = { ...bag<Style>(options) };
       let p = vec2(a, at, "a");
       let q = vec2(b, at, "b");
       return add(
@@ -751,9 +833,12 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
         },
         {
-          set(a2: unknown, b2: unknown) {
-            p = vec2(a2, "segment.set(a, b)", "a");
-            q = vec2(b2, "segment.set(a, b)", "b");
+          set(...args: unknown[]) {
+            const where = "segment.set(a, b)";
+            const { pos, opts: o } = splitArgs(args);
+            if (pos[0] !== undefined) p = vec2(pos[0], where, "a");
+            if (pos[1] !== undefined) q = vec2(pos[1], where, "b");
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -762,8 +847,9 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** The whole line through `a` and `b`, however far the view is moved. `.set(a, b)` moves it. */
-    line(a: unknown, b: unknown, opts: Style = {}) {
+    line(a: unknown, b: unknown, options: Style = {}) {
       const at = "plot.line(a, b, { color, dashed })";
+      const opts = { ...bag<Style>(options) };
       let p = vec2(a, at, "a");
       let q = vec2(b, at, "b");
       return add(
@@ -774,7 +860,8 @@ export function plot2d(options: Plot2DOptions = {}) {
             const dx = q[0] - p[0];
             const dy = q[1] - p[1];
             const length = Math.hypot(dx, dy);
-            if (length === 0) return;
+            // Two points that are one point, or not points at all, give no line.
+            if (!(length > 0) || !Number.isFinite(length)) return;
             // Far enough both ways to cross the whole view from wherever the two points are.
             const reach = (Math.hypot(view.x1 - view.x0, view.y1 - view.y0) + Math.hypot(p[0] - (view.x0 + view.x1) / 2, p[1] - (view.y0 + view.y1) / 2)) / length;
             stroke(g, opts, colors.blue);
@@ -782,9 +869,12 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
         },
         {
-          set(a2: unknown, b2: unknown) {
-            p = vec2(a2, "line.set(a, b)", "a");
-            q = vec2(b2, "line.set(a, b)", "b");
+          set(...args: unknown[]) {
+            const where = "line.set(a, b)";
+            const { pos, opts: o } = splitArgs(args);
+            if (pos[0] !== undefined) p = vec2(pos[0], where, "a");
+            if (pos[1] !== undefined) q = vec2(pos[1], where, "b");
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -793,14 +883,17 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** A filled polygon. `.set(points)` replaces its corners. */
-    polygon(points: unknown, opts: Style & { fill?: unknown } = {}) {
+    polygon(points: unknown, options: Style & { fill?: unknown } = {}) {
       const at = "plot.polygon([[x, y], …], { color, fill })";
-      let pts = pointList(points, at, 3);
+      const opts = { ...bag<typeof options>(options) };
+      let pts = pointList(points, at);
       return add(
         {
           z: 0,
           visible: true,
           draw(g) {
+            // A corner that isn't a point leaves no polygon to draw.
+            if (pts.length < 2 || !pts.every(defined)) return;
             const c = g.ctx;
             c.beginPath();
             pts.forEach((p, i) => (i ? c.lineTo(g.sx(p[0]), g.sy(p[1])) : c.moveTo(g.sx(p[0]), g.sy(p[1]))));
@@ -814,8 +907,11 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
         },
         {
-          set(next: unknown) {
-            pts = pointList(next, "polygon.set(points)", 3);
+          set(...args: unknown[]) {
+            const where = "polygon.set(points)";
+            const { pos, opts: o } = splitArgs(args);
+            if (pos[0] !== undefined) pts = pointList(pos[0], where);
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -824,15 +920,21 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** A circle of radius `r` about `center`. `.set(center, r)` changes it. */
-    circle(center: unknown, r: unknown, opts: Style & { fill?: unknown } = {}) {
+    circle(center: unknown, r: unknown, options: Style & { fill?: unknown } = {}) {
       const at = "plot.circle(center, r, { color, fill })";
+      const opts = { ...bag<typeof options>(options) };
+      const size2 = (value: unknown, where: string): number => {
+        if (typeof value !== "number") fail(where, `r must be a number, got ${show(value)}`, "For example plot.circle([0, 0], 1).");
+        return value;
+      };
       let mid = vec2(center, at, "center");
-      let radius = num(r, at, "r");
+      let radius = size2(r ?? 1, at);
       return add(
         {
           z: 1,
           visible: true,
           draw(g) {
+            if (!defined(mid) || !Number.isFinite(radius)) return;
             const c = g.ctx;
             c.beginPath();
             c.ellipse(g.sx(mid[0]), g.sy(mid[1]), Math.abs(radius / (view.x1 - view.x0)) * width, Math.abs(radius / (view.y1 - view.y0)) * height, 0, 0, Math.PI * 2);
@@ -845,9 +947,15 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
         },
         {
-          set(nextCenter: unknown, nextR?: unknown) {
-            mid = vec2(nextCenter, "circle.set(center, r)", "center");
-            if (nextR !== undefined) radius = num(nextR, "circle.set(center, r)", "r");
+          /** `set(center, r)`, `set(center)` or, with a number alone, `set(r)`. */
+          set(...args: unknown[]) {
+            const where = "circle.set(center, r)";
+            const { pos, opts: o } = splitArgs(args);
+            for (const value of pos) {
+              if (typeof value === "number") radius = value;
+              else if (value !== undefined) mid = vec2(value, where, "center");
+            }
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -856,19 +964,26 @@ export function plot2d(options: Plot2DOptions = {}) {
     },
 
     /** Text at a point of the plot. `.set(text, position)` changes it. */
-    label(textValue: unknown, position: unknown, opts: { color?: unknown; align?: CanvasTextAlign; size?: number } = {}) {
+    label(textValue: unknown, position: unknown, options: { color?: unknown; align?: CanvasTextAlign; size?: number } = {}) {
       const at = "plot.label(text, [x, y], { color })";
+      const opts = { ...bag<typeof options>(options) };
+      // plot.label([1, 2], "minimum") is the same label.
+      if (typeof position === "string" || typeof position === "number") [textValue, position] = [position, textValue];
       if (textValue === undefined || textValue === null || typeof textValue === "object") fail(at, `the text must be a string, got ${show(textValue)}`, 'For example plot.label("minimum", [1, -2]).');
       let s = String(textValue);
       let pos = vec2(position, at, "the position");
       return add(
-        { z: 4, visible: true, draw: (g) => text(g, s, g.sx(pos[0]), g.sy(pos[1]), opts.color ?? "var(--fg)", opts.align ?? "center", "middle", opts.size ?? 13) },
+        { z: 4, visible: true, draw: (g) => void (defined(pos) && text(g, s, g.sx(pos[0]), g.sy(pos[1]), opts.color ?? "var(--fg)", opts.align ?? "center", "middle", opts.size ?? 13)) },
         {
           /** `set(text, position)`, or just one of them: a string is the text, an array the position. */
-          set(a: unknown, b?: unknown) {
-            const position = b !== undefined ? b : typeof a === "string" || typeof a === "number" ? undefined : a;
-            if (b !== undefined || position === undefined) s = String(a);
-            if (position !== undefined) pos = vec2(position, "label.set(text, [x, y])", "the position");
+          set(...args: unknown[]) {
+            const where = "label.set(text, [x, y])";
+            const { pos: given, opts: o } = splitArgs(args);
+            for (const value of given) {
+              if (typeof value === "string" || typeof value === "number") s = String(value);
+              else if (value !== undefined && value !== null) pos = vec2(value, where, "the position");
+            }
+            restyle(opts, o, where);
             redraw();
             return this;
           },
@@ -886,8 +1001,9 @@ export function plot2d(options: Plot2DOptions = {}) {
      * and ĵ, and the unit square's image (its area is |det M|). `.set(M)`
      * glides to another matrix; `{ animate: false }` jumps.
      */
-    gridTransform(matrix: unknown, opts: { animate?: boolean; color?: unknown; extent?: number; duration?: number; basis?: boolean } = {}) {
+    gridTransform(matrix: unknown, options: { animate?: boolean; color?: unknown; extent?: number; duration?: number; basis?: boolean } = {}) {
       const at = "plot.gridTransform([[a, b], [c, d]], { animate })";
+      const opts = bag<typeof options>(options);
       const identity: Mat2 = [[1, 0], [0, 1]];
       let current: Mat2 = identity;
       let target = mat2(matrix, at);
@@ -924,6 +1040,7 @@ export function plot2d(options: Plot2DOptions = {}) {
           visible: true,
           draw(g) {
             const m = current;
+            if (!m.every(defined)) return;
             const map = (p: Vec2): Vec2 => [m[0][0] * p[0] + m[0][1] * p[1], m[1][0] * p[0] + m[1][1] * p[1]];
             const n = Math.min(60, Math.max(2, Math.round(opts.extent ?? Math.ceil(Math.max(Math.abs(xr[0]), Math.abs(xr[1]), 4) * 1.5))));
             const c = g.ctx;
@@ -962,8 +1079,9 @@ export function plot2d(options: Plot2DOptions = {}) {
           get matrix(): number[][] {
             return target.map((row) => [...row]);
           },
-          set(next: unknown, o: { animate?: boolean; duration?: number } = {}) {
-            glide(mat2(next, "gridTransform.set(M, { animate })"), o.animate !== false, o.duration ?? opts.duration ?? 0.9);
+          set(next: unknown, given?: unknown) {
+            const o = bag<{ animate?: boolean; duration?: number }>(given);
+            glide(mat2(next, "gridTransform.set(M, { animate })"), o.animate !== false, typeof o.duration === "number" ? o.duration : (opts.duration ?? 0.9));
             return this;
           },
         },
@@ -981,15 +1099,22 @@ export function plot2d(options: Plot2DOptions = {}) {
      * constant Im in orange); `morph` from 0 to 1 slides it from the grid
      * itself to its image. `.set(f)` replaces the map, `.morph(t)` slides.
      */
-    complexMap(f: unknown, opts: { mode?: unknown; x?: unknown; y?: unknown; lines?: number; morph?: number; steps?: number; opacity?: number } = {}) {
+    complexMap(f: unknown, options: { mode?: unknown; x?: unknown; y?: unknown; lines?: number; morph?: number; steps?: number; opacity?: number } = {}) {
       const at = 'plot.complexMap(z => w, { mode: "color" | "grid" })';
+      const opts = bag<typeof options>(options);
       let func = checkFn(f, at, "z => viz.complex.mul(z, z)");
-      const mode = opts.mode ?? "color";
-      if (mode !== "color" && mode !== "grid") fail(at, `mode must be "color" or "grid", got ${show(opts.mode)}`, 'Use mode: "color" for a domain colouring or mode: "grid" for the image of a grid.');
+      let mode = opts.mode ?? "color";
+      if (mode === "colour" || mode === "domain") mode = "color";
+      if (mode !== "color" && mode !== "grid") {
+        warn(at, `mode must be "color" or "grid", got ${show(opts.mode)}`, 'Use mode: "color" for a domain colouring or mode: "grid" for the image of a grid.');
+        mode = "color";
+      }
+      const said = once(at);
       const evaluate = (z: Vec2) => {
         const w = func(z as unknown as number);
         if (w !== null && w !== undefined && typeof w !== "number" && !Array.isArray(w) && !(typeof w === "object" && "re" in w)) {
-          fail(at, `the map must return a complex number [re, im], but at z = ${fmt(z)} it returned ${show(w)}`, "Build the result with viz.complex, for example z => viz.complex.exp(z).");
+          said(`the map must return a complex number [re, im], but at z = ${fmt(z)} it returned ${show(w)}`, "Build the result with viz.complex, for example z => viz.complex.exp(z).");
+          return null;
         }
         return complexResult(w);
       };
@@ -1037,7 +1162,8 @@ export function plot2d(options: Plot2DOptions = {}) {
               return this;
             },
             morph() {
-              return fail("complexMap.morph(t)", "only a grid map can morph", 'Make it with plot.complexMap(f, { mode: "grid" }).');
+              warn("complexMap.morph(t)", "only a grid map can morph", 'Make it with plot.complexMap(f, { mode: "grid" }).');
+              return this;
             },
           },
         );
@@ -1046,7 +1172,8 @@ export function plot2d(options: Plot2DOptions = {}) {
       const gy = checkRange(opts.y, at, "y", [-2, 2]);
       const count = Math.min(81, Math.max(2, Math.round(opts.lines ?? 17)));
       const steps = Math.min(600, Math.max(8, Math.round(opts.steps ?? 120)));
-      let morph = opts.morph === undefined ? 1 : Math.min(1, Math.max(0, num(opts.morph, at, "morph")));
+      const amount = (t: unknown, fallback: number) => (typeof t === "number" && Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : fallback);
+      let morph = amount(opts.morph, 1);
       return add(
         {
           z: 0,
@@ -1080,7 +1207,7 @@ export function plot2d(options: Plot2DOptions = {}) {
           },
           /** 0 is the grid itself, 1 its image, anything between a blend of the two. */
           morph(t: unknown) {
-            morph = Math.min(1, Math.max(0, num(t, "complexMap.morph(t)", "t")));
+            morph = amount(t, morph);
             redraw();
             return this;
           },
@@ -1112,7 +1239,8 @@ export function plot2d(options: Plot2DOptions = {}) {
 
     /** Removes one thing a plot method returned. */
     remove(target: unknown) {
-      if (!target || typeof (target as { remove?: unknown }).remove !== "function") fail("plot.remove(handle)", `expected something a plot method returned, got ${show(target)}`, "Keep what plot.fn(…) returns and pass that, or call its own .remove().");
+      if (target === undefined || target === null) return api;
+      if (typeof (target as { remove?: unknown }).remove !== "function") fail("plot.remove(handle)", `expected something a plot method returned, got ${show(target)}`, "Keep what plot.fn(…) returns and pass that, or call its own .remove().");
       (target as { remove(): void }).remove();
       return api;
     },
