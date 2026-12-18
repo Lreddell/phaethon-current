@@ -1,6 +1,5 @@
 import { motion } from "motion/react";
 import { LiveFigures } from "@/components/live-figures";
-import { useState } from "react";
 import type { ErrorCode } from "#shared/agent.ts";
 import { ClampedText } from "@/components/errors";
 import { Icon } from "@/components/icon";
@@ -32,7 +31,7 @@ const SENTENCE: Partial<Record<ErrorCode, string>> = {
 export function LimitCard({
   code,
   message,
-  retryAfterSecs,
+  retryAt,
   plan,
   switchAction,
   onRetry,
@@ -41,7 +40,7 @@ export function LimitCard({
 }: {
   code: ErrorCode | "ipc";
   message: string;
-  retryAfterSecs?: number;
+  retryAt?: number;
   /** The reply stopped at a coding agent's plan limit: who, and the window that ran out when its usage says. */
   plan?: { assistant: string; warning: UsageWarning | null };
   /** Another assistant that can answer now. */
@@ -50,11 +49,9 @@ export function LimitCard({
   onSettings: () => void;
   onClose: () => void;
 }) {
-  // The card mounts when the error arrives, so the wait counts from then.
-  const [since] = useState(() => Date.now());
-  const waiting = !!retryAfterSecs && Date.now() - since < retryAfterSecs * 1000;
+  const waiting = retryAt !== undefined && Date.now() < retryAt;
   const now = useNow(waiting);
-  const remaining = retryAfterSecs ? Math.max(0, Math.ceil(retryAfterSecs - (now - since) / 1000)) : 0;
+  const remaining = waiting ? Math.max(0, Math.ceil((retryAt - now) / 1000)) : 0;
   const technical = usePrefs((s) => s.technicalDetails);
   const view = describeAgentError(code, remaining || undefined);
   const reset = plan?.warning ? resetText(plan.warning.resetsAt, Date.now()) : null;
@@ -62,7 +59,7 @@ export function LimitCard({
     ? plan.warning
       ? `${plan.assistant} has reached its ${windowName(plan.warning.label)} limit`
       : `${plan.assistant} has reached a usage limit`
-    : code === "rateLimit" && retryAfterSecs && !remaining
+    : code === "rateLimit" && retryAt && !remaining
       ? "Rate limited · you can retry now"
       : view.title;
   const sentence = plan ? (reset ? `It resets ${reset}.` : "Try again later.") : (SENTENCE[code as ErrorCode] ?? "Try again in a moment.");

@@ -47,7 +47,7 @@ export type AssistantMessage = {
   at?: number;
   parts: Part[];
   status: ReplyStatus;
-  error?: { code: ErrorCode | "ipc"; message: string; retryAfterSecs?: number };
+  error?: { code: ErrorCode | "ipc"; message: string; retryAt?: number };
   /** The latest `tool` status line ("Reading file notes.md"). */
   toolStatus?: string;
   approval?: PendingApproval;
@@ -196,7 +196,8 @@ export function applyEvent(m: AssistantMessage, e: AgentEvent, now: number = Dat
         ...m,
         parts: settleTools(m.parts, "failed"),
         status: "failed",
-        error: { code: e.code, message: e.message, retryAfterSecs: e.retryAfterSecs },
+        // The provider's wait starts here, even if this chat is in the background.
+        error: { code: e.code, message: e.message, retryAt: e.retryAfterSecs ? now + e.retryAfterSecs * 1000 : undefined },
         toolStatus: undefined,
         approval: undefined,
         access: undefined,

@@ -78,6 +78,33 @@ test("a failed call shows a sized error with its fix, and retry answers", async 
   await expect(page.getByText("Reconnecting to Phaethon’s core…")).toHaveCount(0);
 });
 
+test("returning to a chat keeps the provider's original retry deadline", async ({ page }) => {
+  core = await startCore({
+    script: { claude: true, steps: [{ error: { kind: "rateLimit", message: "Slow down.", retryAfter: 60 } }] },
+  });
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await core.open(page);
+  await composer(page).fill("Retry later");
+  await page.keyboard.press("Enter");
+  const card = page.locator('[data-slot="limit-card"]');
+  const retry = card.getByRole("button", { name: "Retry" });
+  await expect(card).toContainText("try again in 60s");
+  for (const elapsed of [40, 61]) {
+    await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+    await expect(card).toHaveCount(0);
+    await page.clock.setFixedTime(start + elapsed * 1000);
+    await page.getByRole("navigation").getByRole("button", { name: "Retry later" }).click();
+    if (elapsed < 60) {
+      await expect(card).toContainText("try again in 20s");
+      await expect(retry).toBeDisabled();
+    } else {
+      await expect(card).toContainText("you can retry now");
+      await expect(retry).toBeEnabled();
+    }
+  }
+});
+
 test("long words and long messages never widen the page", async ({ page }) => {
   const long = "a".repeat(600);
   core = await startCore({ script: { claude: true, steps: [{ text: `Here: ${long}\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`` }] } });

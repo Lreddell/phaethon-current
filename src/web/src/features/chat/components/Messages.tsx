@@ -298,7 +298,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const text = replyText(m);
   const stopped = m.status === "stopped" || m.parts.some((p) => p.type === "record" && p.record.kind === "stopped");
   const lastSeg = segs[segs.length - 1];
-  const err = m.error ? describeAgentError(m.error.code, m.error.retryAfterSecs) : null;
+  const err = m.error ? describeAgentError(m.error.code) : null;
   const canRetry = last && !running && !streaming;
   // Work at the end of a live reply has its own line, which also says what happens between steps.
   const workLast = lastSeg?.type === "work";

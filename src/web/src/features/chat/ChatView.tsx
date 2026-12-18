@@ -270,7 +270,7 @@ export function ChatView({ space }: { space: SpaceView }) {
               <LimitCard
                 code={limit.error.code}
                 message={limit.error.message}
-                retryAfterSecs={limit.error.retryAfterSecs}
+                retryAt={limit.error.retryAt}
                 plan={planLimit ? { assistant: group?.name ?? "This assistant", warning: ranOut } : undefined}
                 switchAction={
                   other && limit.error.code === "rateLimit"

@@ -50,7 +50,7 @@ describe("a streamed reply", () => {
       { kind: "end", sessionId: null },
     ]);
     expect(m.status).toBe("failed");
-    expect(m.error).toEqual({ code: "rateLimit", message: "slow down", retryAfterSecs: 30 });
+    expect(m.error).toEqual({ code: "rateLimit", message: "slow down", retryAt: 31_000 });
     expect(m.parts[0].type === "record" && m.parts[0].record.kind === "tool" && m.parts[0].record.status).toBe("failed");
   });
 
