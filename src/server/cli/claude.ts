@@ -102,7 +102,11 @@ export async function hasFreshPromptSwitch(cmd: CliCommand): Promise<boolean> {
   const key = JSON.stringify([cmd.file, cmd.args]);
   const known = freshPromptSwitch.get(key);
   if (known !== undefined) return known;
-  const help = await collect(cmd, ["--help"], 15_000);
+  // A path with nothing at it has no help to give. On Windows it would be handed to cmd.exe, whose failure
+  // arrives as an error after the launch and never as an exit, so asking would wait out the whole timeout
+  // before the turn could say the CLI is missing.
+  if (path.isAbsolute(cmd.file) && !fs.existsSync(cmd.file)) return false;
+  const help = await collect(cmd, ["--help"], 8_000);
   if (!help || help.code !== 0) return false; // not answered: ask again next turn
   const has = help.stdout.includes(FRESH_PROMPT[0]!);
   freshPromptSwitch.set(key, has);
