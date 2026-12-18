@@ -226,6 +226,7 @@ holders as listed, under the MIT license text that follows the list.
 - **remark-gfm**: Copyright (c) Titus Wormer <tituswormer@gmail.com>
 - **react-markdown**: Copyright (c) Espen Hovlandsdal
 - **Mermaid**: Copyright (c) 2014 - 2022 Knut Sveidqvist
+- **three.js (three, with its OrbitControls and fat-line add-ons)**: Copyright (c) 2010-2026 three.js authors
 - **Shiki**: Copyright (c) 2021 Pine Wu; Copyright (c) 2023 Anthony Fu <https://github.com/antfu>
 - **tailwind-merge**: Copyright (c) 2021 Dany Castillo
 - **Tailwind CSS**: Copyright (c) Tailwind Labs, Inc.

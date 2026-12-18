@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
+import { INTERACTIVE_FRAME_CSP, isInteractiveFramePath } from "../../shared/interactive.ts";
 import { attach } from "./connection.ts";
 import { log } from "../log.ts";
 
@@ -108,7 +109,8 @@ export function serve(options: ServeOptions): Promise<{ port: number; close: () 
       if (res.destroyed) { stream.destroy(); return; }
       res.writeHead(200, {
         "content-type": MIME[path.extname(file)] ?? "application/octet-stream",
-        "content-security-policy": contentSecurityPolicy(origin),
+        // An interactive figure's frame gets its own policy in place of the page's (no network at all, an opaque origin).
+        "content-security-policy": isInteractiveFramePath(pathname) ? INTERACTIVE_FRAME_CSP : contentSecurityPolicy(origin),
         "x-content-type-options": "nosniff",
         "cache-control": "no-store",
       });
