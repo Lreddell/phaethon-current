@@ -6,7 +6,7 @@ import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, Dial
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { whenText } from "@/features/courses/lib/sites";
 import { cn } from "@/lib/utils";
-import type { Degree, DegreeCourse, DegreeProgram, DegreeRequirement, DegreeStatus } from "#shared/degree.ts";
+import { outsideCreditTitle, type Degree, type DegreeCourse, type DegreeProgram, type DegreeRequirement, type DegreeStatus } from "#shared/degree.ts";
 import { gpaText, gradeText, num, STATUS_LABEL, unitsText } from "../lib/words";
 
 const STATUS_ICON = { done: icons.done, inProgress: icons.time, remaining: icons.pending } as const;
@@ -209,9 +209,9 @@ export function DegreeDialog({ degree, from, open, onOpenChange }: { degree: Deg
             <TabsPanel value="courses" className="space-y-4">
               {!d.terms.length && !d.transfer.length ? <p className="px-1 text-muted-foreground text-sm">Stellic didn’t list any courses.</p> : null}
               {d.terms.map((t, i) => (
-                <CourseTable key={`${t.name}-${i}`} title={t.name} aside={[t.future ? "Planned" : "", t.gpa !== undefined ? `Term GPA ${gpaText(t.gpa)}` : ""].filter(Boolean).join(" · ") || undefined} courses={t.courses} label={d.unitsLabel} />
+                <CourseTable key={`${t.name}-${i}`} title={t.name} aside={[t.future ? "Upcoming" : "", t.gpa !== undefined ? `Term GPA ${gpaText(t.gpa)}` : ""].filter(Boolean).join(" · ") || undefined} courses={t.courses} label={d.unitsLabel} />
               ))}
-              {d.transfer.length ? <CourseTable title="Transfer credit" courses={d.transfer} label={d.unitsLabel} /> : null}
+              {d.transfer.length ? <CourseTable title={outsideCreditTitle(d.transfer)} courses={d.transfer} label={d.unitsLabel} /> : null}
               {d.tests.length ? (
                 <section className="rounded-card border bg-card">
                   <h3 className="px-4 py-2.5 font-medium text-sm">Test scores</h3>

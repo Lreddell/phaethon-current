@@ -8,14 +8,15 @@
 export type DegreeStatus = "done" | "inProgress" | "remaining";
 
 /** Credits (the school's own word for them is `Degree.unitsLabel`). Each absent when the site doesn't say. */
-export type DegreeUnits = { earned?: number; inProgress?: number; planned?: number; remaining?: number; total?: number };
+export type DegreeUnits = { earned?: number; inProgress?: number; registered?: number; planned?: number; remaining?: number; total?: number };
 
 /**
  * A course, where it stands. `taken`: finished, with its grade. `inProgress`:
- * being taken or registered for. `planned`: in the student's plan, not yet
- * registered. `needed`: a requirement names it and it is none of those.
+ * being taken this term. `registered`: signed up for, in a term that hasn't
+ * begun. `planned`: in the student's plan, not yet registered. `needed`: a
+ * requirement names it and it is none of those.
  */
-export type DegreeCourseStatus = "taken" | "inProgress" | "planned" | "needed";
+export type DegreeCourseStatus = "taken" | "inProgress" | "registered" | "planned" | "needed";
 
 export type DegreeCourse = {
   code: string;
@@ -96,3 +97,12 @@ export type DegreeView = {
 export type DegreeEvent = { state: "needsYou" };
 
 export const DEGREE_SIGNED_OUT = "signedOut";
+
+/** The note on a course in `Degree.transfer` that was credit for an exam (AP, a placement test). */
+export const EXAM_CREDIT = "exam credit";
+
+/** The heading over `Degree.transfer`: credit from another school, for an exam, or both. */
+export function outsideCreditTitle(courses: DegreeCourse[]): string {
+  const exams = courses.filter((c) => c.note === EXAM_CREDIT).length;
+  return exams === 0 ? "Transfer credit" : exams === courses.length ? "Exam credit" : "Transfer and exam credit";
+}

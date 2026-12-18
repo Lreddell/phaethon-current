@@ -13,6 +13,7 @@ import { setHost } from "../host.ts";
 import { DUO_GRACE_MS, setLoginTimingForTests } from "../lms/login.ts";
 import { allowLoopbackForTests } from "../lms/session.ts";
 import { FakeBrowser } from "../lms/testing/fake-browser.ts";
+import { redirect, serve } from "../lms/testing/fake-site.ts";
 import "./commands.ts";
 import { degreeFor, refresh, setDegreeTimingForTests } from "./service.ts";
 import { serveStellic, type FakeStellic } from "./testing/fake-stellic.ts";
@@ -82,11 +83,11 @@ describe("connecting a degree audit", () => {
     expect(view.degree!.programs.map((p) => p.name)).toEqual(["Mathematics B.S.", "Computer Science Minor", "General Education"]);
     expect(view.degree!.gpa).toBe(3.412);
 
-    // The five reads the page itself makes, each a POST with the session's token, and nothing else.
-    expect(stellic.calls.map((c) => c.name)).toEqual(["getinitdata", "getstudentprofile", "getauditinfo", "getstudenttranscript", "getcourseandunitssummary"]);
-    expect(stellic.calls[1]!.body).toBe("student_username=jstudent");
-    expect(JSON.parse(stellic.calls[2]!.body)).toMatchObject({ mainaudit: true, plan_id: 7001, official: true, req_tree: true });
-    expect(stellic.calls[4]!.body).toBe("plan_id=7001&official=true");
+    // The call that showed the window was signed in, then the five reads the page itself makes: each a POST with the session's token, and nothing else.
+    expect(stellic.calls.map((c) => c.name)).toEqual(["getinitdata", "getinitdata", "getstudentprofile", "getauditinfo", "getstudenttranscript", "getcourseandunitssummary"]);
+    expect(stellic.calls[2]!.body).toBe("student_username=jstudent");
+    expect(JSON.parse(stellic.calls[3]!.body)).toMatchObject({ mainaudit: true, plan_id: 7001, official: true, req_tree: true });
+    expect(stellic.calls[5]!.body).toBe("plan_id=7001&official=true");
     expect(stellic.calls.every((c) => c.contentType === "application/x-www-form-urlencoded")).toBe(true);
     expect(stellic.site.log.filter((r) => r.method !== "GET").every((r) => r.target.startsWith("/planner/get"))).toBe(true);
     // The sign-in went to the site and nowhere else.
@@ -104,6 +105,43 @@ describe("connecting a degree audit", () => {
     // And two pages a person can read.
     expect(fs.readFileSync(page("progress.md"), "utf8")).toContain("## Mathematics B.S. (in progress)");
     expect(fs.readFileSync(page("courses.md"), "utf8")).toContain("| MATH-M 211 | Calculus I | 4 | A- |");
+  });
+
+  it("signs in at a school that fronts the whole site with its own sign-on, whatever its session cookie and first page are called", async () => {
+    await stellic.close();
+    stellic = await serveStellic({ sessionCookie: "_shibsession_64656661756c74", landing: "/" });
+    const view = await connect();
+    expect(view.connection).toMatchObject({ address: stellic.site.base, signedIn: true });
+    expect(view.degree!.programs).toHaveLength(3);
+    expect(browser.windows.size).toBe(0);
+  });
+
+  it("connects to the site the pages live at when the address typed is the school's other name for it", async () => {
+    // iu.stellic.com answers as Stellic, and sends every page to stellic.iu.edu.
+    const other = await serve((target) =>
+      target.startsWith("/partnerapi/") ? { status: 403, ctype: "application/json", body: JSON.stringify({ detail: "Contact your Stellic representative." }) } : redirect(`${stellic.site.base}${target}`),
+    );
+    try {
+      const events = channel<DegreeEvent>();
+      const done = call<DegreeView>("degree_connect", { address: other.base, useSavedCredentials: false, onEvent: events });
+      await browser.submit(await browser.visible(/type="password"/), PASSWORD);
+      const view = await done;
+      expect(view.connection).toMatchObject({ address: stellic.site.base, signedIn: true });
+      expect(view.degree!.programs).toHaveLength(3);
+      // The sign-in is kept for the site it belongs to, and only went there.
+      expect(JSON.parse(keychainGet(degreeVaultAccount("stellic"))!)).toMatchObject({ site: stellic.site.base });
+      expect(other.log.some((r) => r.method === "POST" || /sessionid|csrftoken/.test(r.cookie ?? ""))).toBe(false);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it("doesn't ask for the credit totals where the audit carries them", async () => {
+    (stellic.answers.audit.student_audit as Record<string, unknown>).breakdown = { progress_data: { units_summary: { taken: 46, in_progress: 13, registered: 17, planned: 0, remaining: 44 } } };
+    const view = await connect();
+    expect(stellic.calls.map((c) => c.name)).not.toContain("getcourseandunitssummary");
+    expect(view.degree!.units).toEqual({ earned: 46, inProgress: 13, registered: 17, planned: 0, remaining: 44, total: 120 });
+    expect(view.degree!.notes).toEqual([]);
   });
 
   it("turns away an address that isn't Stellic before any window opens", async () => {
