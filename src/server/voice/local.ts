@@ -71,12 +71,18 @@ async function usableModel(chosen: SpeechModel, signal: AbortSignal): Promise<Sp
 
 const rank = (model: SpeechModel) => model.choice === "legacy" ? 0 : SPEECH_MODEL_CHOICES.findIndex(([id]) => id === model.choice) + 1;
 
+/**
+ * How long a model's download may take: a slow link gets roughly 100 KB/s, and
+ * never less than five minutes. A whole number of milliseconds: a timer takes nothing else.
+ */
+export const downloadLimitMs = (model: Pick<SpeechModel, "bytes">): number => Math.max(300_000, Math.ceil(model.bytes / 100));
+
 const downloads = new Map<string, Promise<void>>();
-/** One download per model at a time; a slow link gets roughly 100 KB/s before it times out. */
+/** One download per model at a time. */
 async function download(model: SpeechModel, signal: AbortSignal, progress: (bytes: number) => void): Promise<void> {
   const file = speechModelPath(model);
   if (downloads.has(file)) throw new Refusal("The speech model is already downloading. Try again when it finishes.");
-  const run = installSpeechModel(model, AbortSignal.any([signal, AbortSignal.timeout(Math.max(300_000, model.bytes / 100))]), progress);
+  const run = installSpeechModel(model, AbortSignal.any([signal, AbortSignal.timeout(downloadLimitMs(model))]), progress);
   downloads.set(file, run);
   try { await run; } finally { downloads.delete(file); }
   await verifyModel(model, signal);
@@ -129,8 +135,9 @@ async function status(): Promise<SpeechStatus> {
   const canPrepare = !unavailable;
   const reason = unavailable ?? (!active ? "Voice input prepares automatically the first time you record." : undefined);
   const choiceBytes = Object.fromEntries(SPEECH_MODEL_CHOICES.map(([id]) => [id, speechModelFor(id).bytes])) as Record<SpeechModelChoice, number>;
+  const choiceNames = Object.fromEntries(SPEECH_MODEL_CHOICES.map(([id]) => [id, speechModelFor(id).name])) as Record<SpeechModelChoice, string>;
   return {
-    desktop, canPrepare, choice, model: chosen.name, modelBytes: chosen.bytes, modelInstalled: active === chosen, choiceBytes,
+    desktop, canPrepare, choice, model: chosen.name, modelBytes: chosen.bytes, modelInstalled: active === chosen, choiceBytes, choiceNames,
     ...(active && active !== chosen ? { fallback: { name: active.name, older: rank(active) < rank(chosen) } } : {}),
     downloaded, language, ready: !reason, reason,
   };
