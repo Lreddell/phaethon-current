@@ -75,6 +75,13 @@ export function withPhaethonTools(args: string[], configFile: string): string[] 
 /** What `--safe-mode` kept out, kept out by name. */
 export const ISOLATION_ENV = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 
+/**
+ * With Phaethon's tools attached: Claude Code otherwise keeps MCP tools out of the model's sight until it
+ * searches for them by name, and a model that has to go looking for `check` or `study_plan` mostly doesn't.
+ * Off, every tool is in front of it from the first token, as in Phaethon's own loop.
+ */
+export const TOOLS_ENV = { ...ISOLATION_ENV, ENABLE_TOOL_SEARCH: "false" };
+
 export function invocation(ctx: DriveContext): Invocation {
   let args = ctx.fullAccess ? cliArgsFull(ctx.resume) : cliArgs(ctx.resume, ctx.dirs);
   if (ctx.mcp) args = withPhaethonTools(args, ctx.mcp.configFile);
@@ -88,7 +95,7 @@ export function invocation(ctx: DriveContext): Invocation {
   try {
     fs.writeFileSync(promptFile, ctx.mode, { encoding: "utf8", mode: 0o600 });
     args.push("--append-system-prompt-file", promptFile);
-    return { args, input: ctx.prompt, cleanup, ...(ctx.mcp ? { env: ISOLATION_ENV } : {}) };
+    return { args, input: ctx.prompt, cleanup, ...(ctx.mcp ? { env: TOOLS_ENV } : {}) };
   } catch (e) {
     cleanup();
     throw e;

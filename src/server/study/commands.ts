@@ -4,7 +4,8 @@ import { commands, type Channel } from "../rpc/registry.ts";
 import * as chat from "./chat.ts";
 import * as citations from "./citations.ts";
 import { errText } from "./files.ts";
-import { makeDeck, makeQuiz, review, submit, type DeckOptions, type QuizOptions } from "./generate.ts";
+import { attemptOutcomes, makeDeck, makeQuiz, review, submit, type DeckOptions, type QuizOptions } from "./generate.ts";
+import { forgetLearner, learnerView, recordOutcomes } from "./learner.ts";
 import * as material from "./material.ts";
 import { effectivePick, parsePick, type ModelPick } from "../threads/pick.ts";
 import { modelForSpace, type Model } from "./model.ts";
@@ -171,6 +172,17 @@ commands({
   },
 
   study_overview: ({ space }: { space: string }) => store.overview(spaceDir(space), Date.now()),
+  /** What the student has shown in this space, by topic, weakest first (study/learner.ts). */
+  study_learner: ({ space }: { space: string }) => {
+    spaceDir(space);
+    return learnerView(space);
+  },
+  /** Forgets one topic, or with no topic everything recorded about the student in this space. */
+  study_learner_forget: ({ space, topic }: { space: string; topic?: unknown }) => {
+    spaceDir(space);
+    forgetLearner(space, typeof topic === "string" ? topic : undefined);
+    return learnerView(space);
+  },
 
   study_deck: ({ space, path }: { space: string; path: string }) => store.deckView(spaceDir(space), text(path, "path", "study_deck")),
 
@@ -264,6 +276,8 @@ commands({
     stream(onEvent, async (emit) => {
       const dir = spaceDir(space);
       const attempt = await submit(dir, text(path, "path", "study_quiz_submit"), answers ?? {}, lazyModel(space, pickFor(space, model)), emit, Date.now());
+      // Every graded question counts for its topic in the record of what the student has and hasn't got.
+      recordOutcomes(space, attemptOutcomes(dir, attempt));
       telemetry.capture("usage", "action_completed", { action: "quiz_completed" });
       return { attempt };
     }),

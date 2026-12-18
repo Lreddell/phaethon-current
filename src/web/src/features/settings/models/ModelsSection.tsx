@@ -31,10 +31,12 @@ import {
   setAutoFallback,
   setProviderModel,
   setProviderUrl,
+  setTitleModel,
 } from "../providers/api";
 import { isAdded, providerModel, providerNeed, readableModel } from "../providers/logic";
 import { KeyRow, ModelRow, ReallmsRow, type Server, ServerRow, UrlRow } from "../providers/rows";
 import { MODELS_COPY as C } from "./copy";
+import { TitleModelRow } from "./TitleModelRow";
 import { ServiceHeader, ServicePanel as Panel, type ServiceStatus } from "../ServiceDisclosure";
 
 /**
@@ -453,6 +455,7 @@ export function ModelsSection() {
   const [brandModes, setBrandModes] = useState<Partial<Record<BrandId, BrandMode>>>({});
   const [rechecking, setRechecking] = useState(false);
   const [fallbackBusy, setFallbackBusy] = useState(false);
+  const [titleBusy, setTitleBusy] = useState(false);
   const rows = useRef<Record<string, HTMLDivElement | null>>({});
 
   const reload = async (announce = false) => {
@@ -498,6 +501,19 @@ export function ModelsSection() {
     }
     clearSettingsTarget();
   }, [settingsTarget, state.data, clearSettingsTarget]);
+
+  const chooseTitleModel = async (data: ModelsData, pick: Settings["titleModel"]) => {
+    state.setData({ ...data, settings: { ...data.settings, titleModel: pick } });
+    setTitleBusy(true);
+    try {
+      await setTitleModel(pick);
+    } catch (e) {
+      state.setData(data);
+      toast.error(C.fallback.failed, cleanMessage(e));
+    } finally {
+      setTitleBusy(false);
+    }
+  };
 
   const toggleFallback = async (data: ModelsData, checked: boolean) => {
     state.setData({ ...data, settings: { ...data.settings, autoFallback: checked } });
@@ -613,6 +629,10 @@ export function ModelsSection() {
                 ) : null}
               </section>
             ) : null}
+
+            <SettingsGroup label={C.titles.label}>
+              <TitleModelRow value={settings.titleModel ?? null} pending={titleBusy} onChange={(pick) => void chooseTitleModel(data, pick)} />
+            </SettingsGroup>
 
             <SettingsGroup label={C.sections.reliability.label} note={C.sections.reliability.note || undefined}>
               <SwitchRow

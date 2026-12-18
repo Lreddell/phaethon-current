@@ -1,6 +1,7 @@
 import { commands, messageOf, Refusal } from "../rpc/registry.ts";
 import { vaultRoot } from "../core/vault.ts";
 import { telemetry } from "../telemetry/client.ts";
+import { parsePick } from "../threads/pick.ts";
 import { isValidAppearance, parseBackend, readSettings, setSetting, validateAppearance, type VaultSettings } from "./settings.ts";
 
 /**
@@ -40,6 +41,7 @@ commands({
     return {
       backend: s.backend,
       autoFallback: s.autoFallback,
+      titleModel: parsePick(s.titleModel),
       school: s.school,
       ...providers,
       appearance: s.appearance !== undefined && isValidAppearance(s.appearance) ? s.appearance : {},
@@ -84,6 +86,19 @@ commands({
     if (typeof enabled !== "boolean") throw new Refusal("Auto-fallback must be enabled or disabled.");
     try {
       setSetting("autoFallback", enabled);
+    } catch (e) {
+      throw new Refusal(`Could not save the setting: ${messageOf(e)}`);
+    }
+    return null;
+  },
+
+  /** The model that writes conversation titles; null goes back to the smallest of each conversation's provider. */
+  settings_set_title_model: ({ pick }: { pick: unknown }) => {
+    const chosen = pick === null || pick === undefined ? null : parsePick(pick);
+    if (pick !== null && pick !== undefined && !chosen) throw new Refusal("That isn’t a model Phaethon knows how to use.");
+    try {
+      // Only the model matters here: titles are always written at the lowest effort.
+      setSetting("titleModel", chosen ? { backend: chosen.backend, model: chosen.model, effort: null } : undefined);
     } catch (e) {
       throw new Refusal(`Could not save the setting: ${messageOf(e)}`);
     }

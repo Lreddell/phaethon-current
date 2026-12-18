@@ -11,6 +11,8 @@ import { Truncate } from "@/components/truncate";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { ChatView } from "@/features/chat/ChatView";
+import { useCatalog } from "@/features/chat/catalog";
+import { useChats } from "@/features/chat/store";
 import { Composer } from "@/features/chat/components/Composer";
 import { FolderMark } from "@/features/folders/FolderControls";
 import { folderKey, folderName, useFiling } from "@/features/folders/folders";
@@ -41,6 +43,12 @@ const RECENT = 3;
  */
 export function FolderHome({ space, folder }: { space: SpaceView; folder: Notebook }) {
   const folders = useSpaceFolders(space.id);
+  // The page stands in for the new chat's (ChatView), so it loads what that one would: the model the composer's
+  // picker shows, and the models to pick from. Without this the picker stayed an empty placeholder.
+  const loadChat = useChats((s) => s.load);
+  const loadCatalog = useCatalog((s) => s.load);
+  useEffect(() => void loadChat(space.id, DRAFT), [space.id, loadChat]);
+  useEffect(() => void loadCatalog(), [loadCatalog]);
   const loaded = useNav((s) => s.threads[space.id]?.data);
   const listAll = useFiling((s) => s.listAll === folderKey(space.id, folder.id));
   const [all, setAll] = useState(listAll);

@@ -34,6 +34,11 @@ import { runWebTool, WEB_FETCH, WEB_SEARCH, WEB_TOOL_NAMES, webDetail, webLabel,
 // Live course updates (lms/live.ts): announcements and what's coming up, read from the course site.
 import { COURSE_TOOL_NAMES, COURSE_UPDATES, courseDetail, courseLabel, courseTarget, courseTools, runCourseTool } from "../../lms/live-tool.ts";
 import { COURSE_SCOPE, COURSE_SCOPE_TOOL, runScopeTool, scopeTools } from "../../study/scope-tool.ts";
+// The session checklist and the learner record (study/plan-tool.ts), wherever the space studies.
+import { NOTE_LEARNING, NOTE_LEARNING_TOOL, runNoteLearning, runStudyPlan, STUDY_PLAN, STUDY_PLAN_TOOL, STUDY_TOOL_NAMES, studyToolNamed } from "../../study/plan-tool.ts";
+import { studies } from "../../spaces/meta.ts";
+
+export { studies };
 
 /**
  * The agent's tools for the person's life outside a space's files: memory
@@ -179,7 +184,7 @@ export function shortcutTool(names: string[]): ToolDef {
   };
 }
 
-export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...MESSAGES_TOOL_NAMES, ...COURSE_TOOL_NAMES, "course_scope"]); // course_scope: study/scope-tool.ts (a literal: that module imports back into this one)
+export const LIFE_TOOL_NAMES = new Set(["remember", "update_memory", "recall", "person", "update_person", "note_profile", "run_shortcut", "schedule_task", ...WEB_TOOL_NAMES, ...MAIL_TOOL_NAMES, ...MESSAGES_TOOL_NAMES, ...COURSE_TOOL_NAMES, "course_scope", ...STUDY_TOOL_NAMES]); // course_scope: study/scope-tool.ts (a literal: that module imports back into this one)
 
 /** The tools offered in a space right now, in a fixed order. */
 export function lifeTools(space: string, opts: { unattended?: boolean } = {}): ToolDef[] {
@@ -196,6 +201,8 @@ export function lifeTools(space: string, opts: { unattended?: boolean } = {}): T
   out.push(...courseTools(space));
   // What each exam covers, mapped from the course's files: wherever the space sees a course.
   if (!opts.unattended) out.push(...scopeTools(space));
+  // The session checklist and the learner record: wherever the space studies, with someone there to study.
+  if (!opts.unattended && studies(space)) out.push(STUDY_PLAN, NOTE_LEARNING);
   return out;
 }
 
@@ -203,6 +210,7 @@ export function lifeToolNamed(name: string, space: string): ToolDef | undefined 
   if (name === "run_shortcut") return shortcutTool(allowedShortcuts(space));
   if (COURSE_TOOL_NAMES.has(name)) return COURSE_UPDATES;
   if (name === COURSE_SCOPE_TOOL) return COURSE_SCOPE;
+  if (STUDY_TOOL_NAMES.has(name)) return studyToolNamed(name);
   if (MAIL_TOOL_NAMES.has(name)) return mailToolNamed(name);
   if (MESSAGES_TOOL_NAMES.has(name)) return messagesToolNamed(name);
   return [RECALL, PERSON, WEB_SEARCH, WEB_FETCH, REMEMBER, UPDATE_MEMORY, UPDATE_PERSON, NOTE_PROFILE, SCHEDULE_TASK].find((t) => t.name === name);
@@ -572,6 +580,10 @@ export async function runLifeTool(name: string, input: unknown, ctx: LifeCtx): P
     case COURSE_SCOPE_TOOL:
       if (ctx.unattended) throw new Refusal("a scheduled task can't map a course");
       return { text: await runScopeTool(i, { space: ctx.space, signal: ctx.signal }), records: [] };
+    case STUDY_PLAN_TOOL:
+      return runStudyPlan(i, { space: ctx.space, thread: ctx.thread });
+    case NOTE_LEARNING_TOOL:
+      return runNoteLearning(i, { space: ctx.space, thread: ctx.thread });
     default:
       throw new Refusal(`there is no tool named ${name}`);
   }
@@ -604,6 +616,10 @@ export function lifeLabel(name: string, input: unknown): { status: string; categ
       return { status: `Suggesting a schedule: ${q("title")}`, category: "other", label: "Suggesting a schedule" };
     case COURSE_SCOPE_TOOL:
       return { status: `Checking what ${q("exam") || "the exams"} cover${q("exam") ? "s" : ""}`, category: "read", label: "Checking what the exam covers" };
+    case STUDY_PLAN_TOOL:
+      return { status: "Updating the study plan", category: "write", label: "Updating the study plan" };
+    case NOTE_LEARNING_TOOL:
+      return { status: "Noting your progress", category: "write", label: "Noting your progress" };
     default:
       return { status: "Using tool", category: "other", label: "Using tool" };
   }

@@ -117,6 +117,13 @@ const CLI_WEB_NOTE =
   "# Web lookup\n\nWhen external network access is restricted or you need live public information (campus policies, parking, hours, documentation), use Phaethon's read-only `web_search` and `web_fetch` tools, follow relevant links across pages when needed, and cite the exact URLs you read.";
 
 /**
+ * A coding agent arrives with its own tools and its own habits, and reaches for those first. This says what
+ * Phaethon's tools are for and that the rest of the prompt names them without the prefix its harness adds.
+ */
+const CLI_TOOLS_NOTE =
+  "# Phaethon's tools\n\nBesides your own file and shell tools you have Phaethon's tools. Your harness may list them with a prefix (`mcp__phaethon__check`) or under a `phaethon` server; this prompt uses the short names (`check`), and they are the same tools. They are the only way anything reaches Phaethon's own screens and records: what it remembers about the user, their people, mail, schedules and course updates, and in a study conversation the study plan, the record of what the student has and hasn't got, and questions the student answers on a card.\n\nWhen this prompt tells you to use one of these tools, call it. Writing the same thing in your reply is not a substitute: a question typed as text is not a card the user can answer and is never graded or recorded, a plan typed as a list is not tracked, and something you say you'll remember is forgotten. Don't use your own question, to-do or planning tools for these jobs; the user never sees those.";
+
+/**
  * Where the folders a CLI may read besides its working folder are on disk.
  * Courses and other spaces' grants are named `courses/<folder>` or
  * `<space>/<path>` everywhere else in the prompt, but they sit outside the
@@ -130,7 +137,7 @@ export function foldersSection(workingDir: string, folders: { label: string; pat
 }
 
 export function systemText(o: { thread?: string; space: string; spaceDir: string; workingDir: string; fullAccess: boolean; turn?: TurnContext; hasHistory?: boolean; folders?: { label: string; path: string }[] }): string {
-  const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_WEB_NOTE, appGuideCliSection()];
+  const parts = [REASONING_PROMPT, RICH_OUTPUT_PROMPT, CLI_TOOLS_NOTE, CLI_WEB_NOTE, appGuideCliSection()];
   const where = foldersSection(o.workingDir, o.folders ?? []);
   if (where) parts.push(where);
   // Live course updates: Phaethon's `course_updates` tool, where this space sees a course's announcements or due dates.

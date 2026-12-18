@@ -96,7 +96,7 @@ describe("a turn over HTTP", () => {
 
     const first = srv.seen[0].json;
     expect(first.system.map((b: { text: string }) => b.text).join("\n")).toContain("Keep it short.");
-    expect(first.tools.map((t: { name: string }) => t.name)).toEqual(["list_files", "read_file", "read_page", "search_files", "write_file", "request_access", "app_guide", "study_attempt", "send_to_user", "recall", "person", "web_search", "web_fetch", "remember", "update_memory", "update_person", "note_profile", "schedule_task"]);
+    expect(first.tools.map((t: { name: string }) => t.name)).toEqual(["list_files", "read_file", "read_page", "search_files", "write_file", "request_access", "app_guide", "study_attempt", "send_to_user", "recall", "person", "web_search", "web_fetch", "remember", "update_memory", "update_person", "note_profile", "schedule_task", "study_plan", "note_learning"]);
     expect(first.output_config).toEqual({ effort: "medium" });
     const second = srv.seen[1].json.messages;
     expect(second[1].content[1].input.path).toBe("plans/week.md");
@@ -347,7 +347,7 @@ describe("lessons", () => {
     expect(ch.messages[ch.messages.length - 1]).toEqual({ kind: "end", sessionId: null });
     const after = toUi(load("school", T));
     expect(after[after.length - 1].pending).toBeUndefined();
-    expect(after.flatMap((m) => m.records).find((r) => r.kind === "check")).toEqual({ kind: "check", id: "q1", question: goodCheck.question, answered: true, correct: true, confidence: 70 });
+    expect(after.flatMap((m) => m.records).find((r) => r.kind === "check")).toEqual({ kind: "check", id: "q1", question: goodCheck.question, nodeId: "power-rule", role: "check", answered: true, correct: true, confidence: 70 });
   });
 
   it("closes an open question when the user moves on", async () => {

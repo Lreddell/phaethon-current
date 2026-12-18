@@ -9,7 +9,7 @@ import { emailBlockPrompt } from "../mail/block.ts";
 import { mailEnabledFor } from "../mail/access.ts";
 import { courseIndexForPrompt } from "../lms/access.ts";
 import { courseUpdatesPromptSection } from "../lms/live-tool.ts";
-import { scopePromptSection, studyPromptSection, STUDY_CHAT_PROMPT } from "../study/prompt.ts";
+import { progressPromptSection, scopePromptSection, studyPromptSection, STUDY_CHAT_PROMPT } from "../study/prompt.ts";
 import { transcriptContext } from "../notebooks/transcripts.ts";
 import { appGuidePromptSection } from "./app-guide.ts";
 import { NORMAL_MODE_CONTINUATION, tutorSection, type TutorMode } from "./tutor.ts";
@@ -112,6 +112,7 @@ export function volatilePrompt(space: string, mode: TutorMode, turn?: TurnContex
     safe(() => courseUpdatesPromptSection(space)),
     safe(() => scopePromptSection(space)),
     safe(() => studyPromptSection(space)),
+    safe(() => progressPromptSection(space, mode !== "normal") ?? undefined),
     tutorSection(mode) ?? (hasHistory ? NORMAL_MODE_CONTINUATION : undefined),
   ]);
 }

@@ -1,6 +1,7 @@
 import type { CheckQuestion, LessonAnswer, QuestionRole } from "../../shared/agent.ts";
 import { Refusal } from "../rpc/registry.ts";
-import { records, type Block, type Message } from "../core/thread.ts";
+import { openQuestionCall, records, stamped, type Block, type Message } from "../core/thread.ts";
+import { recordOutcomes } from "../study/learner.ts";
 import { healInput } from "./heal.ts";
 import { toolNamed } from "./tools/definitions.ts";
 
@@ -81,11 +82,13 @@ export function parseMap(text: string): ParsedMap {
   return { nodes: [...nodes.values()], edges };
 }
 
-/** The latest lesson plan in the conversation, if any. */
+/** The latest plan in the conversation, if any: a lesson's prerequisite map (`plan_lesson`) or a session's checklist (`study_plan`), whichever is newer. */
 export function currentPlan(msgs: Message[]): { id: string; nodes: PlanNode[] } | undefined {
-  const plans = records(msgs).filter((r) => r.kind === "lessonPlan");
+  const plans = records(msgs).filter((r) => r.kind === "lessonPlan" || r.kind === "studyPlan");
   const last = plans[plans.length - 1];
-  return last && last.kind === "lessonPlan" ? { id: last.id, nodes: last.nodes } : undefined;
+  if (!last) return undefined;
+  if (last.kind === "lessonPlan") return { id: last.id, nodes: last.nodes };
+  return last.kind === "studyPlan" ? { id: last.id, nodes: last.items.map((it) => ({ id: it.id, label: it.label })) } : undefined;
 }
 
 export type PlanInput = { goal: string; strands: { strand: string; known: string }[]; premises: string[]; map: string };
@@ -99,6 +102,8 @@ export function validatePlan(input: PlanInput): ParsedMap {
 export type CheckInput = {
   role: QuestionRole;
   nodeId?: string;
+  /** The concept the question tests, for the learner record. */
+  topic?: string;
   question: string;
   options: { value: string; label: string }[];
   multiSelect?: boolean;
@@ -112,7 +117,7 @@ function checkNode(nodeId: string | undefined, msgs: Message[]): void {
   if (!nodeId) return;
   const plan = currentPlan(msgs);
   if (!plan || plan.nodes.some((n) => n.id === nodeId)) return;
-  throw new Refusal(`nodeId "${nodeId}" isn't in the lesson plan. Copy one of its node ids exactly: ${plan.nodes.slice(0, 5).map((n) => n.id).join(", ")}${plan.nodes.length > 5 ? ", …" : ""}. Leave nodeId out if the question isn't about one node.`);
+  throw new Refusal(`nodeId "${nodeId}" isn't in the plan. Copy one of its ids exactly: ${plan.nodes.slice(0, 5).map((n) => n.id).join(", ")}${plan.nodes.length > 5 ? ", …" : ""}. Leave nodeId out if the question isn't about one item.`);
 }
 
 /** Semantic checks after the schema: returns the right answers as a list. */
@@ -136,7 +141,15 @@ export function validateCheck(input: CheckInput, msgs: Message[]): string[] {
   return correct;
 }
 
-export type ExplainInput = { nodeId?: string; question: string; modelAnswer: string };
+export type ExplainInput = { nodeId?: string; topic?: string; question: string; modelAnswer: string };
+
+/** The record a question leaves in the conversation: what was asked, and what it was about (so the plan and the learner record can count it). */
+export function questionRecord(id: string, name: string, input: CheckInput | ExplainInput): { kind: "check"; id: string; question: string; nodeId?: string; topic?: string; role?: QuestionRole } {
+  const nodeId = typeof input.nodeId === "string" && input.nodeId.trim() ? input.nodeId.trim() : undefined;
+  const topic = typeof input.topic === "string" && input.topic.trim() ? input.topic.replace(/\s+/g, " ").trim().slice(0, 80) : undefined;
+  const role = name === "check" ? (input as CheckInput).role : undefined;
+  return { kind: "check", id, question: input.question, ...(nodeId ? { nodeId } : {}), ...(topic ? { topic } : {}), ...(role ? { role } : {}) };
+}
 
 export function validateExplain(input: ExplainInput, msgs: Message[]): void {
   if (!input.question.trim()) throw new Refusal('"question" is empty. Write what the user should explain.');
@@ -203,3 +216,71 @@ export function answerResult(call: Block, answer: LessonAnswer): { content: stri
 
 /** What the model is told when the student sends a new message instead of answering. */
 export const MOVED_ON = "The user didn’t answer this question and sent a new message instead.";
+
+/** Closes a question the user moved past by sending a new message, so every tool call keeps its result. True when one was open. */
+export function closeOpenQuestion(msgs: Message[]): boolean {
+  const open = openQuestionCall(msgs);
+  if (!open) return false;
+  const result: Block = { type: "tool_result", tool_use_id: open.block.id, content: MOVED_ON };
+  const last = msgs[msgs.length - 1]!;
+  if (msgs.length - 1 > open.index && last.role === "user") last.content.push(result);
+  else msgs.push(stamped({ role: "user", content: [result] }));
+  return true;
+}
+
+/**
+ * Puts the student's answer in as the question's tool result and marks its
+ * record. With `space`, a graded answer also goes into the space's learner
+ * record under the question's topic (or its plan item's name): that is how
+ * strengths and weak spots are kept without anyone asking. Returns what the
+ * model is told.
+ */
+export function applyAnswer(msgs: Message[], call: Block, answer: LessonAnswer, space?: string): { content: string; correct?: boolean } {
+  const open = openQuestionCall(msgs);
+  if (!open || open.block.id !== call.id) throw new Refusal("That question is no longer open. Reload the conversation.");
+  const graded = answerResult(call, answer);
+  const result: Block = { type: "tool_result", tool_use_id: call.id, content: graded.content };
+  const last = msgs[msgs.length - 1]!;
+  if (msgs.length - 1 > open.index && last.role === "user") last.content.push(result);
+  else msgs.push(stamped({ role: "user", content: [result] }));
+  for (const b of msgs[open.index]!.content) {
+    if (b.type === "phaethon_record" && b.kind === "check" && b.id === call.id) {
+      b.answered = true;
+      if (graded.correct !== undefined) b.correct = graded.correct;
+      if (answer.confidence !== undefined) b.confidence = answer.confidence;
+    }
+  }
+  if (space && graded.correct !== undefined) {
+    const input = (call.input ?? {}) as Partial<CheckInput>;
+    // A prediction is asked before the idea is taught: missing it says nothing about what they hold.
+    if (input.role !== "predict") {
+      const named = typeof input.topic === "string" && input.topic.trim() ? input.topic.trim() : undefined;
+      const node = typeof input.nodeId === "string" ? currentPlan(msgs)?.nodes.find((n) => n.id === input.nodeId)?.label : undefined;
+      const topic = named ?? node;
+      if (topic) recordOutcomes(space, [{ topic, correct: graded.correct, source: "check", ...(answer.confidence !== undefined ? { confidence: answer.confidence } : {}) }]);
+    }
+  }
+  return graded;
+}
+
+/**
+ * What a coding agent is told when the student answers: its session may be a
+ * new one that never saw the question (a different model picked, a session
+ * that expired), so the question and its key go along with the graded answer.
+ */
+export function answerPrompt(call: Block, graded: { content: string }): string {
+  const input = (call.input ?? {}) as Record<string, unknown>;
+  const lines: string[] = [];
+  if (call.name === "check") {
+    const q = input as Partial<CheckInput>;
+    lines.push(`The user answered the question you asked with check${q.nodeId ? ` (plan item ${q.nodeId})` : ""}.`, "", `Question: ${String(q.question ?? "")}`);
+    for (const o of Array.isArray(q.options) ? q.options : []) lines.push(`- ${o.value}: ${o.label}`);
+    const right = Array.isArray(q.correctAnswer) ? q.correctAnswer.join(", ") : String(q.correctAnswer ?? "");
+    lines.push(`Right answer: ${right}`, `Your working when you wrote it: ${String(q.explanation ?? "")}`, "", `Their answer, graded by Phaethon: ${graded.content}`);
+  } else {
+    const q = input as Partial<ExplainInput>;
+    lines.push(`The user answered what you asked with explain_back${q.nodeId ? ` (plan item ${q.nodeId})` : ""}.`, "", `You asked: ${String(q.question ?? "")}`, `Your model answer: ${String(q.modelAnswer ?? "")}`, "", `Their answer: ${graded.content}`);
+  }
+  lines.push("", "Read it as the teaching instructions say (their reasoning first, then confidence), respond to it, and carry on from there.");
+  return lines.join("\n");
+}

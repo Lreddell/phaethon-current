@@ -619,6 +619,13 @@ let iuCreds: { saved: boolean; username: string | null; autoFill: boolean; updat
 
 // ---- Handlers ----
 
+/** The learner record, for Study's Topics section. */
+let learnerTopics: import("#shared/study-plan.ts").TopicView[] = [
+  { key: "eigenvectors", label: "Eigenvectors", standing: "weak", right: 1, wrong: 2, last: Date.now() - 3_600_000, miscalibrated: true, notes: [{ kind: "misconception", text: "Treats every vector on the line as a different eigenvector", at: Date.now() - 3_600_000 }] },
+  { key: "row reduction", label: "Row reduction", standing: "forming", right: 2, wrong: 1, last: Date.now() - 86_400_000, miscalibrated: false, notes: [] },
+  { key: "determinants", label: "Determinants", standing: "solid", right: 4, wrong: 0, last: Date.now() - 6 * 86_400_000, miscalibrated: false, notes: [{ kind: "strength", text: "Expands along the row with the most zeros without being told", at: Date.now() - 6 * 86_400_000 }] },
+];
+
 export default {
   app_events: (args: Args) => {
     const listener = args.onEvent as MockChannel;
@@ -838,6 +845,15 @@ export default {
     return courseInfos()
       .filter((c) => (access[String(args.space)]?.[c.key]?.length ?? 0) > 0)
       .map((c) => ({ name: c.name, folder: c.folder, ...(c.code ? { code: c.code } : {}), syllabus: true, assignments: true, files: true, readings: c.courseId !== "103" }));
+  },
+  study_learner: (args: Args) => {
+    spaceOk(args);
+    return learnerTopics;
+  },
+  study_learner_forget: (args: Args) => {
+    spaceOk(args);
+    learnerTopics = args.topic === undefined ? [] : learnerTopics.filter((t) => t.key !== args.topic);
+    return learnerTopics;
   },
   study_overview: async (args: Args) => {
     spaceOk(args);

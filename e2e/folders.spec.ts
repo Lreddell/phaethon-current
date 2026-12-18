@@ -92,6 +92,8 @@ test("the sidebar shows three folders and three conversations each; a folder ope
   await folder(page, "Biology lab").click();
   await expect(page.getByRole("heading", { level: 1, name: "Biology lab" })).toBeVisible();
   await expect(folder(page, "Biology lab")).toHaveAttribute("aria-current", "page");
+  // Its composer has the model picker, not a placeholder that never resolves (the page loads the new chat's model itself).
+  await expect(page.getByTestId("model-picker")).toBeVisible();
   // The folder's row is what is selected, not New chat, and its tab is a page, not an italic preview.
   await expect(n.getByRole("button", { name: "New chat" })).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("[data-tab] .italic")).toHaveCount(0);

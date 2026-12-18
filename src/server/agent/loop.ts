@@ -9,7 +9,6 @@ import {
   CONTINUE_TYPE,
   forProvider,
   load,
-  openQuestionCall,
   recordBlock,
   records,
   save,
@@ -31,9 +30,10 @@ import { CONTINUE_INSTRUCTION, continueBlock, settle, stoppedReply } from "./con
 import { effortFor, turnKind } from "./effort.ts";
 import { healInput, schemaProblems } from "./heal.ts";
 import {
-  answerResult,
+  applyAnswer,
   checkQuestion,
-  MOVED_ON,
+  closeOpenQuestion,
+  questionRecord,
   validateCheck,
   validateExplain,
   validatePlan,
@@ -138,40 +138,12 @@ export function wireFor(space: string, msgs: Message[], provider: Provider): Wir
   return expandForProvider(space, forProvider(view as Message[]), { images: anthropic || provider.imageInput() !== "no", pdf: anthropic });
 }
 
-/** Closes a question the user moved past by sending a new message, so every tool call keeps its result. */
-function closeOpenQuestion(msgs: Message[]): void {
-  const open = openQuestionCall(msgs);
-  if (!open) return;
-  const result: Block = { type: "tool_result", tool_use_id: open.block.id, content: MOVED_ON };
-  const last = msgs[msgs.length - 1];
-  if (msgs.length - 1 > open.index && last.role === "user") last.content.push(result);
-  else msgs.push(stamped({ role: "user", content: [result] }));
-}
-
-/** Puts the student's answer in as the question's tool result and marks its record. */
-function applyAnswer(msgs: Message[], call: Block, answer: LessonAnswer): void {
-  const open = openQuestionCall(msgs);
-  if (!open || open.block.id !== call.id) throw new Refusal("That question is no longer open. Reload the conversation.");
-  const graded = answerResult(call, answer);
-  const result: Block = { type: "tool_result", tool_use_id: call.id, content: graded.content };
-  const last = msgs[msgs.length - 1];
-  if (msgs.length - 1 > open.index && last.role === "user") last.content.push(result);
-  else msgs.push(stamped({ role: "user", content: [result] }));
-  for (const b of msgs[open.index].content) {
-    if (b.type === "phaethon_record" && b.kind === "check" && b.id === call.id) {
-      b.answered = true;
-      if (graded.correct !== undefined) b.correct = graded.correct;
-      if (answer.confidence !== undefined) b.confidence = answer.confidence;
-    }
-  }
-}
-
 function denied(msgs: Message[], space: string, p: string): boolean {
   return records(msgs).some((r) => (r.kind === "access" && r.answer === "deny" && r.space === space && covers(r.path, p)) || (r.kind === "deniedEarlier" && r.space === space && covers(r.path, p)));
 }
 
 /** Tools whose call the user sees as a card or its own line rather than a work-log step. */
-const LESSON_CARDS = new Set(["check", "explain_back", "plan_lesson", "remember", "update_memory", "update_person", "note_profile", "draft_email", "schedule_task", "mail_move", "mail_save_attachment"]);
+const LESSON_CARDS = new Set(["check", "explain_back", "plan_lesson", "study_plan", "note_learning", "remember", "update_memory", "update_person", "note_profile", "draft_email", "schedule_task", "mail_move", "mail_save_attachment"]);
 
 export async function runOwnTurn(t: OwnTurn): Promise<void> {
   const { space, thread, provider, events, run } = t;
@@ -225,7 +197,7 @@ export async function runOwnTurn(t: OwnTurn): Promise<void> {
     msgs.push(stamped({ role: "user", content: [continueBlock()] }));
   } else {
     try {
-      applyAnswer(msgs, t.mode.call, t.mode.answer);
+      applyAnswer(msgs, t.mode.call, t.mode.answer, space);
     } catch (e) {
       return storage(messageOf(e));
     }
@@ -531,13 +503,13 @@ async function runOne(o: One): Promise<Outcome> {
         const q = input as CheckInput;
         validateCheck(q, o.msgs);
         const question = checkQuestion(useId, q);
-        o.addRecord({ kind: "check", id: useId, question: q.question });
+        o.addRecord(questionRecord(useId, name, q));
         o.ask({ kind: "check", question });
         return { block: undefined, status: "success" };
       }
       const q = input as ExplainInput;
       validateExplain(q, o.msgs);
-      o.addRecord({ kind: "check", id: useId, question: q.question });
+      o.addRecord(questionRecord(useId, name, q));
       o.ask({ kind: "explainBack", question: { id: useId, question: q.question } });
       return { block: undefined, status: "success" };
     } catch (e) {
