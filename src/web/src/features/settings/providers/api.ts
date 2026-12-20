@@ -55,6 +55,8 @@ export type Settings = {
   providers: ProviderInfo[];
   /** Automatically fall back to another ready model when the current one fails or is unreachable (defaults to true). */
   autoFallback?: boolean;
+  /** The model that writes conversation titles; null or absent is the smallest of each conversation's provider. */
+  titleModel?: { backend: Backend; model: string | null; effort: string | null } | null;
   /** Optional campus profile (e.g. "iu") used to tailor school-specific setup. */
   school?: string | null;
   appearance: unknown;
@@ -96,6 +98,7 @@ export const setBackend = (backend: Backend) => announce("backend", invoke<void>
 export const setProvider = (provider: ProviderId) => announce("provider", invoke<void>("settings_set_provider", { provider }));
 export const setAutoFallback = (enabled: boolean) =>
   announce("autoFallback", invoke<void>("settings_set_auto_fallback", { enabled }));
+export const setTitleModel = (pick: Settings["titleModel"]) => invoke<void>("settings_set_title_model", { pick: pick ?? null });
 export const setSchool = (school: "iu" | null) =>
   announce("provider", invoke<void>("settings_set_school", { school }));
 /** The Anthropic model; null goes back to the recommended one. */

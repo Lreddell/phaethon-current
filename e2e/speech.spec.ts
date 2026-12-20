@@ -49,6 +49,30 @@ test("the desktop app refuses microphone access before the composer approves cap
   });
 });
 
+test("settings names each speech model, with which of the two it is and its download size", async () => {
+  await withDesktop(() => {}, async (app) => {
+    const page = await app.firstWindow();
+    await page.getByRole("heading", { level: 1 }).or(page.getByRole("navigation")).first().waitFor();
+    await page.evaluate(() => localStorage.setItem("phaethon.onboarded", "1"));
+    await page.reload();
+    await page.getByRole("navigation").first().waitFor();
+    // ⌘, can land before the shell listens and it toggles, so press again only while Settings is closed.
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    await expect(async () => {
+      if (await page.locator('[data-slot="settings-title"]').isHidden()) await page.keyboard.press("ControlOrMeta+Comma");
+      await expect(nav).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 20_000 });
+    await nav.getByRole("button", { name: /^General/ }).click();
+    const picker = page.getByRole("combobox", { name: "Speech model" });
+    await expect(picker).toContainText("Whisper Small multilingual");
+    await expect(picker).toContainText("Standard · 181 MB");
+    await picker.click();
+    await page.getByRole("option", { name: "Whisper Large v3 Turbo Best · 547 MB" }).click();
+    await expect(picker).toContainText("Whisper Large v3 Turbo");
+    await expect(page.getByText("Downloads 547 MB the first time you record.")).toBeVisible();
+  });
+});
+
 test("the bundled whisper engine transcribes fixture audio into the editable composer", async () => {
   test.skip(!model || !audio, "Needs the verified model and a PCM speech fixture.");
   await withDesktop((home) => {

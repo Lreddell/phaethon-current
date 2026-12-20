@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { useDelayed } from "@/hooks/use-delayed";
 import { getIuCredentials, type IuCredentialsStatus } from "@/lib/iu-credentials";
 import { isIuProfile } from "@/lib/school";
+import { DegreeGroup } from "@/features/degree/DegreeGroup";
 import { getSettings, type Settings } from "@/features/settings/providers/api";
 import { RowDetail } from "@/features/settings/ui";
 import { endText, type Run } from "#shared/course-import.ts";
@@ -235,6 +236,10 @@ export function CourseSettings() {
             {syncRun ? <SyncRunRow run={syncRun} onSignInAgain={signInForSync ? () => setAgain(signInForSync) : undefined} /> : null}
           </div>
         )}
+      </Group>
+
+      <Group label="Degree audit">
+        <DegreeGroup suggested={showIu ? "stellic.iu.edu" : undefined} />
       </Group>
 
       {showIu ? (

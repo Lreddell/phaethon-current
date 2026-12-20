@@ -275,6 +275,13 @@ export function lmsVaultAccount(connectionId: string): string {
   return `${vault}/lms/${connectionId}`;
 }
 
+/** `{vault}/degree/{service}`: a vault's sign-in to its school's degree audit. */
+export function degreeVaultAccount(service: string): string {
+  const vault = vaultName();
+  if (!CONNECTION_ID.test(service) || !vault || vault.includes("/")) throw new Refusal("That isn’t a degree audit Phaethon knows.");
+  return `${vault}/degree/${service}`;
+}
+
 /** `{vault}/space/{spaceId}/lms/{connectionId}`: the old per-space family, read only by the migration. */
 export function lmsLegacySpaceAccount(spaceId: string, connectionId: string): string {
   const vault = vaultName();

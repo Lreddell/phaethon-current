@@ -2,6 +2,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { interactiveFrame } from "./scripts/interactive-frame.ts";
 
 /** Electron/Chromium natively uses .woff2; drop KaTeX's redundant .woff/.ttf @font-face fallbacks (~1.1 MB). */
 function stripLegacyKatexFonts(): Plugin {
@@ -27,7 +28,7 @@ function stripLegacyKatexFonts(): Plugin {
 export default defineConfig({
   root: path.resolve(import.meta.dirname, "src/web"),
   base: "./",
-  plugins: [stripLegacyKatexFonts(), react(), tailwindcss()],
+  plugins: [stripLegacyKatexFonts(), react(), tailwindcss(), interactiveFrame()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src/web/src"),

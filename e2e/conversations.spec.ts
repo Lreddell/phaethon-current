@@ -170,3 +170,24 @@ test("a conversation's menu opens on right-click", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(nav(page).getByRole("button", { name: /^Renamed by key/ })).toBeVisible();
 });
+
+test("a conversation names itself from what it is about, and its menu writes a new title on request", async ({ page }) => {
+  core = await startCore({ script: { claude: true, steps: [{ text: "Start from the base case." }] }, env: { PHAETHON_FAKE_TITLE: "Structural induction on trees" } });
+  await core.open(page);
+  await send(page, "ok so can you walk me through that thing with the trees again");
+  await expect(page.getByText("Start from the base case.")).toBeVisible();
+  // The title is written once the reply is in: not the first words of the message.
+  const row = nav(page).getByRole("button", { name: /^Structural induction on trees/ });
+  await expect(row).toBeVisible();
+  // A name given by hand stays until a new one is asked for, from the "…" menu or a right-click.
+  await row.focus();
+  await page.keyboard.press("F2");
+  await nav(page).getByRole("textbox", { name: "Conversation title" }).fill("mine");
+  await page.keyboard.press("Enter");
+  const mine = nav(page).getByRole("button", { name: /^mine/ });
+  await expect(mine).toBeVisible();
+  await mine.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Regenerate title" }).click();
+  await expect(nav(page).getByRole("button", { name: /^Structural induction on trees/ })).toBeVisible();
+  await expect(nav(page).getByRole("button", { name: /^mine/ })).toHaveCount(0);
+});

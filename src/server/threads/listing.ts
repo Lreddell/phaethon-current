@@ -38,8 +38,11 @@ type Stamp = { mtimeMs: number; ctimeMs: number; size: number };
 /** What a summary needs from a conversation's file. `keep: false` marks a result from an error that may pass (it isn't cached). */
 export type Content = { title: string; messages: number; keep?: boolean };
 
-/** What the person set by hand, as read from a conversation's `.meta`. */
-export type MetaView = { title?: string; pinned?: number; allowWrites?: number };
+/**
+ * What a conversation's `.meta` holds: what the person set by hand (title, pin, writes allowed) and the title
+ * Phaethon wrote for it (`auto`, with `autoAt`, how many messages it had then).
+ */
+export type MetaView = { title?: string; auto?: string; autoAt?: number; pinned?: number; allowWrites?: number };
 
 type MetaEntry = MetaView & Stamp;
 type Entry = Stamp & { id: string; title: string; messages: number; meta?: MetaEntry };
@@ -77,11 +80,12 @@ function metaEntry(v: unknown): MetaEntry | undefined | null {
   const o = v as Record<string, unknown>;
   if (!isStamp(o)) return null;
   const out: MetaEntry = { mtimeMs: o.mtimeMs as number, ctimeMs: o.ctimeMs as number, size: o.size as number };
-  if (o.title !== undefined) {
-    if (!isMetaTitle(o.title)) return null;
-    out.title = o.title;
+  for (const key of ["title", "auto"] as const) {
+    if (o[key] === undefined) continue;
+    if (!isMetaTitle(o[key])) return null;
+    out[key] = o[key] as string;
   }
-  for (const key of ["pinned", "allowWrites"] as const) {
+  for (const key of ["pinned", "allowWrites", "autoAt"] as const) {
     if (o[key] === undefined) continue;
     if (!positive(o[key])) return null;
     out[key] = o[key] as number;
@@ -255,6 +259,7 @@ export function indexedRows(threads: string, sources: Sources): Row[] {
           const m = sources.meta(metaFile);
           // A title that cleans to nothing shows no title; it isn't kept, so the entry reads back whole.
           if (!m.title) delete m.title;
+          if (!m.auto) delete m.auto;
           e.meta = { ...m, ...mstamp };
           dirty = true;
         }
@@ -270,6 +275,8 @@ export function indexedRows(threads: string, sources: Sources): Row[] {
     }
     const meta: MetaView = {};
     if (e.meta?.title) meta.title = e.meta.title;
+    if (e.meta?.auto) meta.auto = e.meta.auto;
+    if (e.meta?.autoAt) meta.autoAt = e.meta.autoAt;
     if (e.meta?.pinned) meta.pinned = e.meta.pinned;
     if (e.meta?.allowWrites) meta.allowWrites = e.meta.allowWrites;
     rows.push({ id, title: e.title, messages: e.messages, meta, mtimeMs: e.mtimeMs });

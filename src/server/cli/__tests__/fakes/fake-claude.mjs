@@ -19,6 +19,17 @@ const dir = process.env.FAKE_DIR;
 const args = process.argv.slice(2);
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 
+// `--help` is how Phaethon learns which switches this build has; it is not a run. $FAKE_OLD_CLAUDE=1 is a
+// build from before `--system-prompt-snapshot`, which stops at that option as at any it doesn't know.
+if (args.includes("--help")) {
+  process.stdout.write("Usage: claude [options] [command] [prompt]\n\nOptions:\n  --resume [value]\n" + (process.env.FAKE_OLD_CLAUDE === "1" ? "" : "  --system-prompt-snapshot <on|off>\n"));
+  process.exit(0);
+}
+if (process.env.FAKE_OLD_CLAUDE === "1" && args.includes("--system-prompt-snapshot")) {
+  process.stderr.write("error: unknown option '--system-prompt-snapshot'\n");
+  process.exit(1);
+}
+
 if (args[0] === "auth") {
   fs.appendFileSync(path.join(dir, "auth.log"), JSON.stringify({ args, configDir: process.env.CLAUDE_CONFIG_DIR ?? null }) + "\n");
   // FAKE_LOGIN_SETS=1: signed out until `auth login` runs, as a fresh install is.
@@ -89,7 +100,7 @@ if (args[0] === "auth") {
   const promptFileAt = args.indexOf("--append-system-prompt-file");
   if (promptFileAt >= 0) fs.writeFileSync(path.join(dir, `system-${n}`), fs.readFileSync(args[promptFileAt + 1], "utf8"));
   const env = {};
-  for (const k of ["CLAUDE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY", "PATH"]) env[k] = process.env[k] ?? null;
+  for (const k of ["CLAUDE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY", "PATH", "ENABLE_TOOL_SEARCH"]) env[k] = process.env[k] ?? null;
   env.cwd = process.cwd();
   fs.writeFileSync(path.join(dir, `env-${n}.json`), JSON.stringify(env));
   fs.writeFileSync(path.join(dir, `pid-${n}`), String(process.pid));
@@ -138,6 +149,27 @@ if (args[0] === "auth") {
       })();
       return;
     }
+    if (stdin.includes("askcheck")) {
+      // Asks the student a question with Phaethon's `check` tool over MCP, then (as a coding agent will) keeps talking.
+      (async () => {
+        const at = args.indexOf("--mcp-config");
+        const server = at >= 0 ? JSON.parse(fs.readFileSync(args[at + 1], "utf8")).mcpServers.phaethon : null;
+        const input = { role: "check", topic: "Dot product", question: "What is (1,2)·(3,4)?", options: [{ value: "a", label: "11" }, { value: "b", label: "10" }], explanation: "1·3 + 2·4 = 11", correctAnswer: "a" };
+        out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Quick check." } } });
+        out({ type: "assistant", message: { content: [{ type: "tool_use", id: "ask-1", name: "mcp__phaethon__check", input }] } });
+        let result = "no phaethon server";
+        if (server) {
+          const res = await fetch(server.url, { method: "POST", headers: { ...server.headers, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", arguments: input } }) });
+          result = (await res.json()).result.content[0].text;
+        }
+        fs.writeFileSync(path.join(dir, `asked-${n}`), result);
+        out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "ask-1", content: result }] } });
+        out({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } });
+        out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "The answer is 11, by the way." } } });
+        out({ type: "result", subtype: "success", is_error: false, result: "Quick check.", session_id: sid });
+      })();
+      return;
+    }
     if (stdin.includes("manytools")) {
       const cwd = process.cwd();
       const uses = [
@@ -183,7 +215,9 @@ if (args[0] === "auth") {
       setInterval(() => {}, 1000);
       return;
     }
-    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: `Reply ${n}.` } } });
-    out({ type: "result", subtype: "success", is_error: false, result: `Reply ${n}.`, session_id: sid });
+    // A reply with a figure in it, for what the app says about how the figure ran.
+    const text = stdin.includes("fenceplease") ? 'Here.\n\n```interactive\n<title>Two arrows</title>\n<script>\nconst s = viz.scene3d();\ns.vector("up");\n</script>\n```' : `Reply ${n}.`;
+    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+    out({ type: "result", subtype: "success", is_error: false, result: text, session_id: sid });
   });
 }

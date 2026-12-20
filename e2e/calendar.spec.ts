@@ -46,3 +46,12 @@ test("calendar settings hold connections only, with a confirmed disconnect", asy
   await expect(page.getByText(account.email)).toBeHidden();
   expect(disconnected).toEqual([{ key: account.key }]);
 });
+
+test("settings has no calendar section until a calendar account is connected directly", async ({ page }) => {
+  core = await startCore();
+  await core.open(page);
+  await openSettings(page, "Mail & connectors");
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  await expect(nav.getByRole("button", { name: /^Mail & connectors/ })).toBeVisible();
+  await expect(nav.getByRole("button", { name: /^Calendar/ })).toHaveCount(0);
+});

@@ -115,7 +115,7 @@ const ROW_LABELS: Record<NonNullable<RowState>, string> = {
 
 // ---- Actions -------------------------------------------------------------------
 
-type ThreadActions = { open: () => void; rename: () => void; resetTitle?: () => void; pin: () => void; copy: () => void; remove: () => void; pinned: boolean; busy: boolean };
+type ThreadActions = { open: () => void; rename: () => void; resetTitle?: () => void; retitle?: () => void; pin: () => void; copy: () => void; remove: () => void; pinned: boolean; busy: boolean };
 
 /** What can be done to a conversation. A row the filter found further back joins the space's list before anything changes it. */
 function threadActions(list: ListContextValue, key: string, space: string, thread: ThreadRow, busy: boolean): ThreadActions {
@@ -128,6 +128,16 @@ function threadActions(list: ListContextValue, key: string, space: string, threa
     },
     rename: () => list.rename(key),
     resetTitle: thread.renamed ? () => renameTo(space, thread, "") : undefined,
+    // A conversation with nothing said in it yet has nothing to be named after.
+    retitle:
+      thread.optimistic || thread.titling || !thread.messages
+        ? undefined
+        : () => {
+            ensure();
+            void nav()
+              .titleThread(space, thread.id, true)
+              .catch((e) => toast.error("Couldn’t write a new title", errorText(e)));
+          },
     pin: () => {
       const on = !thread.pinned;
       ensure();
@@ -273,6 +283,10 @@ export function ThreadMenuItems({ itemKey, space, thread, Item, Separator }: { i
         Rename
         <span className="ml-auto pl-4 text-2xs text-muted-foreground">F2</span>
       </Item>
+      <Item disabled={!a.retitle} onClick={a.retitle}>
+        <Icon icon={icons.retry} />
+        Regenerate title
+      </Item>
       {a.resetTitle ? (
         <Item onClick={a.resetTitle}>
           <Icon icon={icons.undo} />
@@ -382,6 +396,7 @@ function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen, can
         glide
         aria-current={active ? "page" : undefined}
         aria-label={state ? `${thread.title}, ${ROW_LABELS[state]}` : thread.title}
+        aria-busy={thread.titling || undefined}
         data-nav-row=""
         data-state={state ?? undefined}
         onClick={open}
@@ -391,7 +406,7 @@ function ThreadRowItem({ itemKey, space, thread, active, renaming, menuOpen, can
         // The hover actions (a 20 px "…" at 4 px from the edge) take the end of the row; the title's ellipsis moves in for them.
         className={cn("pl-8 group-hover/menu-item:pr-7 group-has-focus-visible/menu-item:pr-7 group-data-[keep=true]/menu-item:pr-7", state === "unread" && "font-medium text-foreground")}
       >
-        <Truncate lazy side="right" className="flex-1">
+        <Truncate lazy side="right" className={cn("flex-1", thread.titling && "animate-pulse motion-reduce:animate-none motion-reduce:opacity-60")}>
           {thread.title}
         </Truncate>
       </SidebarMenuButton>

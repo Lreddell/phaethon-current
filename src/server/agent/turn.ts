@@ -40,7 +40,6 @@ import { recordTurn } from "../telemetry/turn.ts";
 export const BUSY_TURN = "This conversation is still answering the previous message. Stop it or wait for it to finish.";
 const NO_THREAD = "That isn’t a conversation Phaethon knows. Start a new chat and send again.";
 const CLI_CONTINUE = "Continuing a stopped reply works only with Phaethon’s own agent.";
-const CLI_ANSWER = "Answering a question works only with Phaethon’s own agent.";
 
 const MAX_FALLBACK_ATTEMPTS = 3;
 const OUTPUT_KINDS = new Set<AgentEvent["kind"]>([
@@ -506,23 +505,55 @@ export async function lessonAnswer(args: AnswerArgs, signal?: AbortSignal): Prom
   const { space, thread, id } = args;
   spaceDir(space);
   if (!isValidThreadId(thread)) throw new Refusal(NO_THREAD);
+  const dir = spaceDir(space);
   const pick = effectivePick(space, thread).pick;
-  if (pick.backend !== "phaethon") throw new Refusal(CLI_ANSWER);
+  const cli = pick.backend === "phaethon" ? null : CLIS[pick.backend];
   const run = claim(turnKey(space, thread));
   if (!run) throw new Refusal(BUSY);
   const unhook = stopWith(signal, run);
   const events = args.onEvent ?? new CollectingChannel<AgentEvent>();
+  let session: string | null = null;
   try {
     const open = openQuestionCall(load(space, thread));
     if (!open || open.block.id !== id) return false;
     const call = healedCall(open.block);
     const answer = cleanAnswer(args.answer, call);
-    await ownTurn(space, thread, events, { kind: "answer", call, answer }, run, pick);
+    if (!cli) await ownTurn(space, thread, events, { kind: "answer", call, answer }, run, pick);
+    else {
+      // A coding agent asked: its next turn is the graded answer, in the same session.
+      session = await runCliTurnBody(
+        {
+          cli,
+          space,
+          thread,
+          spaceDir: dir,
+          workingDir: workingDirFor(space),
+          prompt: "",
+          attachments: [],
+          configDir: requireHome(selected(cli)),
+          addDirs: [...cliDirs(space), ...fullyVisibleCourseDirs(space)],
+          model: pick.model,
+          reasoning: pick.effort,
+          fullAccess: isFullAccess(space),
+          answer: { call, answer },
+        },
+        events,
+        run,
+      );
+    }
   } finally {
     unhook();
     release(run);
+    if (cli) {
+      try {
+        touchSpace(space);
+      } catch {
+        // the space may have gone
+      }
+      if (!run.abort.signal.aborted) replyDone(space, thread);
+    }
   }
-  events.send({ kind: "end", sessionId: null });
+  events.send({ kind: "end", sessionId: session });
   return true;
 }
 

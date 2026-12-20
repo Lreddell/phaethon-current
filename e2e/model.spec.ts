@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, startCore, test, type Core } from "./core";
+import { expect, openSettings, startCore, test, type Core } from "./core";
 
 /** The model belongs to the conversation: picked in the composer, kept with it, and the next new one starts with the last pick. */
 
@@ -82,4 +82,32 @@ test("empty picker guides users to connect a provider or coding agent when none 
   await page.getByTestId("model-picker").click();
   await expect(page.getByText("No AI model is connected yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Set up AI models" })).toBeVisible();
+});
+
+test("conversation titles use the smallest model unless one is chosen in settings", async ({ page }) => {
+  core = await startCore({ script: { claude: true, repeatLast: true, steps: [{ text: "Okay." }] } });
+  await core.open(page);
+  const settings = path.join(core.home, "Phaethon", "default", ".phaethon", "settings.json");
+  const saved = () => (fs.existsSync(settings) ? (JSON.parse(fs.readFileSync(settings, "utf8")).titleModel ?? null) : null);
+
+  await openSettings(page, "AI & Models");
+  const choice = page.getByTestId("title-model");
+  await expect(choice).toHaveAccessibleName("Model for conversation titles");
+  await expect(choice).toContainText("Smallest available");
+  expect(saved()).toBeNull();
+
+  await choice.click();
+  await page.getByRole("option", { name: "Claude Opus 5.5" }).click();
+  await expect(choice).toContainText("Claude Opus 5.5");
+  await expect.poll(saved).toEqual({ backend: "phaethon", model: "claude-opus-5-5", effort: null });
+
+  // The choice is in the vault, so it is still there after a reload.
+  await page.reload();
+  await openSettings(page, "AI & Models");
+  await expect(page.getByTestId("title-model")).toContainText("Claude Opus 5.5");
+
+  await page.getByTestId("title-model").click();
+  await page.getByRole("option", { name: "Smallest available" }).click();
+  await expect(page.getByTestId("title-model")).toContainText("Smallest available");
+  await expect.poll(saved).toBeNull();
 });

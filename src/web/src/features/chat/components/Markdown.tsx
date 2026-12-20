@@ -15,9 +15,11 @@ import { Icon } from "@/components/icon";
 import { icons } from "@/components/icons";
 import { ContextMenu, ContextMenuItem, ContextMenuPopup, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { STUDY_FENCE } from "../lib/study-chat";
+import { INTERACTIVE_FENCE } from "#shared/interactive";
 import { CodeBlock } from "./CodeBlock";
 import { CitationChip } from "./CitationChip";
 import { ChatActions } from "./ChatActions";
+import { InteractiveBlock } from "./InteractiveBlock";
 import { LatexBlock } from "./LatexBlock";
 import { MermaidBlock } from "./MermaidBlock";
 import { StudyBlock } from "./StudyBlock";
@@ -164,6 +166,7 @@ const MdCode: Components["code"] = ({ className, children, node }) => {
   if (lang === "mermaid") return <MermaidBlock code={text} streaming={ctx.streaming} />;
   // ```tikz is what the system prompt asks figures to be written in (prompts/60-rich-output.md); a bare picture compiles as a figure.
   if (lang === "latex" || lang === "tex" || lang === "tikz") return <LatexBlock source={text} space={ctx.space} streaming={ctx.streaming} />;
+  if (lang === INTERACTIVE_FENCE) return <InteractiveBlock code={text} streaming={ctx.streaming} space={ctx.space} messageKey={ctx.messageKey} />;
   if (lang === STUDY_FENCE) return <StudyBlock code={text} space={ctx.space} streaming={ctx.streaming} messageKey={ctx.messageKey} />;
   if (lang === ACTIONS_FENCE) return <ChatActions code={text} space={ctx.space} />;
   if (lang === EMAIL_FENCE) return <EmailBlock code={text} space={ctx.space} streaming={ctx.streaming} />;

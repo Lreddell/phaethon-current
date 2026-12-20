@@ -1,4 +1,5 @@
 import net from "node:net";
+import { log } from "../log.ts";
 import { HttpError, lookupAll, request, type HttpResponse } from "./http.ts";
 import { Cancelled, isLmsError, LmsError, type Credential, type Site } from "./types.ts";
 
@@ -30,6 +31,9 @@ type Shared = { credential: Credential; renew?: Renewer; renewals: number; renew
 // extraction keeps its own, smaller limits on bytes read into memory.
 export const MAX_DOWNLOAD = 512 * 1024 * 1024;
 
+/** Largest answer to a POST that is read into memory (a whole degree audit is under a megabyte). */
+const MAX_ANSWER = 64 * 1024 * 1024;
+
 const testing = { loopback: false };
 
 /**
@@ -44,11 +48,26 @@ function isLoopbackHost(u: URL): boolean {
   return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]";
 }
 
-export class Session {
+/** What a session needs of a site: where it is, and which addresses are its own. */
+export interface Origin {
+  readonly base: URL;
+  owns(u: URL): boolean;
+}
+
+/** How one POST goes out: `headers` are built from the sign-in in use, so a request sent again after signing back in carries the new one. */
+export type PostInit = {
+  body: string;
+  contentType: string;
+  headers?: (credential: Credential) => Record<string, string>;
+  /** The site answers 403 where another would say signed out (a token that went with the old session). */
+  forbiddenIsSignedOut?: boolean;
+};
+
+export class Session<S extends Origin = Site> {
   private shared: Shared;
 
   constructor(
-    readonly site: Site,
+    readonly site: S,
     credential: Credential,
     /** Aborts every request this session makes (an import's cancel). */
     readonly signal?: AbortSignal,
@@ -62,14 +81,14 @@ export class Session {
   }
 
   /** A copy of this session whose requests also stop on `signal`. It shares the sign-in, renewed or not. */
-  withSignal(signal: AbortSignal | undefined): Session {
-    const copy = new Session(this.site, this.shared.credential, signal);
+  withSignal(signal: AbortSignal | undefined): Session<S> {
+    const copy = new Session<S>(this.site, this.shared.credential, signal);
     copy.shared = this.shared;
     return copy;
   }
 
   /** This session, signing back in with `renew` when the site says it is signed out. */
-  withRenewal(renew: Renewer): Session {
+  withRenewal(renew: Renewer): Session<S> {
     this.shared.renew = renew;
     return this;
   }
@@ -145,24 +164,33 @@ export class Session {
    * POST a JSON body to a path on the site with the session (Moodle's read-only
    * AJAX service). Never follows redirects: any 3xx or 401 means signed out.
    */
-  postJson<T = unknown>(pathAndQuery: string, body: unknown, csrfHeader?: string): Promise<T> {
-    return this.renewing(() => this.postJsonOnce<T>(pathAndQuery, body, csrfHeader));
+  async postJson<T = unknown>(pathAndQuery: string, body: unknown, csrfHeader?: string): Promise<T> {
+    const headers = (c: Credential): Record<string, string> => (csrfHeader && c.csrf ? { [csrfHeader.toLowerCase()]: c.csrf } : {});
+    return parseJson<T>(await this.post(pathAndQuery, { body: JSON.stringify(body), contentType: "application/json", headers }));
   }
 
-  private async postJsonOnce<T>(pathAndQuery: string, body: unknown, csrfHeader?: string): Promise<T> {
+  /**
+   * POST a body to a path on the site with the session and give back the
+   * answer's text, for a site whose own pages read through POSTs. Never
+   * follows redirects: any 3xx or 401 means signed out.
+   */
+  post(pathAndQuery: string, init: PostInit): Promise<string> {
+    return this.renewing(() => this.postOnce(pathAndQuery, init));
+  }
+
+  private async postOnce(pathAndQuery: string, init: PostInit): Promise<string> {
     const url = this.joinPath(pathAndQuery);
     if (!this.site.owns(url)) throw LmsError.other("Refused to send your sign-in to another site.");
-    const headers: Record<string, string> = { cookie: this.cookieHeader(), "content-type": "application/json" };
-    const csrf = this.shared.credential.csrf;
-    if (csrfHeader && csrf) headers[csrfHeader.toLowerCase()] = csrf;
-    const res = await this.send(url, { method: "POST", headers, body: JSON.stringify(body) });
+    const headers: Record<string, string> = { ...(init.headers?.(this.shared.credential) ?? {}), cookie: this.cookieHeader(), "content-type": init.contentType };
+    const res = await this.send(url, { method: "POST", headers, body: init.body });
     const s = res.status;
     if (s < 200 || s > 299) {
       res.discard();
-      if ((s >= 300 && s <= 399) || s === 401) throw LmsError.signedOut();
+      log.debug("[lms] post refused", { path: url.pathname, status: s });
+      if ((s >= 300 && s <= 399) || s === 401 || (s === 403 && init.forbiddenIsSignedOut)) throw LmsError.signedOut();
       throw statusError(s);
     }
-    return parseJson<T>(await res.text());
+    return res.text(MAX_ANSWER);
   }
 
   /**

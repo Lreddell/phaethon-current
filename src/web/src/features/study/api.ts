@@ -4,6 +4,7 @@ import { Channel, invoke } from "@/lib/core";
 import { shortCourseName } from "../courses/lib/course-name";
 import { untilTerminal, type StreamEnd } from "../courses/lib/stream";
 import type { ModelPick } from "@/features/chat/api";
+import type { TopicView } from "#shared/study-plan.ts";
 import type {
   CardInput,
   CitationCheck,
@@ -22,6 +23,10 @@ import type {
 /** The courses Study can draw on, named as people read them ("XX99: INTRO PLACEHOLDER STUDIES: 1234" → "Intro Placeholder Studies"). */
 export const studySources = async (space: string) => (await invoke<CourseSource[]>("study_sources", { space })).map((s) => ({ ...s, name: shortCourseName(s.name) }));
 export const studyOverview = (space: string) => invoke<StudyOverview>("study_overview", { space });
+/** What the student has shown in this space, by topic, weakest first. */
+export const studyLearner = (space: string) => invoke<TopicView[]>("study_learner", { space });
+/** Forgets one topic of that record, or all of it when none is named; answers what is left. */
+export const studyLearnerForget = (space: string, topic?: string) => invoke<TopicView[]>("study_learner_forget", { space, ...(topic === undefined ? {} : { topic }) });
 export const studyDeck = (space: string, path: string) => invoke<DeckView>("study_deck", { space, path });
 export const studyDeckSave = (space: string, path: string | null, title: string, cards: CardInput[]) =>
   invoke<string>("study_deck_save", { space, path, title, cards });

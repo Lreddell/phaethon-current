@@ -121,6 +121,8 @@ export const MODELS_COPY = {
     failed: "Couldn’t update this setting",
   },
 
+  titles: { label: "Conversation titles" },
+
   /** Under a signed-in plan's accounts: read its usage limits and model list again. */
   refresh: {
     label: "Models and usage",
