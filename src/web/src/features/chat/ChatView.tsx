@@ -18,6 +18,7 @@ import { errorText } from "@/lib/core";
 import { cn } from "@/lib/utils";
 import { groupIdOf, useCatalog } from "./catalog";
 import { Composer, type EditTarget } from "./components/Composer";
+import { PlanBar, PlanContext, usePlan } from "./components/PlanBar";
 import { QueuedMessages } from "./components/QueuedMessages";
 import { HistoryRail, type RailItem } from "./components/HistoryRail";
 import { AssistantMessage, UserMessage } from "./components/Messages";
@@ -132,6 +133,8 @@ export function ChatView({ space }: { space: SpaceView }) {
     if (!complete) flushSync(() => setMount({ key, win: { from: 0, to: null } }));
   };
 
+  // The study session's list, if the conversation has one: pinned above the composer, and drawn in its lesson-plan card.
+  const plan = usePlan(chat.messages);
   const showSkeleton = useDelayed(chat.status === "loading" && chat.messages.length === 0);
   const spaceName = useCallback((id: string) => spaces.find((s) => s.id === id)?.name ?? id, [spaces]);
   const lastUserIndex = [...chat.messages].reverse().find((m) => m.role === "user")?.index;
@@ -224,6 +227,7 @@ export function ChatView({ space }: { space: SpaceView }) {
           ) : null}
           {/* Messages never anchor the browser's scroll anchoring; the end marker below does (see timeline-scroll.ts). */}
           <div ref={scroll.content} className="mx-auto flex w-full max-w-(--chat-max-width) flex-col gap-4 px-4 pt-6 pb-8 [overflow-anchor:none]">
+            <PlanContext.Provider value={plan}>
             {(complete ? chat.messages : chat.messages.slice(from, to)).map((m, j) =>
               m.role === "user" ? (
                 <UserMessage key={m.key} m={m} space={space.id} canEdit={!chat.running && !queueEditing && m.index !== undefined && m.index === lastUserIndex} onEdit={editMessage} />
@@ -234,6 +238,7 @@ export function ChatView({ space }: { space: SpaceView }) {
                 <AssistantMessage key={m.key} m={m} space={space.id} last={false} running={false} spaceName={spaceName} onRetry={retry} />
               ),
             )}
+            </PlanContext.Provider>
             <QueuedMessages space={space.id} thread={thread} running={chat.running} editBlocked={!!edit} />
           </div>
           <div aria-hidden data-slot="chat-end" className="h-px [overflow-anchor:auto]" />
@@ -286,6 +291,7 @@ export function ChatView({ space }: { space: SpaceView }) {
             </div>
           ) : null}
         </AnimatePresence>
+        {plan && !empty ? <PlanBar key={plan.kind === "checklist" ? "checklist" : plan.id} plan={plan} /> : null}
         {/* Above the limit card, whose bottom edge tucks under the composer (ref fd96). */}
         <div className="relative z-10">
           <Composer key={composer.current.key} draftKey={key} space={space} edit={edit} onEditDone={() => setEdit(null)} hero={empty} limitShown={planLimit} />

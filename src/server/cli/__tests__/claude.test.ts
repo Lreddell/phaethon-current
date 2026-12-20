@@ -140,6 +140,8 @@ describe("Claude Code conversations", () => {
       ["user", "When is Test 1?"],
       ["assistant", "Reply 1."],
     ]);
+    // Resumed or not, the prompt it is given now is the one it uses: Claude Code is told not to keep the first one.
+    expect(log.flag(1, "--system-prompt-snapshot")).toBe("off");
     // The study block is always appended to Claude Code's own system prompt, once.
     expect(log.args(1).filter((a) => a === "--append-system-prompt-file")).toHaveLength(1);
     expect(log.text("system-1")).toMatch(/^# Getting it right[\s\S]*# Explaining something[\s\S]*# A quiz or flashcards from the chat/);
@@ -256,5 +258,21 @@ describe("Claude Code conversations", () => {
     ]);
     expect(load("school", THREAD).length).toBe(before);
     process.env.PHAETHON_CLAUDE_BIN = saved;
+  });
+
+  it("a Claude Code from before the switch that renders the prompt fresh is started without it", async () => {
+    const saved = process.env.PHAETHON_CLAUDE_BIN;
+    process.env.PHAETHON_CLAUDE_BIN = fakeBin(path.join(env.home, "bin-old"), "claude");
+    process.env.FAKE_OLD_CLAUDE = "1";
+    try {
+      const n = log.runs() + 1;
+      const events = await send(request("claude", "school", "hello again"));
+      expect(errors(events)).toEqual([]);
+      expect(log.args(n)).not.toContain("--system-prompt-snapshot");
+      expect(shown("school").at(-1)).toEqual(["assistant", `Reply ${n}.`]);
+    } finally {
+      delete process.env.FAKE_OLD_CLAUDE;
+      process.env.PHAETHON_CLAUDE_BIN = saved;
+    }
   });
 });

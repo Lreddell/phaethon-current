@@ -146,6 +146,8 @@ export const api = {
   createThread: (space: string) => invoke<string>("thread_create", { space }),
   deleteThread: (space: string, thread: string) => invoke<void>("thread_delete", { space, thread }),
   renameThread: (space: string, thread: string, title: string) => invoke<unknown>("thread_rename", { space, thread, title }),
+  /** Has the conversation's model name it when it is due a title (or anyway, with `force`); its row when the title changed. */
+  titleThread: (space: string, thread: string, force = false) => invoke<ThreadListed | null>("thread_title", { space, thread, force }),
   pinThread: (space: string, thread: string, pinned: boolean) => invoke<unknown>("thread_pin", { space, thread, pinned }),
   writePermissions: (space: string) => invoke<WritePermissions>("write_permissions_list", { space }),
   /** Lets Phaethon write without asking in one conversation (`thread`) or the whole space, or takes that back. */

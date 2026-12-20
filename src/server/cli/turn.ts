@@ -2,16 +2,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { log as coreLog } from "../log.ts";
-import type { AgentEvent, ErrorCode, UiRecord } from "../../shared/agent.ts";
+import type { AgentEvent, ErrorCode, LessonAnswer, UiRecord } from "../../shared/agent.ts";
+import { figureNotes } from "../agent/figure-note.ts";
+import { answerPrompt, applyAnswer, closeOpenQuestion } from "../agent/lesson.ts";
 import type { Channel } from "../rpc/channel.ts";
 import { claim, release, turnKey, type Run } from "../core/runs.ts";
-import { load, recordBlock, save, stamped, userMessage, type Block, type Message, type Record_ } from "../core/thread.ts";
+import { load, recordBlock, records, save, stamped, userMessage, type Block, type Message, type Record_ } from "../core/thread.ts";
 import { providerConnectorAccess } from "./provider-connector-access.ts";
 import { toolHost, type ToolHost } from "./phaethon-tools.ts";
 import { openTurnTools } from "./mcp-http.ts";
 import { approver, toolsFor, willStart } from "../mcp/manager.ts";
 import { realpath } from "../core/fsx.ts";
-import { cutAt } from "../threads/store.ts";
+import { cutAt, toUi } from "../threads/store.ts";
 import { BUSY_MESSAGE, CLI, cliName, INELIGIBLE_MESSAGE, isGeminiIneligible, isValidCliModel, lastLine, notLoggedInMessage, OWN_SETTINGS_MESSAGE, REASONING_UNSUPPORTED, stderrSummary, validReasoning, type CliId, type Outcome } from "./cli.ts";
 import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
@@ -20,6 +22,7 @@ import * as gemini from "./gemini.ts";
 import { binary, cliCommand, home as instanceHome, sessionTag, launch } from "./instances.ts";
 import { isExecutable, spawnInGroup, stopGroup, type GroupChild } from "./process.ts";
 import { attachmentNote, cliPrompt, cliTurn, systemText } from "./prompt.ts";
+import { promptChanges, readSeen, rememberPrompt } from "./prompt-updates.ts";
 import { getReasoning } from "./reasoning.ts";
 import { clearSession, readCliSession, writeCliSession } from "./session.ts";
 import { ToolLog, type Granted } from "./tools.ts";
@@ -49,7 +52,15 @@ export type CliTurnRequest = {
   /** The space's reasoning level; read from `space.json` when undefined. */
   reasoning?: string | null;
   fullAccess: boolean;
+  /**
+   * The student's answer to the question this conversation is waiting on (check, explain_back), in place of a
+   * message: it is graded and saved as that call's result, and the CLI is told how it went. `prompt` is unused.
+   */
+  answer?: { call: Block; answer: LessonAnswer };
 };
+
+/** In front of a message sent while a question was waiting: the coding agent was told the next message would be the answer. */
+export const MOVED_ON_NOTE = "(The user didn’t answer the question you asked. They sent this instead, so that question is closed.)";
 
 const BACKENDS: Record<CliId, { invocation: (ctx: DriveContext) => Invocation; drive: Driver }> = {
   claude: { invocation: claude.invocation, drive: claude.drive },
@@ -208,10 +219,35 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
 
   const user = stamped(userMessage(req.prompt, req.attachments));
   const external = workingDir !== req.spaceDir;
-  const ask = req.prompt + attachmentNote(req.attachments, req.spaceDir, external);
+  let ask: string;
+  if (req.answer) {
+    // The answer is graded and saved before the CLI hears of it, as in Phaethon's own loop: the card shows how it went at once.
+    try {
+      ask = answerPrompt(req.answer.call, applyAnswer(msgs, req.answer.call, req.answer.answer, req.space));
+    } catch (e) {
+      emit(error("storage", (e as Error).message));
+      return null;
+    }
+    try {
+      save(req.space, req.thread, msgs);
+    } catch (e) {
+      emit(error("storage", `The conversation could not be saved, so nothing was sent: ${(e as Error).message}`));
+      return null;
+    }
+    const callId = req.answer.call.id;
+    const marked = records(msgs).find((r) => r.kind === "check" && r.id === callId);
+    if (marked) emit({ kind: "record", record: marked as UiRecord });
+  } else {
+    // A question left waiting is closed by a new message; the CLI expected the answer next, so it is told.
+    const movedOn = closeOpenQuestion(msgs);
+    // A message goes with how the last reply's figures ran, and, when it asks for a picture, a note to draw it
+    // as an interactive figure (agent/figure-note.ts).
+    const figure = figureNotes(req.space, req.prompt, [...toUi(msgs)].reverse().find((m) => m.role === "assistant")?.text ?? "");
+    ask = (movedOn ? `${MOVED_ON_NOTE}\n\n` : "") + req.prompt + attachmentNote(req.attachments, req.spaceDir, external) + (figure ? `\n\n${figure}` : "");
+  }
   const tag = sessionTag(cli, req.configDir);
   let resume = readCliSession(req.spaceDir, req.thread, tag);
-  const mode = systemText({ thread: req.thread, space: req.space, spaceDir: req.spaceDir, workingDir, fullAccess: req.fullAccess, turn: cliTurn(req.prompt, msgs), hasHistory: msgs.some((m) => m.role === "assistant"), folders: req.addDirs });
+  const mode = systemText({ thread: req.thread, space: req.space, spaceDir: req.spaceDir, workingDir, fullAccess: req.fullAccess, turn: cliTurn(req.answer ? ask : req.prompt, msgs), folders: req.addDirs });
   const dirs = req.addDirs.map((d) => d.path);
   if (external && !req.fullAccess && !dirs.includes(req.spaceDir)) dirs.push(req.spaceDir);
   const granted: Granted = [...req.addDirs];
@@ -219,8 +255,14 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
 
   const state = { text: "" };
   const log = new ToolLog();
+  // The question this reply asked, saved with it as the open call the student's answer closes.
+  let question: Block | undefined;
   const send = (e: AgentEvent) => {
-    if (e.kind === "text") state.text += e.delta;
+    if (e.kind === "text") {
+      // A reply ends with its question: what a coding agent writes after one (a hint, the answer) is left out.
+      if (question) return;
+      state.text += e.delta;
+    }
     log.emit(e, emit);
   };
 
@@ -245,6 +287,11 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
       emit({ kind: "record", record: r as UiRecord });
     },
     approve: approver(emit, turnKey(req.space, req.thread), run.abort.signal),
+    messages: () => msgs,
+    onQuestion: (call, event) => {
+      question = call;
+      emit(event);
+    },
   }, servers);
   // Claude Code and Antigravity reach the same tools over local MCP, open for this turn only.
   const mcp = cli === "codex" ? undefined : await openMcpForTurn(tools).catch((e) => (coreLog.warn("Phaethon's tools couldn't be offered over MCP", { error: String(e) }), undefined));
@@ -259,7 +306,11 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
       continue;
     }
     if (attempt.kind === "notStarted") return null;
-    if (attempt.kind === "done") session = attempt.sessionId;
+    if (attempt.kind === "done") {
+      session = attempt.sessionId;
+      // What this session has now been given, so the next turn sends only what changes.
+      if (session) rememberPrompt(req.spaceDir, session, mode, resume);
+    }
     else if (attempt.kind === "stopped") {
       stopped = true;
       // The CLI may not have saved the turn; the conversation keeps resuming its previous session.
@@ -272,10 +323,11 @@ async function turn(req: CliTurnRequest, emit: (e: AgentEvent) => void, run: Run
   }
 
   log.close(stopped ? "cancelled" : failed ? "failed" : "incomplete", emit);
-  msgs.push(user);
+  if (!req.answer) msgs.push(user);
   const content: Block[] = [];
   const text = state.text.trimEnd();
   if (text.trim()) content.push({ type: "text", text });
+  if (question) content.push(question);
   if (stopped) content.push(recordBlock({ kind: "stopped" }));
   content.push(...log.records.map((r) => recordBlock(r)), ...lifeRecords.map((r) => recordBlock(r)));
   if (content.length) msgs.push(stamped({ role: "assistant", content }));
@@ -326,7 +378,13 @@ async function drive(
     return { kind: "notStarted" };
   }
   const cmd = cliCommand(cli, bin, partial.workingDir, configDir);
-  const ctx: DriveContext = { ...partial, cli, cmd, bin };
+  const ctx: DriveContext = { ...partial, cli, cmd, bin, ...(cli === "claude" && (await claude.hasFreshPromptSwitch(cmd)) ? { freshPrompt: true } : {}) };
+  // A resumed session keeps the instructions it began with, so what has changed since is delivered ahead of
+  // the message (prompt-updates.ts). Claude Code told to render its prompt fresh needs none.
+  if (ctx.resume !== null && !ctx.freshPrompt) {
+    const update = promptChanges(ctx.mode, readSeen(req.spaceDir, ctx.resume));
+    if (update) ctx.update = update;
+  }
   let inv: Invocation;
   try {
     if (partial.reasoning !== null && !validReasoning(cli, partial.reasoning)) throw new Error(REASONING_UNSUPPORTED);

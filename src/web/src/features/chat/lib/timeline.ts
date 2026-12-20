@@ -340,6 +340,12 @@ export function recordText(r: UiRecord, spaceName: (id: string) => string = (id)
       return "Reply stopped";
     case "lessonPlan":
       return `Lesson plan: ${r.goal}`;
+    case "studyPlan": {
+      const live = r.items.filter((it) => it.status !== "skipped");
+      return `Study plan: ${r.title}, ${live.filter((it) => it.status === "done").length} of ${live.length} done`;
+    }
+    case "learning":
+      return `Noted: ${r.topic}`;
     case "check":
       return `Question: ${r.question}`;
     case "progress":

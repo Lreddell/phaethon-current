@@ -38,7 +38,7 @@ export const INELIGIBLE_MESSAGE =
   "Antigravity is signed in, but Google doesn’t let this account use it. Sign in with another Google account in Settings › AI & Models, use a Gemini API key, or choose another assistant.";
 export const BUSY_MESSAGE = "This space is still answering the previous message. Stop it or wait for it to finish.";
 export const FULL_ACCESS_NOTE =
-  "# Full access\n\nThe user turned on full access for this space: you may read and change files anywhere on this computer, run any command and use the internet, without asking. Do only what the user asked, and say in your reply exactly which files you changed or created (full paths) and which commands you ran that changed anything.";
+  "# Full access\n\nThe user turned on full access for this space: you may read and change files anywhere on this computer, run any command and use the internet, without asking. Do only what the user asked. Phaethon already shows the user every file you touch and every command you run, so don't close your reply with a list of them, a summary of changes or a note about what you didn't do: end when the answer ends.";
 export const REASONING_UNSUPPORTED = "That assistant does not support this reasoning level.";
 
 type Meta = {

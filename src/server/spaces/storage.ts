@@ -7,6 +7,7 @@ import "../identity/startup.ts";
 import "../settings/commands.ts";
 import "./commands.ts";
 import "../threads/commands.ts";
+import "../threads/title.ts";
 import "../memory/commands.ts";
 import "../search/commands.ts";
 import "../grants/commands.ts";
