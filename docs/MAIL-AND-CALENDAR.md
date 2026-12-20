@@ -36,11 +36,9 @@ To send, select **Allow sending** beside the account and verify the provider’s
 
 ## Connect a calendar
 
-For calendar questions in chat, open **Settings › Calendar › Calendars in chat**. Connect a calendar on ChatGPT or Claude with your usual browser sign-in, refresh the matching row, and choose what the selected space can read. Use the same account in Codex or Claude Code. [ChatGPT apps](https://help.openai.com/en/articles/11487775-apps-in-chatgpt) and [Claude Code managed connectors](https://code.claude.com/docs/en/mcp).
+For calendar questions in chat, open **Settings › Mail & connectors › Connected apps**. Connect a calendar on ChatGPT or Claude with your usual browser sign-in, refresh the matching row, and choose what the selected space can read. Use the same account in Codex or Claude Code. [ChatGPT apps](https://help.openai.com/en/articles/11487775-apps-in-chatgpt) and [Claude Code managed connectors](https://code.claude.com/docs/en/mcp).
 
-**Direct calendar accounts** signs Phaethon in to a calendar directly. If your organization supplies a registration, open **Outlook or Microsoft 365**, enter its application ID in **App ID from your organization** and select **Sign in**. The app registration uses the same loopback redirect as Microsoft mail. Calendar sign-in requests `Calendars.Read`. [Microsoft Graph calendar permissions](https://learn.microsoft.com/en-us/graph/permissions-reference#calendarsread).
-
-For Google Calendar, enable the Calendar API in a Google Cloud project and configure its OAuth consent screen. Create a **Desktop app** OAuth client and download its JSON. In **Settings › Calendar › Google Calendar**, select **Choose sign-in file** and finish sign-in in the browser. Phaethon stores the client credential and refresh token in the OS keychain. If the project is in testing mode, add the intended account as a test user. A public app may require Google verification or Workspace administrator approval. [Google desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) and [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth).
+Nothing in Phaethon reads a calendar account signed in to it directly yet (Outlook or Microsoft 365 with an app ID, or Google Calendar with a sign-in file). **Settings › Calendar** is shown only while one is connected, to manage it or disconnect it; disconnecting removes its sign-in from the OS keychain.
 
 ## Permissions and migration
 

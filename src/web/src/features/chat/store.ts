@@ -168,11 +168,23 @@ export const useChats = create<Chats>((set, get) => {
       if (e.record.kind === "memory" || e.record.kind === "profile") invalidate("memory:");
       else if (e.record.kind === "person") invalidate("people:");
       else if (e.record.kind === "schedule") invalidate("jobs:");
+      // An answered question or a note about the student changes Study's Topics.
+      else if (e.record.kind === "learning" || (e.record.kind === "check" && e.record.answered)) invalidate("study:learner");
     }
     patch(key, (c) => {
       const switched = e.kind === "modelSwitch" ? { pick: { pick: e.to, saved: true }, pickError: undefined } : {};
       const last = c.messages[c.messages.length - 1];
       if (!last || last.role !== "assistant") return switched;
+      // An answered question's record belongs to the reply that asked it, not the one now being written:
+      // marked there, it reads "Right" beside the question instead of showing the question a second time.
+      if (e.kind === "record" && e.record.kind === "check") {
+        const id = e.record.id;
+        const asked = c.messages.findIndex((m, i) => i < c.messages.length - 1 && m.role === "assistant" && m.parts.some((p) => p.type === "record" && p.record.kind === "check" && p.record.id === id));
+        if (asked >= 0) {
+          const m = c.messages[asked] as AssistantMessage;
+          return { ...switched, messages: c.messages.map((x, i) => (i === asked ? applyEvent(m, e) : x)) };
+        }
+      }
       const next = applyEvent(last, e);
       const done = e.kind === "end";
       if (next === last && !done) return switched;
@@ -189,8 +201,12 @@ export const useChats = create<Chats>((set, get) => {
     } catch {
       // What's on screen stays; the next load reads the file again.
     }
-    // Only this conversation's row changes; the rest of the list is left as it is.
-    void useNav.getState().refreshThread(space, thread).catch(() => {});
+    // Only this conversation's row changes; the rest of the list is left as it is. Then its model names it, when it is due a title.
+    void useNav
+      .getState()
+      .refreshThread(space, thread)
+      .catch(() => {})
+      .then(() => useNav.getState().titleThread(space, thread));
     useNav.getState().replied(space, thread);
   };
 
@@ -228,10 +244,21 @@ export const useChats = create<Chats>((set, get) => {
     }
   };
 
+  /**
+   * The model a new chat starts with, as last heard from the core or chosen here. A new chat (or a folder's page)
+   * shown for the first time starts from it at once, so its picker never waits on the core to draw.
+   */
+  let newChatPick: chat.ModelPick | undefined;
+
   const loadPick = async (space: string, thread: string) => {
     const key = chatKey(space, thread);
+    if (thread === DRAFT && newChatPick && !get().convs[key]?.pick) {
+      const seeded = newChatPick;
+      patch(key, (c) => (c.pick ? {} : { pick: { pick: seeded, saved: false } }));
+    }
     try {
       const pick = await chat.threadModelGet(space, thread === DRAFT ? null : thread);
+      if (thread === DRAFT) newChatPick = pick.pick;
       patch(key, () => ({ pick, pickError: undefined }));
     } catch (e) {
       patch(key, () => ({ pickError: errorText(e) }));
@@ -378,12 +405,16 @@ export const useChats = create<Chats>((set, get) => {
     async setPick(space, pick, thread = openOf(space)) {
       const key = chatKey(space, thread);
       const prev = get().convs[key]?.pick;
+      const prevNew = newChatPick;
+      // The core remembers a choice as what the next new chat starts with.
+      newChatPick = pick;
       patch(key, () => ({ pick: { pick, saved: true }, pickError: undefined }));
       try {
         const view = await chat.threadModelSet(space, thread === DRAFT ? null : thread, pick);
         // A new chat keeps its choice locally until it is sent (the core only remembers it as the default).
         patch(key, () => ({ pick: thread === DRAFT ? { pick, saved: true } : view }));
       } catch (e) {
+        newChatPick = prevNew;
         patch(key, () => ({ pick: prev, pickError: errorText(e) }));
         throw e;
       }

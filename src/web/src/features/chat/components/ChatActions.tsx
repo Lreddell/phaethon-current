@@ -25,7 +25,7 @@ const SECTION: Partial<Record<ChatActionId, SettingsSection>> = {
   "settings-memory": "memory",
   "settings-people": "people",
   "settings-mail": "mail",
-  "settings-calendar": "calendar",
+  "settings-calendar": "mail",
   "settings-messages": "messages",
   "settings-automations": "automations",
   "settings-about": "about",
@@ -39,8 +39,7 @@ function icon(id: ChatActionId) {
   if (id === "new-space") return <Icon icon={icons.add} />;
   if (id === "settings-memory") return <Icon icon={icons.memory} />;
   if (id === "settings-people") return <Icon icon={icons.people} />;
-  if (id === "settings-mail") return <Icon icon={icons.mail} />;
-  if (id === "settings-calendar") return <Icon icon={icons.event} />;
+  if (id === "settings-mail" || id === "settings-calendar") return <Icon icon={icons.mail} />;
   if (id === "settings-messages") return <Icon icon={icons.message} />;
   if (id === "settings-automations") return <Icon icon={icons.automation} />;
   return <Icon icon={icons.settings} />;
@@ -50,7 +49,8 @@ function icon(id: ChatActionId) {
 export function ChatActions({ code, space }: { code: string; space: string }) {
   // Settings › Messages is there only where Messages can be read (a Mac).
   const messages = useMessagesHere();
-  const ids = readActions(code).filter((id) => id !== "settings-messages" || messages);
+  // An older reply's calendar button opens Mail & connectors; beside that section's own button it would be the same one twice.
+  const ids = readActions(code).filter((id, _, all) => (id !== "settings-messages" || messages) && (id !== "settings-calendar" || !all.includes("settings-mail")));
   const nav = useNav.getState;
   if (ids.length === 0) return null;
   const run = (id: ChatActionId) => {

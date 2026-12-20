@@ -167,6 +167,30 @@ export async function submit(space: string, path: string, answers: Record<string
   return attempt;
 }
 
+/**
+ * What a graded attempt says about each topic its questions name, for the
+ * learner record (study/learner.ts). Questions that couldn't be graded, or
+ * that name no topic, say nothing.
+ */
+export function attemptOutcomes(space: string, attempt: Attempt): { topic: string; correct: boolean; source: "quiz"; course?: string; at: number }[] {
+  let quiz: Quiz;
+  try {
+    [, quiz] = loadQuiz(space, attempt.quiz);
+  } catch {
+    return [];
+  }
+  const folders = new Set(quiz.sources.map((s) => /^courses\/[^/]+/.exec(s)?.[0]));
+  const only = folders.size === 1 ? [...folders][0] : undefined;
+  const byId = new Map(quiz.questions.map((q) => [q.id, q]));
+  const out: { topic: string; correct: boolean; source: "quiz"; course?: string; at: number }[] = [];
+  for (const r of attempt.results) {
+    const topic = byId.get(r.id)?.topic?.split(" (")[0]?.trim();
+    if (!topic || r.ungraded) continue;
+    out.push({ topic, correct: r.correct, source: "quiz", at: attempt.taken, ...(only ? { course: only } : {}) });
+  }
+  return out;
+}
+
 function orderResult(r: QuestionResult): QuestionResult {
   const o = { id: r.id, correct: r.correct } as QuestionResult;
   if (r.partial !== undefined) o.partial = r.partial;

@@ -56,7 +56,7 @@ describe("argument healing", () => {
 
   it("says what to fix", () => {
     const problems = schemaProblems({ role: "guess", question: "q", options: "nope", extra: 1 }, checkSchema);
-    expect(problems).toContain('unexpected field "extra"; the fields are role, nodeId, question, options, multiSelect, explanation, correctAnswer');
+    expect(problems).toContain('unexpected field "extra"; the fields are role, nodeId, topic, question, options, multiSelect, explanation, correctAnswer');
     expect(problems).toContain('"explanation" is required');
     expect(problems.some((p) => p.startsWith('"role" must be one of "probe", "predict", "check"'))).toBe(true);
     expect(problems.some((p) => p.startsWith('"options" must be a JSON array with 2 to 6 items (not a string holding one)'))).toBe(true);
@@ -101,7 +101,7 @@ describe("lesson tools", () => {
     expect(validateCheck(q({ correctAnswer: ["a", "b"], multiSelect: true }), [])).toEqual(["a", "b"]);
     expect(() => validateCheck(q({ options: [{ value: "a", label: "4" }, { value: "x", label: "I don't know" }] }), [])).toThrow("the app always offers");
     const withPlan: Message[] = [{ role: "assistant", content: [recordBlock({ kind: "lessonPlan", id: "p", goal: "g", map: "", nodes: [{ id: "limits", label: "L" }] })] }];
-    expect(() => validateCheck(q({ nodeId: "derivs" }), withPlan)).toThrow('nodeId "derivs" isn\'t in the lesson plan. Copy one of its node ids exactly: limits.');
+    expect(() => validateCheck(q({ nodeId: "derivs" }), withPlan)).toThrow('nodeId "derivs" isn\'t in the plan. Copy one of its ids exactly: limits.');
   });
 
   it("grades answers and returns only what the student added", () => {

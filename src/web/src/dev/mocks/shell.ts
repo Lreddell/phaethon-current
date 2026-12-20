@@ -288,6 +288,14 @@ export default {
     t.renamed = title || undefined;
     return { title: t.renamed, pinned: t.pinned };
   },
+  thread_title: async (args: { space: string; thread: string; force?: boolean }) => {
+    if (!args.force) return null;
+    await new Promise((r) => setTimeout(r, 900));
+    const t = thread(args.space, args.thread);
+    t.renamed = undefined;
+    t.title = `${t.title.split(" ").slice(0, 3).join(" ")} (retitled)`;
+    return summary(t);
+  },
   thread_pin: (args: { space: string; thread: string; pinned: boolean }) => {
     if (hash.has("failpin")) throw "The conversation’s settings file is read-only.";
     const t = thread(args.space, args.thread);

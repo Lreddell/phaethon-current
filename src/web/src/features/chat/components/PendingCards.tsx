@@ -27,6 +27,7 @@ import { useChats } from "../store";
 import { Markdown } from "./Markdown";
 import { isLifeRecord, LifeRecordView } from "./LifeCards";
 import type { PendingAccess, PendingApproval, PendingQuestion, PendingToolApproval } from "../lib/timeline";
+import { PlanItems, usePlanView } from "./PlanBar";
 
 /**
  * The frame every "needs you" card shares (ref d706): a white card, a blue
@@ -415,24 +416,46 @@ function Line({ icon, children }: { icon: IconData; children: React.ReactNode })
 /** Saved records that aren't tool steps: one quiet line each, the lesson plan as a small path. */
 export function RecordLine({ record, spaceName, space }: { record: Exclude<UiRecord, { kind: "tool" }>; spaceName: (id: string) => string; space?: string }) {
   const openSettings = useNav((s) => s.openSettings);
+  const plan = usePlanView();
   if (isLifeRecord(record)) return space ? <LifeRecordView record={record} space={space} /> : null;
   switch (record.kind) {
-    case "lessonPlan":
+    case "lessonPlan": {
+      // The conversation's current plan shows where the student is on it; one a later plan replaced is a plain list.
+      const live = plan && plan.id === record.id ? plan : null;
       return (
         <Surface variant="well" className="my-3 gap-1 px-4 pt-3.5 pb-2">
           <div className="flex items-center gap-2 text-muted-foreground text-sm">
             <Icon icon={icons.path} className="size-4" />
             Lesson plan
+            {live?.done ? (
+              <span className="tabular-nums">
+                · {live.done} of {live.total}
+              </span>
+            ) : null}
           </div>
           <p className="font-medium text-base">{record.goal}</p>
-          <StepList>
-            {record.nodes.map((n) => (
-              <Step key={n.id} state="pending">
-                <span className="text-foreground">{n.label}</span>
-              </Step>
-            ))}
-          </StepList>
+          {live ? (
+            <PlanItems items={live.items} className="py-1" />
+          ) : (
+            <StepList>
+              {record.nodes.map((n) => (
+                <Step key={n.id} state="pending">
+                  <span className="text-foreground">{n.label}</span>
+                </Step>
+              ))}
+            </StepList>
+          )}
         </Surface>
+      );
+    }
+    case "studyPlan":
+      // The list is pinned above the composer; the timeline doesn't repeat it each time it changes.
+      return null;
+    case "learning":
+      return (
+        <Line icon={icons.insight}>
+          <span className="min-w-0 flex-1 truncate">Noted: {record.topic}</span>
+        </Line>
       );
     case "check":
       return (

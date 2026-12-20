@@ -5,6 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { abortion, type DriveContext, type Driver, type Invocation } from "./drive.ts";
+import { collect, type CliCommand } from "./instances.ts";
+import { updatePrefix } from "./prompt-updates.ts";
 import { readLines, sleep, stopGroup } from "./process.ts";
 import { categoryOf, commandLabel, commandLine, place, ToolEvents, type Granted } from "./tools.ts";
 
@@ -75,11 +77,48 @@ export function withPhaethonTools(args: string[], configFile: string): string[] 
 /** What `--safe-mode` kept out, kept out by name. */
 export const ISOLATION_ENV = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 
+/**
+ * With Phaethon's tools attached: Claude Code otherwise keeps MCP tools out of the model's sight until it
+ * searches for them by name, and a model that has to go looking for `check` or `study_plan` mostly doesn't.
+ * Off, every tool is in front of it from the first token, as in Phaethon's own loop.
+ */
+export const TOOLS_ENV = { ...ISOLATION_ENV, ENABLE_TOOL_SEARCH: "false" };
+
+/**
+ * Claude Code records a conversation's system prompt on its first request and sends that record on every
+ * resume, whatever a later launch passes, until it compacts the conversation (`--system-prompt-snapshot`,
+ * on unless told otherwise). Phaethon writes its part of the prompt for each turn: the memories the message
+ * touches, the tutor mode, what the student has shown, and after an update how replies are drawn. Under the
+ * record none of that reached a conversation once it had begun: one started before interactive figures
+ * existed went on drawing TikZ, with no word of the fence in its prompt. Off, the prompt is rendered for
+ * every request; the cache still holds from turn to turn while the text is the same.
+ */
+export const FRESH_PROMPT = ["--system-prompt-snapshot", "off"];
+
+const freshPromptSwitch = new Map<string, boolean>();
+
+/** Whether this `claude` knows the switch (an older one stops at an option it doesn't know). Asked once per binary. */
+export async function hasFreshPromptSwitch(cmd: CliCommand): Promise<boolean> {
+  const key = JSON.stringify([cmd.file, cmd.args]);
+  const known = freshPromptSwitch.get(key);
+  if (known !== undefined) return known;
+  // A path with nothing at it has no help to give. On Windows it would be handed to cmd.exe, whose failure
+  // arrives as an error after the launch and never as an exit, so asking would wait out the whole timeout
+  // before the turn could say the CLI is missing.
+  if (path.isAbsolute(cmd.file) && !fs.existsSync(cmd.file)) return false;
+  const help = await collect(cmd, ["--help"], 8_000);
+  if (!help || help.code !== 0) return false; // not answered: ask again next turn
+  const has = help.stdout.includes(FRESH_PROMPT[0]!);
+  freshPromptSwitch.set(key, has);
+  return has;
+}
+
 export function invocation(ctx: DriveContext): Invocation {
   let args = ctx.fullAccess ? cliArgsFull(ctx.resume) : cliArgs(ctx.resume, ctx.dirs);
   if (ctx.mcp) args = withPhaethonTools(args, ctx.mcp.configFile);
   if (ctx.model) args.push("--model", ctx.model);
   if (ctx.reasoning) args.push("--effort", ctx.reasoning);
+  if (ctx.freshPrompt) args.push(...FRESH_PROMPT);
   // Course context can exceed Windows' command-line limit (and POSIX argument
   // limits). Claude's file option keeps the full system prompt off argv on every OS.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phaethon-claude-"));
@@ -88,7 +127,7 @@ export function invocation(ctx: DriveContext): Invocation {
   try {
     fs.writeFileSync(promptFile, ctx.mode, { encoding: "utf8", mode: 0o600 });
     args.push("--append-system-prompt-file", promptFile);
-    return { args, input: ctx.prompt, cleanup, ...(ctx.mcp ? { env: ISOLATION_ENV } : {}) };
+    return { args, input: (ctx.update ? updatePrefix(ctx.update) : "") + ctx.prompt, cleanup, ...(ctx.mcp ? { env: TOOLS_ENV } : {}) };
   } catch (e) {
     cleanup();
     throw e;
