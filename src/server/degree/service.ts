@@ -11,7 +11,7 @@ import { CANCELLED, isCancelled, isLmsError, type Credential } from "../lms/type
 import { messageOf, Refusal } from "../rpc/registry.ts";
 import { parseDegree, schoolName, shapeOf } from "./parse.ts";
 import { degreeSiteAt, type DegreeSite } from "./site.ts";
-import { door, probe, read, usernameOf } from "./stellic.ts";
+import { door, home, probe, read, usernameOf } from "./stellic.ts";
 import { clear, load, removePages, save, writePages, type Connection, type State } from "./store.ts";
 
 /**
@@ -109,6 +109,17 @@ async function readWith(site: DegreeSite, credential: Credential, signal?: Abort
     // Nothing of anyone's record: only which fields came and what kind each is.
     log.warn("[degree] the audit read as empty", { audit: shapeOf(payloads.audit), profile: shapeOf(payloads.profile, 2) });
   }
+  // Which fields came and what kind each is, to compare with what the reader expects.
+  log.debug("[degree] read", {
+    init: shapeOf(payloads.init, 2),
+    profile: shapeOf(payloads.profile, 3),
+    audit: shapeOf(payloads.audit, 8),
+    transcript: shapeOf(payloads.transcript, 6),
+    summary: shapeOf(payloads.summary, 4),
+    notes: payloads.notes.length,
+    programs: degree.programs.length,
+    terms: degree.terms.length,
+  });
   const username = usernameOf(payloads.init);
   return { degree, account: username === null ? null : fingerprint(site, username), school: schoolName(payloads.init) };
 }
@@ -201,6 +212,7 @@ export async function connect(address: string, options: { space?: string; onEven
   await probe(site).catch((e) => {
     throw refusal(e);
   });
+  site = await home(site, degreeSiteAt);
   // A hidden renewal mustn't hold the sign-in window against the person.
   await yieldToPerson();
   await cancelConnect();

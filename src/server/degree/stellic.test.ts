@@ -4,7 +4,8 @@ import { allowLoopbackForTests } from "../lms/session.ts";
 import { serve, type FakeSite, type Reply } from "../lms/testing/fake-site.ts";
 import { isLmsError } from "../lms/types.ts";
 import { DegreeSite, degreeSiteAt } from "./site.ts";
-import { call, loginResult, parseAnswer, probe, read } from "./stellic.ts";
+import { call, door, loginResult, parseAnswer, probe, read } from "./stellic.ts";
+import { serveStellic } from "./testing/fake-stellic.ts";
 
 allowLoopbackForTests(true);
 
@@ -63,15 +64,31 @@ describe("the moment the sign-in window is signed in", () => {
   const cookies = [{ name: "sessionid", value: "s" }, { name: "csrftoken", value: "t" }];
   const at = (url: string, c = cookies) => loginResult(base, { url: new URL(url), cookies: c } as never);
 
-  it("is back inside the app on the site itself, with the session and its token", () => {
+  it("may be any page of the site itself that holds cookies of its, whatever they are called", () => {
     expect(at("https://stellic.iu.edu/app/home")).toEqual({ cookies, csrf: "t" });
-    expect(at("https://stellic.iu.edu/app")).not.toBeNull();
+    expect(at("https://stellic.iu.edu/")).not.toBeNull();
+    expect(at("https://stellic.iu.edu/app/home", [{ name: "_shibsession_1", value: "s" }])).toEqual({ cookies: [{ name: "_shibsession_1", value: "s" }], csrf: null });
     expect(at("https://idp.login.iu.edu/idp/profile/SAML2/Redirect/SSO")).toBeNull();
     expect(at("https://stellic.iu.edu.evil.test/app/home")).toBeNull();
-    expect(at("https://stellic.iu.edu/Shibboleth.sso/SAML2/POST")).toBeNull();
-    expect(at("https://stellic.iu.edu/application")).toBeNull();
-    expect(at("https://stellic.iu.edu/app/home", [cookies[1]!])).toBeNull();
-    expect(at("https://stellic.iu.edu/app/home", [cookies[0]!])).toBeNull();
+    expect(at("https://stellic.iu.edu/app/home", [])).toBeNull();
+  });
+
+  it("is when the site answers that session, asked once per change and then only every few seconds", async () => {
+    const stellic = await serveStellic();
+    try {
+      const at = DegreeSite.forTest(stellic.site.base);
+      const stranger = { cookies: [{ name: "sessionid", value: "nobody" }, { name: "csrftoken", value: "x" }], csrf: "x" };
+      const d = door(at);
+      expect(await d.confirm!(stranger)).toBeNull();
+      expect(await d.confirm!(stranger)).toBeNull();
+      expect(stellic.site.log.filter((r) => r.method === "POST")).toHaveLength(1);
+      // Cookies of other names are a change: the site is asked again.
+      expect(await d.confirm!({ cookies: [...stranger.cookies, { name: "extra", value: "1" }], csrf: "x" })).toBeNull();
+      expect(stellic.site.log.filter((r) => r.method === "POST")).toHaveLength(2);
+      expect(stellic.calls).toEqual([]);
+    } finally {
+      await stellic.close();
+    }
   });
 });
 

@@ -141,7 +141,7 @@ describe("the audit as Markdown", () => {
     const md = coursesMarkdown(d, "stellic.test.edu");
     expect(md).toContain("## Fall 2024 (term GPA 3.85)\n\n| Course | Title | Credits | Grade |\n| --- | --- | --- | --- |\n| MATH-M 211 | Calculus I | 4 | A- |");
     expect(md).toContain("| MATH-M 212 | Calculus II | 4 | F, no credit |");
-    expect(md).toContain("## Spring 2027 (planned)");
+    expect(md).toContain("## Spring 2027 (upcoming)");
     expect(md).toContain("| MATH-M 403 | Modern Algebra I | 3 | planned |");
     expect(md).toContain("## Transfer credit");
     expect(md).toContain("## Test scores\n\n- AP Calculus AB: 5");
@@ -162,5 +162,149 @@ describe("the outline logged when an audit reads as empty", () => {
     expect(shape).toContain("req_tree");
     expect(shape).toContain("audit_data");
     for (const secret of ["MATH", "Calculus", "3.412", "A-", "Mathematics"]) expect(shape).not.toContain(secret);
+  });
+});
+
+/**
+ * The same audit as a school's current Stellic sends it (the shape IU's came in, with a made-up
+ * student): years are both a count of the student's years and a date, a course signed up for next
+ * term says so, credits are counted finely, and the whole degree's count rides in the audit.
+ */
+describe("an audit in the shape Stellic sends now", () => {
+  const grade = (letter: string) => ({ letter, display_letter: letter, in_progress: false, is_fail: false, type: "final" });
+  const taken = { code: "CSCI-C 200", name: "Intro to Computers & Programming", units: 4, semester: 1, year: 0, physical_year: 2025, grade: grade("A"), registration_status: "Enrolled" };
+  const taking = { code: "CSCI-C 241", name: "Discrete Structures", units: 3, semester: 1, year: 1, physical_year: 2026, grade: null, registration_status: "Enrolled" };
+  const next = { code: "CSCI-C 343", name: "Data Structures", units: 4, semester: 2, year: 1, physical_year: 2027, grade: null, registration_status: "Enrolled" };
+  const fine = (taken: number, in_progress: number, registered: number, remaining: number) => ({ units_summary: { taken, in_progress, registered, waitlisted: 0, cart: 0, planned: 0, pre_registered: 0, remaining } });
+  const sets = (x: number, lines: string, more: object = {}) => ({ type: "xfromcourseset", type_string: lines, data: { x, ...more }, is_hidden: false });
+  const p: Payloads = {
+    init: {
+      username: "jstudent",
+      current_semester: 1,
+      current_year: 2026,
+      all_semesters: { "1": { name: "fall", physical_order: 3 }, "2": { name: "spring", physical_order: 1 }, "3": { name: "summer", physical_order: 2 } },
+      program_types: [{ id: 8, name: "major" }, { id: 9, name: "minor" }],
+      university_settings: { unit_text: "credit", screen_name: "Test State University" },
+    },
+    profile: { first_name: "Jo", last_name: "Student", level_name: "Sophomore", term_joined: { semester: 1, year: 2025 }, expected_graduation_usem: null, default_plan_id: "p1" },
+    audit: {
+      req_tree: {
+        id: 1,
+        programs: [
+          {
+            id: 10,
+            screen_name: "Computer Science B.S.",
+            constraints: [{ type: "anyxof", type_string: "Fulfill all of the following requirements" }, { type: "dc", type_string: "Courses may double count without any limit with other programs" }],
+            choices: [
+              {
+                id: 11,
+                screen_name: "Core courses",
+                constraints: [{ type: "anyxof", type_string: "Fulfill all of the following requirements" }],
+                choices: [
+                  { id: 12, screen_name: "CSCI-C 241", choices: [], constraints: [sets(1, "Take at least 1.0 course that matches the following:\nCSCI-H 241 (hidden from the student unless taken) \nCSCI-C 241 \n")] },
+                  { id: 13, screen_name: "CSCI-C 343", choices: [], constraints: [sets(1, "Take at least 1.0 course that matches the following:\nCSCI-C 343 \n")] },
+                ],
+              },
+              {
+                id: 14,
+                screen_name: "45 Credit Hours of CSCI",
+                is_check: true,
+                choices: [],
+                constraints: [
+                  sets(45, "Take at least 45.0 units that match the following:\nCourse within one of these ranges: CSCI-C 2~-CSCI-C 4~ \n", { is_units: true }),
+                  { type: "alwayshide", type_string: "Courses that are only counting towards this requirement are listed below", data: { hide_unless_attempted: false } },
+                ],
+              },
+              {
+                id: 15,
+                screen_name: "Transition to Calculus",
+                choices: [],
+                constraints: [
+                  sets(2, "Take at least 2.0 courses that match the following:\nMATH-M 119, MATH-X 201 \n"),
+                  { type: "alwayshide", type_string: "This requirement will only be displayed to students that have taken any of the listed courses", data: { hide_unless_attempted: true } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      programs: [{ id: 500, name: "Computer Science B.S.", type: 8, student_context: { enrolled: true, req_id: 10, catalog_term: { semester: 1, year: 2025 }, plan_program_type: { type: "stndr", type_display: "Standard" } } }],
+      audit_data: {
+        "10": { satisfied: false, satisfied_status: null, chosen: { courses: [taken, taking, next] }, cards_remaining: [], units_summary: { taken: 4, planned: 0, registered: 7, total: 11 }, progress_data: fine(4, 3, 4, 58) },
+        "11": { satisfied: false, satisfied_status: null, chosen: { courses: [taking, next] }, cards_remaining: [], progress_data: fine(0, 3, 4, 0) },
+        // Satisfied, by a course that hasn't been graded yet.
+        "12": { satisfied: true, satisfied_status: null, chosen: { courses: [taking] }, cards_remaining: [], progress_data: fine(0, 3, 0, 0) },
+        "13": { satisfied: true, satisfied_status: null, chosen: { courses: [next] }, cards_remaining: [], progress_data: fine(0, 0, 4, 0) },
+        // A check across the program: the site counts what is there and leaves "remaining" at nothing.
+        "14": { satisfied: false, satisfied_status: null, chosen: { courses: [] }, cards_remaining: [], units_summary: { taken: 4, planned: 0, registered: 7, total: 11 }, progress_data: fine(4, 3, 4, 0) },
+        "15": { satisfied: false, satisfied_status: null, chosen: { courses: [] }, cards_remaining: [{ requirement_id: 15, units: 3 }], num_taken: 0, num_planned: 0, num_remaining: 2, progress_data: fine(0, 0, 0, 6) },
+      },
+      course_plan_info: {
+        "CSCI-C 200": [{ code: "CSCI-C 200", status: "taken", progress_status: "taken", is_registered: true, semester: 1, year: 2025, logical_year: 0, units: 4, grade: grade("A") }],
+        "CSCI-C 241": [{ code: "CSCI-C 241", status: "planned", progress_status: "in_progress", is_registered: true, semester: 1, year: 2026, logical_year: 1, units: 3, grade: null }],
+        "CSCI-C 343": [{ code: "CSCI-C 343", status: "planned", progress_status: "registered", is_registered: true, semester: 2, year: 2027, logical_year: 1, units: 4, grade: null }],
+      },
+      student_audit: { grades_summary: { c_gpa: 3.2, requirement_gpa: { "10": 4 } }, breakdown: { units_summary: { taken: 46, taking: 13, registered: 30, planned: 0, unplanned: 44 }, progress_data: fine(46, 13, 17, 44) } },
+    },
+    transcript: {
+      student_transcript: {
+        semesters: [
+          { sem: 1, physical_year: 2025, term_gpa: 4, courses: [{ ...taken, year: undefined, semester: undefined, is_credit_earned: true, registration_status: { type: "enrolled", screen_name: "Enrolled" } }] },
+          { sem: 2, physical_year: 2026, term_gpa: null, courses: [] },
+          { sem: 1, physical_year: 2026, term_gpa: null, courses: [{ code: "CSCI-C 241", name: "Discrete Structures", units: 3, grade: null, is_credit_earned: false, registration_status: { type: "enrolled" } }] },
+          { sem: 2, physical_year: 2027, term_gpa: null, courses: [{ code: "CSCI-C 343", name: "Data Structures", units: 4, grade: null, is_credit_earned: false, registration_status: { type: "enrolled" } }] },
+        ],
+        exam_credits: { courses: [{ code: "HIST-H 105", name: "American History I", units: 3, grade: grade("T"), is_credit_earned: true, EXCLUDED_FROM_GPA: true, sem: 1, physical_year: 2025 }] },
+        tr_credit: { courses: [] },
+        test_scores: [{ academic_test: { external_id: "MP", title: "Math Placement" }, attempted: "2025-06-01", score_display: "82" }],
+      },
+    },
+    notes: [],
+  };
+  const d = parseDegree(structuredClone(p), AT);
+  const major = d.programs[0]!;
+
+  it("counts the degree from the audit itself, with what is signed up for apart from what is under way", () => {
+    expect(d.units).toEqual({ earned: 46, inProgress: 13, registered: 17, planned: 0, remaining: 44, total: 120 });
+    expect([major.name, major.kind, major.catalog, major.status]).toEqual(["Computer Science B.S.", "Major", "Fall 2025", "inProgress"]);
+    expect(major.units).toEqual({ earned: 4, inProgress: 3, registered: 4, planned: 0, remaining: 58, total: 69 });
+  });
+
+  it("dates a course by the calendar, and tells this term's course from next term's", () => {
+    const core = major.requirements[0]!;
+    expect(core.courses).toEqual([
+      { code: "CSCI-C 241", title: "Discrete Structures", units: 3, term: "Fall 2026", status: "inProgress" },
+      { code: "CSCI-C 343", title: "Data Structures", units: 4, term: "Spring 2027", status: "registered" },
+    ]);
+    expect(d.terms.map((t) => [t.name, t.future, t.courses.map((c) => c.status).join()])).toEqual([
+      ["Fall 2025", false, "taken"],
+      ["Fall 2026", false, "inProgress"],
+      ["Spring 2027", true, "registered"],
+    ]);
+  });
+
+  it("doesn't call a requirement done on a course still to be graded, and takes a credit rule's own amount", () => {
+    const [core, hours, ...rest] = major.requirements;
+    expect(core!.parts.map((r) => [r.name, r.status, r.rule])).toEqual([
+      // The set the page hides is left out of the rule, and a count loses its ".0".
+      ["CSCI-C 241", "inProgress", "Take at least 1 course that matches the following: CSCI-C 241"],
+      ["CSCI-C 343", "inProgress", "Take at least 1 course that matches the following: CSCI-C 343"],
+    ]);
+    expect(hours).toMatchObject({ name: "45 Credit Hours of CSCI", status: "inProgress", rule: "Take at least 45 units that match the following: Course within one of these ranges: CSCI-C 2~-CSCI-C 4~" });
+    expect(hours!.units).toEqual({ earned: 4, inProgress: 3, registered: 4, planned: 0, remaining: 34, total: 45 });
+    // An alternative the page shows only once a course counts for it.
+    expect(rest).toEqual([]);
+    // How the page is to draw or count is not a rule for the student.
+    expect(JSON.stringify(d)).not.toMatch(/double count|listed below|only be displayed/i);
+  });
+
+  it("keeps credit for an exam and test scores, and words all of it on the pages", () => {
+    expect(d.transfer).toEqual([{ code: "HIST-H 105", title: "American History I", units: 3, grade: "T", status: "taken", note: "exam credit" }]);
+    expect(d.tests).toEqual([{ title: "Math Placement", score: "82" }]);
+    const courses = coursesMarkdown(d, "stellic.example.edu");
+    expect(courses).toContain("## Spring 2027 (upcoming)");
+    expect(courses).toContain("| CSCI-C 343 | Data Structures | 4 | registered |");
+    expect(courses).toContain("## Exam credit");
+    expect(progressMarkdown(d, "stellic.example.edu")).toContain("46 of 120 credits earned, 13 in progress, 17 registered");
   });
 });

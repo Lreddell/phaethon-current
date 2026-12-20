@@ -51,12 +51,12 @@ function compact<T extends object>(o: T): T {
 
 function units(v: unknown): DegreeUnits | undefined {
   if (!isObj(v)) return undefined;
-  const u = compact({ earned: num(v.earned), inProgress: num(v.inProgress), planned: num(v.planned), remaining: num(v.remaining), total: num(v.total) });
+  const u = compact({ earned: num(v.earned), inProgress: num(v.inProgress), registered: num(v.registered), planned: num(v.planned), remaining: num(v.remaining), total: num(v.total) });
   return Object.keys(u).length ? u : undefined;
 }
 
 const STATUSES = ["done", "inProgress", "remaining"] as const;
-const COURSE_STATUSES = ["taken", "inProgress", "planned", "needed"] as const;
+const COURSE_STATUSES = ["taken", "inProgress", "registered", "planned", "needed"] as const;
 const oneOf = <T extends string>(v: unknown, all: readonly T[], otherwise: T): T => (all.includes(v as T) ? (v as T) : otherwise);
 
 function course(v: unknown): DegreeCourse[] {

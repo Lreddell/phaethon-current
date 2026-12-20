@@ -1,8 +1,9 @@
-import { cookie, fromCookies } from "../lms/csrf.ts";
+import { fromCookies } from "../lms/csrf.ts";
 import { HttpError, request } from "../lms/http.ts";
 import type { Door } from "../lms/login.ts";
-import type { Session } from "../lms/session.ts";
+import { Session } from "../lms/session.ts";
 import { asObject, asString, isLmsError, LmsError, type Credential, type LoginNav } from "../lms/types.ts";
+import { log } from "../log.ts";
 import type { DegreeSite } from "./site.ts";
 
 /**
@@ -39,22 +40,49 @@ export function loginUrl(base: URL): URL {
 }
 
 /**
- * Signed in once the window is back inside the app on the site itself, with
- * the session and the token its calls need.
+ * A window back on the site itself, holding cookies of its, may be signed in.
+ * Which page it lands on and what the session's cookie is called are the
+ * school's to choose (many put their own single sign-on in front of the whole
+ * site), so neither decides: the site is asked (`confirm`).
  */
 export function loginResult(base: URL, nav: LoginNav): Credential | null {
-  if (nav.url.origin !== base.origin || !/^\/app(\/|$)/.test(nav.url.pathname)) return null;
-  if (!cookie(nav.cookies, "sessionid")) return null;
-  const csrf = fromCookies(nav.cookies);
-  if (csrf === null) return null;
-  return { cookies: nav.cookies, csrf };
+  if (nav.url.origin !== base.origin || !nav.cookies.length) return null;
+  return { cookies: nav.cookies, csrf: fromCookies(nav.cookies) };
 }
 
+/** How long before the site is asked again when nothing about the window has changed. */
+const ASK_AGAIN_MS = 5000;
+
+/** What went wrong, for the log: the kind, and the words the person would be shown. */
+const why = (e: unknown): string => (e instanceof LmsError ? `${e.kind}${e.kind === "signedOut" ? "" : `: ${e.message}`}` : e instanceof HttpError ? "the site couldn’t be reached" : "something else failed");
+
 export function door(site: DegreeSite): Door {
+  let asked = { key: "", at: 0 };
   return {
     base: site.base,
     loginUrl: loginUrl(site.base),
     loginResult: (nav) => loginResult(site.base, nav),
+    /**
+     * Signed in when the call the page starts with answers this session. The
+     * window is looked at every 1.5 s; the site is asked when its cookies
+     * change, and otherwise every few seconds.
+     */
+    confirm: async (credential) => {
+      const names = credential.cookies.map((c) => c.name).sort();
+      const key = names.join(" ");
+      const now = Date.now();
+      if (key === asked.key && now - asked.at < ASK_AGAIN_MS) return null;
+      asked = { key, at: now };
+      try {
+        await call(new Session(site, credential), "planner/getinitdata");
+        log.debug("[degree] signed in", { cookies: names, token: credential.csrf !== null });
+        return credential;
+      } catch (e) {
+        // Names only: a cookie's value is the sign-in itself.
+        log.debug("[degree] not signed in yet", { cookies: names, token: credential.csrf !== null, why: why(e) });
+        return null;
+      }
+    },
     loadFailed: "The sign-in page for your degree audit couldn’t load. Try signing in again.",
   };
 }
@@ -107,6 +135,41 @@ export async function probe(site: DegreeSite): Promise<void> {
   throw new Error(`${host} doesn’t look like a Stellic site. Check the address: it’s the one in your browser’s address bar when you open your degree audit.`);
 }
 
+/**
+ * The site a school's Stellic pages live at. Many have two names (iu.stellic.com
+ * sends every page to stellic.iu.edu), and the sign-in comes back to the one the
+ * pages are on: connected under the other, the window would sit signed in on a
+ * site that isn't the one being waited for. A redirect counts only when it
+ * keeps the page's own path (the school's sign-in doesn't) and the place it
+ * leads to is Stellic too; anything else leaves the address as it was given.
+ */
+export async function home(site: DegreeSite, at: (address: string) => DegreeSite): Promise<DegreeSite> {
+  let here = site;
+  for (let hop = 0; hop < 3; hop++) {
+    const page = loginUrl(here.base);
+    let next: URL;
+    try {
+      const res = await request(page, { connectTimeoutMs: 10_000, totalTimeoutMs: 20_000 });
+      res.discard();
+      const to = res.status >= 300 && res.status <= 399 ? res.header("location") : undefined;
+      if (to === undefined) return here;
+      next = new URL(to, page);
+    } catch {
+      return here;
+    }
+    if (next.origin === here.base.origin || next.pathname !== page.pathname) return here;
+    let other: DegreeSite;
+    try {
+      other = at(next.origin);
+      await probe(other);
+    } catch {
+      return here;
+    }
+    here = other;
+  }
+  return here;
+}
+
 // ---- Calls --------------------------------------------------------------------------
 
 export type Raw = Record<string, unknown>;
@@ -119,6 +182,7 @@ export function parseAnswer(text: string): Raw {
   try {
     value = JSON.parse(json);
   } catch {
+    log.debug("[degree] an answer that isn’t JSON", { page: trimmed.startsWith("<"), length: text.length });
     throw LmsError.signedOut();
   }
   const o = asObject(value);
@@ -164,7 +228,8 @@ async function optional(what: string, notes: string[], run: () => Promise<Raw>):
     return await run();
   } catch (e) {
     if (isLmsError(e, "signedOut") || !isLmsError(e)) throw e;
-    notes.push(`${what} couldn’t be read: ${e.message}`);
+    // The session's words are about course sites.
+    notes.push(`${what} couldn’t be read: ${e.message.replace(/\b([Yy])our course site\b/g, "$1our degree audit")}`);
     return undefined;
   }
 }
@@ -182,8 +247,8 @@ export function usernameOf(init: Raw): string | null {
 
 /**
  * Reads the signed-in student's audit: who they are, the requirement tree with
- * its progress, their courses by term, and the credit totals. Five calls, one
- * after another.
+ * its progress, their courses by term, and the credit totals. Four or five
+ * calls, one after another.
  */
 export async function read(s: Session<DegreeSite>): Promise<Payloads> {
   const notes: string[] = [];
@@ -195,6 +260,8 @@ export async function read(s: Session<DegreeSite>): Promise<Payloads> {
     json: { mainaudit: true, ...(plan !== undefined ? { plan_id: plan } : {}), official: true, req_tree: true, course_plan_info: true, student_info: true, placeholders_info: true, uids: [], isTemplate: false },
   });
   const transcript = await optional("Your courses by term", notes, () => call(s, "planner/getstudenttranscript", { json: { mainaudit: true } }));
-  const summary = plan === undefined ? undefined : await optional("Your credit totals", notes, () => call(s, "planner/getcourseandunitssummary", { form: { plan_id: String(plan), official: "true" } }));
+  // Asked only where the audit doesn't carry the totals itself: the sites that send them there have dropped this call.
+  const counted = asObject(asObject(audit.student_audit)?.breakdown) !== undefined;
+  const summary = plan === undefined || counted ? undefined : await optional("Your credit totals", notes, () => call(s, "planner/getcourseandunitssummary", { form: { plan_id: String(plan), official: "true" } }));
   return { init, profile, audit, transcript, summary, notes };
 }

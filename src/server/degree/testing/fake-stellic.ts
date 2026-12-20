@@ -44,7 +44,16 @@ const cookieOf = (req: Seen, name: string): string | undefined =>
 const page = (title: string, body: string): Reply => html(`<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`);
 const guarded = (body: unknown): Reply => ({ status: 200, ctype: "application/json", body: `)]}',\n${JSON.stringify(body)}` });
 
-export async function serveStellic(): Promise<FakeStellic> {
+/**
+ * A school may put its own single sign-on in front of the whole site: the
+ * session is then the school's cookie, and the person lands where the school
+ * sends them.
+ */
+export type FakeSchool = { sessionCookie?: string; landing?: string };
+
+export async function serveStellic(school: FakeSchool = {}): Promise<FakeStellic> {
+  const sessionCookie = school.sessionCookie ?? "sessionid";
+  const landing = school.landing ?? "/app/home";
   const token = () => randomBytes(8).toString("hex");
   /** Stellic session → its token and whose it is. */
   const sessions = new Map<string, { csrf: string; username: string }>();
@@ -89,7 +98,7 @@ export async function serveStellic(): Promise<FakeStellic> {
   });
 
   const signedIn = (req: Seen) => {
-    const id = cookieOf(req, "sessionid");
+    const id = cookieOf(req, sessionCookie);
     return id ? sessions.get(id) : undefined;
   };
 
@@ -105,9 +114,9 @@ export async function serveStellic(): Promise<FakeStellic> {
       const csrf = token();
       sessions.set(id, { csrf, username });
       fake.signIns++;
-      return { ...redirect("/app/home"), headers: { location: "/app/home", "set-cookie": [`sessionid=${id}; Path=/; HttpOnly`, `csrftoken=${csrf}; Path=/`] } };
+      return { ...redirect(landing), headers: { location: landing, "set-cookie": [`${sessionCookie}=${id}; Path=/; HttpOnly`, `csrftoken=${csrf}; Path=/`] } };
     }
-    if (u.pathname.startsWith("/app")) {
+    if (u.pathname.startsWith("/app") || u.pathname === landing) {
       if (!signedIn(req)) return redirect(`${fake.idp.base}/login`);
       return page("Stellic", `<div id="app">Degree audit</div>`);
     }
