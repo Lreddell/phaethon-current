@@ -1,4 +1,4 @@
-import type { Degree, DegreeCourse, DegreeCourseStatus, DegreeProgram, DegreeRequirement, DegreeStatus, DegreeTerm, DegreeUnits } from "#shared/degree.ts";
+import { EXAM_CREDIT, type Degree, type DegreeCourse, type DegreeCourseStatus, type DegreeProgram, type DegreeRequirement, type DegreeStatus, type DegreeTerm, type DegreeUnits } from "#shared/degree.ts";
 import { decodeEntities } from "../lms/html.ts";
 import { asObject } from "../lms/types.ts";
 import type { Payloads, Raw } from "./stellic.ts";
@@ -65,6 +65,10 @@ function compact<T extends object>(o: T): T {
 type Context = {
   /** Term id → the school's name for it. */
   semesters: Map<string, string>;
+  /** Term id → where it falls in a calendar year (spring before summer before fall). */
+  order: Map<string, number>;
+  /** The term under way now, when the site said. */
+  now?: { year: number; order: number };
   /** Requirement id → its progress. */
   data: Raw;
   /** Course code → the student's attempts at it. */
@@ -81,29 +85,55 @@ function termName(ctx: Context, semester: unknown, year: unknown): string | unde
   return y !== undefined ? `${name} ${y}` : name;
 }
 
+/**
+ * The calendar year of something in a term. Where both are given, `year` counts
+ * the student's years at the school (0, 1, 2…) and `physical_year` is the date.
+ */
+const yearOf = (o: Raw): unknown => o.physical_year ?? o.year;
+
 function termOf(ctx: Context, o: Raw | undefined): string | undefined {
   if (!o) return undefined;
-  return words(o.sem_name) ?? termName(ctx, o.semester ?? o.sem, o.year ?? o.physical_year);
+  return words(o.sem_name) ?? termName(ctx, o.semester ?? o.sem, yearOf(o));
+}
+
+/** Whether a term is still to come. Undefined when the site didn't say which term is under way. */
+function isFuture(ctx: Context, semester: unknown, year: unknown): boolean | undefined {
+  const y = number(year);
+  const order = ctx.order.get(key(semester) ?? "");
+  if (!ctx.now || y === undefined || order === undefined) return undefined;
+  return y > ctx.now.year || (y === ctx.now.year && order > ctx.now.order);
 }
 
 /** "A-", from a grade that is a word or an object naming one. */
 function gradeOf(v: unknown): { letter?: string; failed: boolean } {
   if (typeof v === "string") return { letter: words(v, 20), failed: false };
   const g = asObject(v);
-  if (!g) return { failed: false };
+  // A grade that is still open isn't one yet.
+  if (!g || g.in_progress === true) return { failed: false };
   return { letter: words(g.display_letter, 20) ?? words(g.letter, 20), failed: g.is_fail === true };
 }
 
-function statusOf(c: Raw, graded: boolean, future?: boolean): DegreeCourseStatus {
+/** Enrolled in it, by either way the site says so: a flag, or a status that is a word or names its type. */
+function enrolled(c: Raw): boolean {
+  if (c.is_registered === true) return true;
+  const r = c.registration_status;
+  return /^enrol/i.test(typeof r === "string" ? r : String(asObject(r)?.type ?? ""));
+}
+
+function statusOf(ctx: Context, c: Raw, graded: boolean, future?: boolean): DegreeCourseStatus {
   const said = String(c.progress_status ?? c.status ?? "")
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
-  if (c.is_planned === true || said === "planned") return "planned";
   if (said === "taken" || said === "completed" || said === "graded") return "taken";
-  if (said === "taking" || said === "in_progress" || said === "inprogress" || said === "registered" || said === "enrolled" || c.is_registered === true) return "inProgress";
+  if (said === "taking" || said === "in_progress" || said === "inprogress") return "inProgress";
+  // Signed up for a term that hasn't begun: more than a plan, not yet under way.
+  if (said === "registered" || said === "pre_registered") return "registered";
+  if (c.is_planned === true || said === "planned" || said === "cart" || said === "waitlisted") return "planned";
   if (graded) return "taken";
+  const ahead = future ?? isFuture(ctx, c.semester ?? c.sem, yearOf(c));
+  if (enrolled(c)) return ahead === true ? "registered" : "inProgress";
   // Listed under a term that has begun, it is being taken; where nothing says it was started, the weaker claim.
-  return future === false ? "inProgress" : "planned";
+  return ahead === false ? "inProgress" : "planned";
 }
 
 /** The attempt at `code` that says most: the one in this term when it's known, else a passed one, else the latest. */
@@ -111,9 +141,9 @@ function attemptFor(ctx: Context, code: string, like: Raw): Raw | undefined {
   const all = objects(ctx.attempts[code]);
   if (!all.length) return undefined;
   const sem = key(like.semester ?? like.sem);
-  const year = key(like.year ?? like.physical_year);
+  const year = key(yearOf(like));
   if (sem !== undefined) {
-    const same = all.find((a) => key(a.semester ?? a.sem) === sem && (year === undefined || key(a.year ?? a.physical_year) === year));
+    const same = all.find((a) => key(a.semester ?? a.sem) === sem && (year === undefined || key(yearOf(a)) === year));
     if (same) return same;
   }
   return all.find((a) => gradeOf(a.grade).letter && !gradeOf(a.grade).failed) ?? all.at(-1);
@@ -126,15 +156,15 @@ function course(ctx: Context, c: Raw, defaults: { status?: DegreeCourseStatus; f
   const attempt = attemptFor(ctx, code, c);
   const grade = gradeOf(c.grade ?? attempt?.grade);
   const facts: Raw = { ...(attempt ?? {}), ...c };
-  const status = defaults.status ?? statusOf(facts, grade.letter !== undefined, defaults.future);
+  const status = defaults.status ?? statusOf(ctx, facts, grade.letter !== undefined, defaults.future);
   const notes: string[] = [];
   if (status === "taken" && (grade.failed || c.is_credit_earned === false)) notes.push("no credit");
-  if (c.is_excluded_from_gpa === true) notes.push("not in GPA");
+  if (c.is_excluded_from_gpa === true || c.EXCLUDED_FROM_GPA === true) notes.push("not in GPA");
   return compact({
     code,
     title: words(c.name ?? c.title ?? attempt?.name),
     units: number(c.units ?? attempt?.units),
-    grade: status === "needed" || status === "planned" ? undefined : grade.letter,
+    grade: status === "needed" || status === "planned" || status === "registered" ? undefined : grade.letter,
     term: termOf(ctx, c) ?? termOf(ctx, attempt),
     status,
     note: notes.length ? notes.join(", ") : undefined,
@@ -162,18 +192,64 @@ function namedCourse(node: Raw): Raw | undefined {
 
 const isLeafCourse = (node: Raw) => list(node.choices).length === 0 && namedCourse(node) !== undefined;
 
+/** Rules that tell Stellic's page how to draw or count a requirement, not the student what to do. */
+const PLUMBING = new Set(["alwayshide", "dc", "hidegpa", "checkfromreference", "cancountungraded", "satisfyifxtags", "programdependentanyxof", "contextdependentrequirement"]);
+
+/**
+ * One rule in the site's words. A rule over courses comes as a heading and a
+ * line per set of courses, and a set the student isn't shown is marked so:
+ * those lines are left out, as the page leaves them out.
+ */
+function ruleText(c: Raw): string | undefined {
+  if (typeof c.type_string !== "string") return undefined;
+  const [head, ...sets] = c.type_string
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/\(hidden from the student unless taken\)$/i.test(line));
+  if (!head || (/:$/.test(head) && !sets.length)) return undefined;
+  // "1.0 course" is a count, "3.0 units" an amount: neither needs the ".0".
+  return words([head, sets.join("; ")].filter(Boolean).join(" ").replace(/\b(\d+)\.0+\b/g, "$1"), 200);
+}
+
 /** The rule in the site's words: "Fulfill any 3 of the following". Hidden constraints stay hidden. */
 function ruleOf(node: Raw): string | undefined {
   const out: string[] = [];
   for (const c of objects(node.constraints)) {
-    if (c.is_hidden === true || c.type === "course") continue;
-    for (const text of [words(c.type_string, 160), words(c.comment, 240)]) if (text && !out.includes(text)) out.push(text);
+    if (c.is_hidden === true || c.type === "course" || PLUMBING.has(String(c.type))) continue;
+    for (const text of [ruleText(c), words(c.comment, 240)]) if (text && !out.includes(text)) out.push(text);
   }
   const text = out.join(" · ");
   return text ? (text.length > 400 ? `${text.slice(0, 399)}…` : text) : undefined;
 }
 
+/** A requirement the page shows only once a course counts for it (an alternative route, a catch-all). */
+const shownOnlyOnceStarted = (node: Raw) => objects(node.constraints).some((c) => c.type === "alwayshide" && asObject(c.data)?.hide_unless_attempted === true);
+
+/** The credits a requirement asks for, when its rule is an amount of them. */
+function unitTarget(node: Raw | undefined): number | undefined {
+  for (const c of objects(node?.constraints)) {
+    const d = asObject(c.data);
+    const asked = c.type === "minxunits" && d?.is_each !== true ? number(d?.units) : c.type === "xfromcourseset" && d?.is_units === true && d.is_atmost !== true && d.inverse !== true ? number(d.x) : undefined;
+    if (asked) return asked;
+  }
+  return undefined;
+}
+
 function unitsOf(entry: Raw | undefined, node?: Raw): DegreeUnits | undefined {
+  // The finer count, where the site sends it: what is under way apart from what is signed up for.
+  const fine = asObject(asObject(entry?.progress_data)?.units_summary);
+  if (fine) {
+    const earned = number(fine.taken);
+    const inProgress = number(fine.in_progress);
+    const registered = sum(number(fine.registered), number(fine.pre_registered));
+    const planned = sum(number(fine.planned), number(fine.cart), number(fine.waitlisted));
+    const remaining = number(fine.remaining);
+    // The summary's own "total" is only what has been counted so far; the whole is that and what is left,
+    // or what the rule asks for where the site leaves "left" out (a check across the whole program).
+    const counted = sum(earned, inProgress, registered, planned) ?? 0;
+    const total = Math.max(counted + (remaining ?? 0), unitTarget(node) ?? 0);
+    if (total) return compact({ earned, inProgress, registered: registered || undefined, planned, remaining: remaining === undefined && total === counted ? undefined : total - counted, total });
+  }
   const s = asObject(entry?.units_summary);
   const total = number(s?.total) ?? number(node?.min_units);
   const earned = number(s?.taken);
@@ -185,13 +261,14 @@ function unitsOf(entry: Raw | undefined, node?: Raw): DegreeUnits | undefined {
   return compact({ earned, inProgress, planned, remaining, total });
 }
 
-function statusFrom(entry: Raw | undefined, units: DegreeUnits | undefined, counted: number): DegreeStatus {
+function statusFrom(entry: Raw | undefined, units: DegreeUnits | undefined, counted: DegreeCourse[]): DegreeStatus {
+  const ahead = (units?.inProgress ?? 0) + (units?.registered ?? 0) + (units?.planned ?? 0);
   if (entry?.satisfied === true) {
     // Satisfied by what is under way or planned isn't finished yet.
-    const by = typeof entry.satisfied_status === "string" ? entry.satisfied_status : "taken";
-    return by === "taken" ? "done" : "inProgress";
+    if (typeof entry.satisfied_status === "string") return entry.satisfied_status === "taken" ? "done" : "inProgress";
+    return ahead > 0 || counted.some((c) => c.status !== "taken") ? "inProgress" : "done";
   }
-  const moving = (units?.earned ?? 0) + (units?.inProgress ?? 0) + (units?.planned ?? 0) > 0 || counted > 0 || (number(entry?.num_taken) ?? 0) > 0 || (number(entry?.num_planned) ?? 0) > 0;
+  const moving = (units?.earned ?? 0) + ahead > 0 || counted.length > 0 || (number(entry?.num_taken) ?? 0) > 0 || (number(entry?.num_planned) ?? 0) > 0;
   return moving ? "inProgress" : "remaining";
 }
 
@@ -226,8 +303,9 @@ function requirement(ctx: Context, node: Raw, depth: number): DegreeRequirement 
   const entry = entryOf(ctx, node);
   // The tree lists every alternative; the audit only weighs this student's branches.
   if (!entry && Object.keys(ctx.data).length > 0) return null;
-  ctx.count.requirements++;
   const courses = coursesOf(ctx, node, entry);
+  if (shownOnlyOnceStarted(node) && !courses.some((c) => c.status !== "needed") && !(number(entry?.num_taken) || number(entry?.num_planned))) return null;
+  ctx.count.requirements++;
   const units = unitsOf(entry, node);
   const left = number(entry?.num_remaining);
   const parts = objects(node.choices)
@@ -235,7 +313,7 @@ function requirement(ctx: Context, node: Raw, depth: number): DegreeRequirement 
     .flatMap((child) => requirement(ctx, child, depth + 1) ?? []);
   return compact({
     name: words(node.screen_name ?? node.name) ?? "Requirement",
-    status: withParts(statusFrom(entry, units, courses.filter((c) => c.status !== "needed").length), parts),
+    status: withParts(statusFrom(entry, units, courses.filter((c) => c.status !== "needed")), parts),
     rule: ruleOf(node),
     units,
     left: entry?.satisfied !== true && left !== undefined && left > 0 ? left : undefined,
@@ -262,12 +340,13 @@ function programs(ctx: Context, p: Payloads): DegreeProgram[] {
     const requirements = objects(node.choices)
       .filter((child) => !isLeafCourse(child))
       .flatMap((child) => requirement(ctx, child, 1) ?? []);
-    const counted = coursesOf(ctx, node, entry).length;
+    const counted = coursesOf(ctx, node, entry).filter((c) => c.status !== "needed");
     const catalog = asObject(mine?.catalog_term);
     out.push(
       compact({
         name: words(node.screen_name ?? node.name) ?? "Program",
-        kind: node.is_uni_req === true ? undefined : kinds.get(key(mine?.plan_program_type) ?? ""),
+        // The program's own type (major, minor); older answers carried it as the plan's.
+        kind: node.is_uni_req === true ? undefined : kinds.get(key(mine?.type) ?? "") ?? kinds.get(key(mine?.plan_program_type) ?? ""),
         catalog: catalog ? termOf(ctx, catalog) : undefined,
         general: node.is_uni_req === true ? (true as const) : undefined,
         // A program whose own progress is missing stands where its requirements stand.
@@ -287,7 +366,7 @@ function terms(ctx: Context, transcript: Raw | undefined): { terms: DegreeTerm[]
   if (!t) return { terms: fromAttempts(ctx), transfer: [], tests: [] };
   const out: DegreeTerm[] = [];
   for (const s of objects(t.semesters).slice(0, MAX_TERMS)) {
-    const future = s.is_in_future === true;
+    const future = s.is_in_future === true || isFuture(ctx, s.sem ?? s.semester, yearOf(s)) === true;
     const courses = objects(s.courses)
       .slice(0, MAX_COURSES)
       .flatMap((c) => course(ctx, { ...c, semester: c.semester ?? s.sem, physical_year: c.physical_year ?? s.physical_year }, { future }) ?? []);
@@ -300,10 +379,18 @@ function terms(ctx: Context, transcript: Raw | undefined): { terms: DegreeTerm[]
     .slice(0, MAX_COURSES)
     .flatMap((c) => course(ctx, c, { status: "taken" }) ?? [])
     .map((c) => compact({ ...c, note: c.note ? `transfer, ${c.note}` : "transfer" }));
+  // Credit for an exam (AP, a placement test) is kept with the rest of what came from outside the school's terms.
+  const exams = objects(asObject(t.exam_credits)?.courses)
+    .slice(0, MAX_COURSES)
+    .flatMap((c) => course(ctx, c, { status: "taken" }) ?? [])
+    .map((c) => compact({ ...c, term: undefined, note: EXAM_CREDIT }));
   const tests = objects(t.test_scores)
     .slice(0, 40)
-    .flatMap((x) => (words(x.title) ? [compact({ title: words(x.title)!, score: words(x.score_display ?? x.score, 40) })] : []));
-  return { terms: out, transfer, tests };
+    .flatMap((x) => {
+      const title = words(x.title) ?? words(asObject(x.academic_test)?.title);
+      return title ? [compact({ title, score: words(x.score_display ?? x.score, 40) })] : [];
+    });
+  return { terms: out, transfer: [...transfer, ...exams], tests };
 }
 
 /** The student's attempts grouped by term, in the order the terms first appear. */
@@ -357,13 +444,20 @@ export function schoolName(init: Raw): string | undefined {
 
 export function parseDegree(p: Payloads, readAt: number): Degree {
   const semesters = new Map<string, string>();
+  const order = new Map<string, number>();
   for (const [id, s] of Object.entries(asObject(p.init.all_semesters) ?? {})) {
     const name = words(asObject(s)?.name ?? s, 40);
     if (name) semesters.set(id, titled(name));
+    const place = number(asObject(s)?.physical_order);
+    if (place !== undefined) order.set(id, place);
   }
+  const year = number(p.init.current_year);
+  const place = order.get(key(p.init.current_semester) ?? "");
   const grades = asObject(asObject(p.audit.student_audit)?.grades_summary);
   const ctx: Context = {
     semesters,
+    order,
+    now: year !== undefined && place !== undefined ? { year, order: place } : undefined,
     data: asObject(p.audit.audit_data) ?? {},
     attempts: asObject(p.audit.course_plan_info) ?? {},
     requirementGpa: asObject(grades?.requirement_gpa) ?? {},
@@ -375,9 +469,10 @@ export function parseDegree(p: Payloads, readAt: number): Degree {
   else if (!Object.keys(ctx.data).length) notes.push("Stellic sent your requirements without their progress, so each one shows as not started.");
   if (ctx.count.requirements >= MAX_REQUIREMENTS) notes.push("Your audit has more requirements than Phaethon keeps; the rest are on Stellic.");
   const totals = asObject(p.summary?.units_summary);
+  // The audit carries the whole degree's count itself on the Stellic sites that have dropped the separate call for it.
   const units = totals
     ? compact({ earned: number(totals.taken), inProgress: sum(number(totals.taking), number(totals.registered)), planned: number(totals.planned), remaining: number(totals.unplanned) })
-    : undefined;
+    : unitsOf(asObject(asObject(p.audit.student_audit)?.breakdown));
   return compact({
     readAt,
     student: student(ctx, p),

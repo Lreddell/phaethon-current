@@ -1,4 +1,4 @@
-import type { Degree, DegreeCourse, DegreeProgram, DegreeRequirement, DegreeStatus, DegreeUnits } from "#shared/degree.ts";
+import { outsideCreditTitle, type Degree, type DegreeCourse, type DegreeProgram, type DegreeRequirement, type DegreeStatus, type DegreeUnits } from "#shared/degree.ts";
 import { displayTime, num } from "../lms/store.ts";
 
 /**
@@ -17,18 +17,13 @@ const STATUS: Record<DegreeStatus, string> = { done: "done", inProgress: "in pro
 
 function unitsText(u: DegreeUnits | undefined, label: string): string | undefined {
   if (!u) return undefined;
-  const got = (u.earned ?? 0) + (u.inProgress ?? 0);
-  if (u.total !== undefined && u.total > 0) {
-    const parts = [`${num(u.earned ?? 0)} of ${num(u.total)} ${label} earned`];
-    if (u.inProgress) parts.push(`${num(u.inProgress)} in progress`);
-    if (u.planned) parts.push(`${num(u.planned)} planned`);
-    return parts.join(", ");
-  }
-  const parts = [u.earned !== undefined ? `${num(u.earned)} ${label} earned` : "", u.inProgress ? `${num(u.inProgress)} in progress` : "", u.planned ? `${num(u.planned)} planned` : "", u.remaining ? `${num(u.remaining)} still to plan` : ""].filter(Boolean);
-  return parts.length && (got > 0 || u.planned || u.remaining) ? parts.join(", ") : undefined;
+  const ahead = [u.inProgress ? `${num(u.inProgress)} in progress` : "", u.registered ? `${num(u.registered)} registered` : "", u.planned ? `${num(u.planned)} planned` : ""].filter(Boolean);
+  if (u.total !== undefined && u.total > 0) return [`${num(u.earned ?? 0)} of ${num(u.total)} ${label} earned`, ...ahead].join(", ");
+  const parts = [u.earned !== undefined ? `${num(u.earned)} ${label} earned` : "", ...ahead, u.remaining ? `${num(u.remaining)} still to plan` : ""].filter(Boolean);
+  return (u.earned ?? 0) > 0 || ahead.length || u.remaining ? parts.join(", ") : undefined;
 }
 
-const COURSE_STATUS = { taken: "", inProgress: "in progress", planned: "planned", needed: "still needed" } as const;
+const COURSE_STATUS = { taken: "", inProgress: "in progress", registered: "registered", planned: "planned", needed: "still needed" } as const;
 
 function courseLine(c: DegreeCourse, label: string): string {
   const facts = [c.grade ? `grade ${safe(c.grade)}` : "", COURSE_STATUS[c.status], c.units !== undefined ? `${num(c.units)} ${label}` : "", c.term ? safe(c.term) : "", c.note ? safe(c.note) : ""].filter(Boolean);
@@ -100,10 +95,10 @@ export function coursesMarkdown(d: Degree, from: string): string {
   if (d.gpa !== undefined) parts.push(`Cumulative GPA: ${gpa(d.gpa)}`);
   if (!d.terms.length && !d.transfer.length) parts.push("Stellic didn’t list any courses.");
   for (const t of d.terms) {
-    const facts = [t.future ? "planned" : "", t.gpa !== undefined ? `term GPA ${gpa(t.gpa)}` : ""].filter(Boolean);
+    const facts = [t.future ? "upcoming" : "", t.gpa !== undefined ? `term GPA ${gpa(t.gpa)}` : ""].filter(Boolean);
     parts.push(`## ${safe(t.name)}${facts.length ? ` (${facts.join(", ")})` : ""}`, table(t.courses, d.unitsLabel));
   }
-  if (d.transfer.length) parts.push("## Transfer credit", table(d.transfer, d.unitsLabel));
+  if (d.transfer.length) parts.push(`## ${outsideCreditTitle(d.transfer)}`, table(d.transfer, d.unitsLabel));
   if (d.tests.length) parts.push("## Test scores", d.tests.map((t) => `- ${safe(t.title)}${t.score ? `: ${safe(t.score)}` : ""}`).join("\n"));
   return `${parts.join("\n\n")}\n`;
 }

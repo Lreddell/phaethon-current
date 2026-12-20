@@ -1,4 +1,5 @@
 import net from "node:net";
+import { log } from "../log.ts";
 import { HttpError, lookupAll, request, type HttpResponse } from "./http.ts";
 import { Cancelled, isLmsError, LmsError, type Credential, type Site } from "./types.ts";
 
@@ -185,6 +186,7 @@ export class Session<S extends Origin = Site> {
     const s = res.status;
     if (s < 200 || s > 299) {
       res.discard();
+      log.debug("[lms] post refused", { path: url.pathname, status: s });
       if ((s >= 300 && s <= 399) || s === 401 || (s === 403 && init.forbiddenIsSignedOut)) throw LmsError.signedOut();
       throw statusError(s);
     }

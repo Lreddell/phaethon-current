@@ -13,20 +13,16 @@ export function gpaText(n: number): string {
   return n.toFixed(2);
 }
 
-/** "78 of 120 credits earned, 15 in progress"; undefined when the site gave no figures. */
+/** "78 of 120 credits earned, 15 in progress, 12 registered"; undefined when the site gave no figures. */
 export function unitsText(u: DegreeUnits | undefined, label: string): string | undefined {
   if (!u) return undefined;
-  if (u.total !== undefined && u.total > 0) {
-    const parts = [`${num(u.earned ?? 0)} of ${num(u.total)} ${label} earned`];
-    if (u.inProgress) parts.push(`${num(u.inProgress)} in progress`);
-    if (u.planned) parts.push(`${num(u.planned)} planned`);
-    return parts.join(", ");
-  }
-  const parts = [u.earned !== undefined ? `${num(u.earned)} ${label} earned` : "", u.inProgress ? `${num(u.inProgress)} in progress` : "", u.planned ? `${num(u.planned)} planned` : ""].filter(Boolean);
-  return parts.length && ((u.earned ?? 0) > 0 || u.inProgress || u.planned) ? parts.join(", ") : undefined;
+  const ahead = [u.inProgress ? `${num(u.inProgress)} in progress` : "", u.registered ? `${num(u.registered)} registered` : "", u.planned ? `${num(u.planned)} planned` : ""].filter(Boolean);
+  if (u.total !== undefined && u.total > 0) return [`${num(u.earned ?? 0)} of ${num(u.total)} ${label} earned`, ...ahead].join(", ");
+  const parts = [u.earned !== undefined ? `${num(u.earned)} ${label} earned` : "", ...ahead];
+  return (u.earned ?? 0) > 0 || ahead.length ? parts.filter(Boolean).join(", ") : undefined;
 }
 
-const COURSE_STATUS: Record<DegreeCourse["status"], string> = { taken: "", inProgress: "In progress", planned: "Planned", needed: "Still needed" };
+const COURSE_STATUS: Record<DegreeCourse["status"], string> = { taken: "", inProgress: "In progress", registered: "Registered", planned: "Planned", needed: "Still needed" };
 
 /** What stands in a course's grade column: its grade, or where it stands without one. */
 export function gradeText(c: DegreeCourse): string {

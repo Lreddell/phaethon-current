@@ -144,6 +144,11 @@ export type Door = {
   loginUrl: URL;
   /** The credential once the person is signed in (null: not yet). Called after each page load and every 1.5 s. */
   loginResult(nav: LoginNav): Credential | null;
+  /**
+   * For a site whose pages and cookies don't say enough: asks the site whether
+   * this is a signed-in session (null: not yet). Must not throw.
+   */
+  confirm?(credential: Credential): Promise<Credential | null>;
   /** Fills in what the credential still lacks (a CSRF token). Must not throw. */
   fill?(credential: Credential): Promise<Credential>;
   /** What the person is told when the first page doesn't load. */
@@ -268,7 +273,9 @@ export async function signInThrough(site: Door, title: string, partition: string
               site,
               jar.map((c) => ({ name: c.name, value: c.value, domain: c.domain || null, secure: c.secure })),
             );
-            const credential = site.loginResult({ url, cookies });
+            const seen = site.loginResult({ url, cookies });
+            const credential = seen && site.confirm ? await site.confirm(seen) : seen;
+            if (signal?.aborted) throw new Refusal(CANCELLED);
             if (credential) return site.fill ? await site.fill(credential) : credential;
             if (useSavedIuCredentials && !autofillState.attempted && isIuLoginHost(url.hostname)) {
               await tryAutofillIuWindow(windowId, at, autofillState, forceSavedIuCredentials ? { force: true } : {});
